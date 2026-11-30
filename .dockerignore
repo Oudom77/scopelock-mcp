@@ -1,0 +1,7 @@
+secrets/
+state/
+bin/
+.env
+.git/
+*.exe
+audit.log

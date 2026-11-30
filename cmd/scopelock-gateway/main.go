@@ -1,0 +1,152 @@
+// Command scopelock-gateway is the ScopeLock MCP authorization firewall.
+//
+// It holds the issuer PUBLIC key, the administrator's pinned tool contracts,
+// the upstream backend connection secret, and (optionally) the task capability
+// file. It never holds the issuer private key.
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/delegation"
+	"scopelock-mcp/internal/firewall"
+	"scopelock-mcp/internal/toolcontract"
+)
+
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func loadSecret(envKey, path string) (string, error) {
+	if v := os.Getenv(envKey); v != "" {
+		return auth.ValidateSecret(v)
+	}
+	return auth.LoadSecret(path)
+}
+
+func main() {
+	listen := flag.String("listen", env("SCOPELOCK_LISTEN", "127.0.0.1:8090"), "address to listen on")
+	upstream := flag.String("upstream", env("SCOPELOCK_UPSTREAM", "http://127.0.0.1:9000/mcp"), "protected upstream MCP endpoint")
+	pubFile := flag.String("issuer-pub", env("SCOPELOCK_ISSUER_PUB_FILE", "secrets/issuer.pub"), "issuer public key file")
+	pinsFile := flag.String("pins", env("SCOPELOCK_PINS_FILE", "state/contracts.pinned.json"), "approved tool-contract pin file")
+	capFile := flag.String("task-capability", env("SCOPELOCK_TASK_CAPABILITY_FILE", "state/task.cap"), "administrator-issued task capability file")
+	orchTokenFile := flag.String("orch-token-file", env("SCOPELOCK_ORCH_TOKEN_FILE", "secrets/orch.secret"), "required bearer token file for /orchestrator/mcp")
+	workerTokenFile := flag.String("worker-token-file", env("SCOPELOCK_WORKER_TOKEN_FILE", ""), "optional bearer token file for /worker/mcp")
+	backendSecretFile := flag.String("backend-secret-file", env("SCOPELOCK_BACKEND_SECRET_FILE", "secrets/backend.secret"), "required bearer secret file for authenticating to the upstream backend")
+	audience := flag.String("audience", env("SCOPELOCK_AUDIENCE", "scopelock-lab-gateway"), "audience this gateway accepts capabilities for")
+	auditFile := flag.String("audit-log", env("SCOPELOCK_AUDIT_LOG", ""), "also append audit events to this file")
+	maxTTL := flag.Duration("max-delegation-ttl", 5*time.Minute, "maximum lifetime of delegated capabilities")
+	flag.Parse()
+
+	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL); err != nil {
+		log.Fatalf("scopelock-gateway: %v", err)
+	}
+}
+
+func run(listen, upstream, pubFile, pinsFile, capFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration) error {
+	var pub ed25519.PublicKey
+	var err error
+	if hexKey := os.Getenv("SCOPELOCK_ISSUER_PUBLIC_KEY"); hexKey != "" {
+		pub, err = auth.ParsePublicKey(hexKey)
+	} else {
+		pub, err = auth.LoadPublicKey(pubFile)
+	}
+	if err != nil {
+		return fmt.Errorf("issuer public key: %w", err)
+	}
+	verifier, err := auth.NewVerifier(pub, audience)
+	if err != nil {
+		return err
+	}
+	pins, err := toolcontract.Load(pinsFile)
+	if err != nil {
+		return fmt.Errorf("tool-contract pins (run \"scopelock-admin pin\" first?): %w", err)
+	}
+	orchToken, err := loadSecret("SCOPELOCK_ORCH_TOKEN", orchTokenFile)
+	if err != nil {
+		return fmt.Errorf("orchestrator bearer token required (run \"scopelock-admin secrets\" first?): %w", err)
+	}
+	backendSecret, err := loadSecret("SCOPELOCK_BACKEND_SECRET", backendSecretFile)
+	if err != nil {
+		return fmt.Errorf("backend bearer secret required (run \"scopelock-admin secrets\" first?): %w", err)
+	}
+	var workerToken string
+	if workerTokenFile != "" || os.Getenv("SCOPELOCK_WORKER_TOKEN") != "" {
+		workerToken, err = loadSecret("SCOPELOCK_WORKER_TOKEN", workerTokenFile)
+		if err != nil {
+			return fmt.Errorf("worker bearer token: %w", err)
+		}
+	}
+
+	var out io.Writer = os.Stdout
+	if auditFile != "" {
+		f, err := os.OpenFile(auditFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		out = io.MultiWriter(os.Stdout, f)
+	}
+
+	gw, err := firewall.New(firewall.Config{
+		Verifier: verifier,
+		Delegation: &delegation.Service{
+			Verifier:           verifier,
+			Store:              delegation.NewStore(0, nil),
+			MaxTTL:             maxTTL,
+			TaskCapabilityFile: capFile,
+		},
+		Upstream:          backend.New(upstream, backendSecret, 5*time.Second),
+		Pins:              pins,
+		Audit:             audit.NewJSONSink(out),
+		OrchestratorToken: orchToken,
+		WorkerToken:       workerToken,
+	})
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{
+		Addr:              listen,
+		Handler:           gw.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
+
+	log.Printf("scopelock-gateway listening on http://%s", listen)
+	log.Printf("  orchestrator endpoint: %s (bearer auth required)", firewall.PathOrchestrator)
+	log.Printf("  worker endpoint:       %s (Biscuit capability required)", firewall.PathWorker)
+	log.Printf("  upstream: %s   audience: %s   pinned tools: %d", upstream, audience, len(pins.Tools))
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

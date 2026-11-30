@@ -1,0 +1,77 @@
+# ScopeLock MCP lab deployment.
+#
+#   host (OpenCode) --127.0.0.1:8090--> gateway --backend_net (internal)--> backend
+#
+# Only the gateway is reachable from the host on the MCP path. The backend's
+# MCP port (9000) is never published and ALSO requires a bearer secret.
+name: scopelock
+
+services:
+  backend:
+    build: .
+    entrypoint: ["/usr/local/bin/mock-tool-server"]
+    command:
+      - "--listen=0.0.0.0:9000"
+      - "--control-listen=0.0.0.0:9001"
+      - "--secret-file=/run/secrets/backend"
+    secrets: [backend]
+    networks: [backend_net, control_net]
+    ports:
+      # Authenticated demo control plane ONLY (used to simulate a rug pull). Not the MCP endpoint.
+      - "127.0.0.1:${SCOPELOCK_MOCK_CONTROL_PORT:-9001}:9001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  gateway:
+    build: .
+    entrypoint: ["/usr/local/bin/scopelock-gateway"]
+    command:
+      - --listen=0.0.0.0:8090
+      - --upstream=http://backend:9000/mcp
+      - --issuer-pub=/run/scopelock/issuer.pub
+      - --pins=/run/scopelock/state/contracts.pinned.json
+      - --task-capability=/run/scopelock/state/task.cap
+      - --orch-token-file=/run/secrets/orch
+      - --backend-secret-file=/run/secrets/backend
+    environment:
+      SCOPELOCK_AUDIENCE: ${SCOPELOCK_AUDIENCE:-scopelock-lab-gateway}
+    secrets: [orch, backend]
+    volumes:
+      # Public key and administrator-approved state, read-only.
+      # The private key (secrets/issuer.key) is NOT mounted.
+      - ./secrets/issuer.pub:/run/scopelock/issuer.pub:ro
+      - ./state:/run/scopelock/state:ro
+    networks: [backend_net, edge]
+    ports:
+      - "127.0.0.1:${SCOPELOCK_GATEWAY_PORT:-8090}:8090"
+    depends_on: [backend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Administrator tooling, run on demand, e.g.
+  #   docker compose run --rm admin pin --upstream http://backend:9000/mcp --backend-secret-file /work/secrets/backend.secret
+  admin:
+    build: .
+    profiles: [admin]
+    entrypoint: ["/usr/local/bin/scopelock-admin"]
+    working_dir: /work
+    user: "0:0"
+    volumes:
+      - ./secrets:/work/secrets
+      - ./state:/work/state
+      - ./configs:/work/configs:ro
+    networks: [backend_net]
+
+secrets:
+  orch:
+    file: ./secrets/orch.secret
+  backend:
+    file: ./secrets/backend.secret
+
+networks:
+  backend_net:
+    internal: true
+  control_net: {}
+  edge: {}

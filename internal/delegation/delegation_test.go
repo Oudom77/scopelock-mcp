@@ -1,0 +1,170 @@
+package delegation
+
+import (
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/policy"
+)
+
+const audience = "scopelock-lab-gateway"
+
+func newService(t *testing.T, now func() time.Time) (*Service, []byte) {
+	t.Helper()
+	pub, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := auth.NewVerifier(pub, audience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := auth.Issue(priv, audience, policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.0/24")},
+		Ports:    []uint16{22, 80, 443},
+		NotAfter: now().Add(30 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Service{Verifier: v, Store: NewStore(0, now), MaxTTL: 5 * time.Minute, Now: now}, root
+}
+
+func TestStoreHandles(t *testing.T) {
+	now := time.Now()
+	clock := func() time.Time { return now }
+	s := NewStore(2, clock)
+
+	h1, err := s.Put([]byte("token-1"), now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(h1, HandlePrefix) || len(h1) != len(HandlePrefix)+32 {
+		t.Fatalf("unexpected handle format %q", h1)
+	}
+	h2, _ := s.Put([]byte("token-2"), now.Add(time.Minute))
+	if h1 == h2 {
+		t.Fatal("handles must be unique")
+	}
+	if tok, kind, err := s.Resolve(h1); err != nil || string(tok) != "token-1" || kind != "handle" {
+		t.Fatalf("resolve failed: %q %s %v", tok, kind, err)
+	}
+	if _, err := s.Put([]byte("token-3"), now.Add(time.Minute)); err == nil {
+		t.Fatal("store exceeded its capacity")
+	}
+	// Guessing, truncating or extending a handle resolves nothing.
+	for _, bad := range []string{"cap_", h1[:len(h1)-1], h1 + "0", "cap_" + strings.Repeat("0", 32)} {
+		if _, _, err := s.Resolve(bad); auth.KindOf(err) != auth.KindInvalid {
+			t.Errorf("Resolve(%q) should be invalid, got %v", bad, err)
+		}
+	}
+	// Expiry frees capacity and stops resolution.
+	now = now.Add(2 * time.Minute)
+	if _, _, err := s.Resolve(h1); err == nil {
+		t.Fatal("expired handle still resolves")
+	}
+	if _, err := s.Put([]byte("token-4"), now.Add(time.Minute)); err != nil {
+		t.Fatalf("expired entries were not evicted: %v", err)
+	}
+	// Non-handle references are decoded as tokens, not looked up.
+	if tok, kind, err := s.Resolve(auth.Encode([]byte("raw"))); err != nil || string(tok) != "raw" || kind != "token" {
+		t.Fatalf("token reference not decoded: %q %s %v", tok, kind, err)
+	}
+}
+
+func TestStoreConcurrentAccess(t *testing.T) {
+	s := NewStore(10000, nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				h, err := s.Put([]byte("t"), time.Now().Add(time.Minute))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if _, _, err := s.Resolve(h); err != nil {
+					t.Error(err)
+					return
+				}
+				_, _, _ = s.Resolve("cap_unknown")
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestDelegateProducesVerifiableChild(t *testing.T) {
+	now := time.Now()
+	svc, root := newService(t, func() time.Time { return now })
+	res, err := svc.Delegate(Request{
+		Parent: auth.Encode(root), Targets: []string{"192.168.56.110"}, Ports: []int64{80, 443}, TTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Child.Depth != 1 || res.Child.RootID != res.Parent.ID || !res.ExpiresAt.Equal(res.Scope.NotAfter) {
+		t.Fatalf("unexpected result %+v", res)
+	}
+	child, _, err := svc.Store.Resolve(res.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := policy.ScanRequest(netip.MustParseAddr("192.168.56.110"), []uint16{80}, now)
+	if _, err := svc.Verifier.Authorize(child, ok); err != nil {
+		t.Fatalf("child should authorize its scope: %v", err)
+	}
+	outside := policy.ScanRequest(netip.MustParseAddr("192.168.56.110"), []uint16{22}, now)
+	if _, err := svc.Verifier.Authorize(child, outside); auth.KindOf(err) != auth.KindScope {
+		t.Fatalf("child authorized a port it was not delegated: %v", err)
+	}
+	// Default and maximum lifetime.
+	def, err := svc.Delegate(Request{Parent: auth.Encode(root), Targets: []string{"192.168.56.110"}, Ports: []int64{80}})
+	if err != nil || def.ExpiresAt.Sub(now) > 5*time.Minute || def.ExpiresAt.Sub(now) < 5*time.Minute-time.Second {
+		t.Fatalf("default TTL should be the maximum: %v %v", def.ExpiresAt.Sub(now), err)
+	}
+	if _, err := svc.Delegate(Request{Parent: auth.Encode(root), Targets: []string{"192.168.56.110"}, Ports: []int64{80}, TTL: time.Hour}); auth.KindOf(err) != auth.KindScope {
+		t.Fatalf("TTL above the limit must be refused, got %v", err)
+	}
+}
+
+func TestTaskCapability(t *testing.T) {
+	svc, root := newService(t, time.Now)
+	if _, _, err := svc.TaskCapability(); err == nil {
+		t.Fatal("no file configured: must fail")
+	}
+	path := filepath.Join(t.TempDir(), "task.cap")
+	svc.TaskCapabilityFile = path
+	if _, _, err := svc.TaskCapability(); err == nil {
+		t.Fatal("missing file: must fail")
+	}
+	if err := os.WriteFile(path, []byte(auth.Encode(root)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h1, info, err := svc.TaskCapability()
+	if err != nil || info.Depth != 0 {
+		t.Fatalf("valid task capability refused: %v", err)
+	}
+	if h2, _, _ := svc.TaskCapability(); h2 != h1 {
+		t.Fatal("unchanged capability should keep its handle")
+	}
+	// A file not signed by the trusted issuer is never handed out.
+	_, otherKey, _ := auth.GenerateIssuerKey()
+	forged, _ := auth.Issue(otherKey, audience, policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Ports: []uint16{80}, NotAfter: time.Now().Add(time.Hour),
+	})
+	if err := os.WriteFile(path, []byte(auth.Encode(forged)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.TaskCapability(); auth.KindOf(err) != auth.KindInvalid {
+		t.Fatalf("forged task capability accepted: %v", err)
+	}
+}

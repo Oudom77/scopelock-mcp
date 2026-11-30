@@ -1,0 +1,17 @@
+# Generated key material, bearer secrets, and runtime state: NEVER commit.
+secrets/
+state/
+*.key
+*.cap
+*.biscuit
+*.secret
+.env
+
+# Build output and logs
+bin/
+*.exe
+*.test
+*.out
+*.log
+*.jsonl
+.mock.pid

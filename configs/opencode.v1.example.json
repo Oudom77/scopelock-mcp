@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "scopelock_orch": {
+      "type": "remote",
+      "url": "http://127.0.0.1:8090/orchestrator/mcp",
+      "enabled": true
+    },
+    "scopelock_tools": {
+      "type": "remote",
+      "url": "http://127.0.0.1:8090/worker/mcp",
+      "enabled": true
+    }
+  }
+}

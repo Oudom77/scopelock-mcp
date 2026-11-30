@@ -1,0 +1,7 @@
+{
+  "audience": "scopelock-lab-gateway",
+  "networks": ["192.168.56.0/24"],
+  "ports": [22, 80, 443, 8080],
+  "artifacts": ["auth-log-01", "web-access-01"],
+  "ttl": "30m"
+}

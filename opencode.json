@@ -1,0 +1,23 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "scopelock-orchestrator",
+  "mcp": {
+    "servers": {
+      "scopelock_orch": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8090/orchestrator/mcp",
+        "oauth": false,
+        "codemode": false,
+        "headers": {
+          "Authorization": "Bearer {env:SCOPELOCK_ORCH_TOKEN}"
+        }
+      },
+      "scopelock_tools": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8090/worker/mcp",
+        "oauth": false,
+        "codemode": false
+      }
+    }
+  }
+}

@@ -1,0 +1,321 @@
+// Command scopelock-admin is the trusted administrator's tool. It is the
+// only program that ever touches the issuer private key, and it is never run
+// by, or exposed to, an AI agent.
+//
+//	scopelock-admin keygen     generate the issuer key pair
+//	scopelock-admin secrets    generate transport bearer secrets (backend & orchestrator)
+//	scopelock-admin issue      sign a root (task) capability from a policy file
+//	scopelock-admin pin        review and pin the upstream's tool contracts
+//	scopelock-admin attenuate  narrow a capability offline (no key needed)
+//	scopelock-admin inspect    verify a capability and print its blocks
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/toolcontract"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	cmds := map[string]func([]string) error{
+		"keygen":    keygen,
+		"secrets":   initSecrets,
+		"issue":     issue,
+		"pin":       pin,
+		"attenuate": attenuate,
+		"inspect":   inspect,
+	}
+	run, ok := cmds[os.Args[1]]
+	if !ok {
+		usage()
+		os.Exit(2)
+	}
+	if err := run(os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "scopelock-admin:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `usage: scopelock-admin <command> [flags]
+
+commands:
+  keygen     generate the issuer Ed25519 key pair (private key stays with the administrator)
+  secrets    generate bearer connection secrets for backend and orchestrator endpoints
+  issue      sign a root capability from a policy file
+  pin        fetch, display and pin the upstream MCP server's tool contracts
+  attenuate  append a restriction block to a capability, offline, without any key
+  inspect    verify a capability's signatures and print its blocks
+
+run "scopelock-admin <command> -h" for flags`)
+}
+
+func keygen(args []string) error {
+	fs := flag.NewFlagSet("keygen", flag.ExitOnError)
+	dir := fs.String("dir", "secrets", "directory for issuer.key and issuer.pub")
+	_ = fs.Parse(args)
+	pub, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		return err
+	}
+	privPath, pubPath, err := auth.WriteKeyPair(*dir, pub, priv)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("issuer private key: %s   (administrator only - never give this to the gateway or an agent)\n", privPath)
+	fmt.Printf("issuer public key:  %s   (give this to the gateway)\n", pubPath)
+	return nil
+}
+
+func initSecrets(args []string) error {
+	fs := flag.NewFlagSet("secrets", flag.ExitOnError)
+	dir := fs.String("dir", "secrets", "directory for connection secret files")
+	_ = fs.Parse(args)
+	for _, name := range []string{"backend.secret", "orch.secret"} {
+		path := filepath.Join(*dir, name)
+		if _, err := auth.EnsureSecret(path); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		fmt.Printf("connection secret ready: %s\n", path)
+	}
+	return nil
+}
+
+// policyFile is the administrator's root policy (see configs/root-policy.json).
+type policyFile struct {
+	Audience  string   `json:"audience"`
+	Networks  []string `json:"networks"`
+	Ports     []int64  `json:"ports"`
+	Artifacts []string `json:"artifacts"`
+	TTL       string   `json:"ttl"`
+}
+
+func loadPolicy(path string, now time.Time) (string, policy.Scope, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", policy.Scope{}, err
+	}
+	var pf policyFile
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&pf); err != nil {
+		return "", policy.Scope{}, fmt.Errorf("%s: %w", path, err)
+	}
+	ttl, err := time.ParseDuration(pf.TTL)
+	if err != nil || ttl <= 0 {
+		return "", policy.Scope{}, fmt.Errorf("%s: ttl must be a positive duration such as \"30m\"", path)
+	}
+	scope := policy.Scope{Artifacts: pf.Artifacts, NotAfter: now.Add(ttl)}
+	for _, n := range pf.Networks {
+		p, err := policy.ParseNetwork(n)
+		if err != nil {
+			return "", policy.Scope{}, err
+		}
+		scope.Networks = append(scope.Networks, p)
+	}
+	if len(pf.Ports) > 0 {
+		if scope.Ports, err = policy.ValidatePorts(pf.Ports); err != nil {
+			return "", policy.Scope{}, err
+		}
+	}
+	scope, err = scope.Normalize()
+	return pf.Audience, scope, err
+}
+
+func writeFile(path string, data []byte, mode os.FileMode) error {
+	if dir := filepath.Dir(path); dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, data, mode)
+}
+
+func issue(args []string) error {
+	fs := flag.NewFlagSet("issue", flag.ExitOnError)
+	keyPath := fs.String("key", "secrets/issuer.key", "issuer private key file")
+	policyPath := fs.String("policy", "configs/root-policy.json", "root policy file")
+	out := fs.String("out", "state/task.cap", "where to write the task capability (read by the gateway)")
+	_ = fs.Parse(args)
+
+	priv, err := auth.LoadPrivateKey(*keyPath)
+	if err != nil {
+		return fmt.Errorf("loading issuer key (run \"scopelock-admin keygen\" first?): %w", err)
+	}
+	audience, scope, err := loadPolicy(*policyPath, time.Now())
+	if err != nil {
+		return err
+	}
+	token, err := auth.Issue(priv, audience, scope)
+	if err != nil {
+		return err
+	}
+	if err := writeFile(*out, []byte(auth.Encode(token)+"\n"), 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("issued root capability -> %s\n", *out)
+	fmt.Printf("  audience:   %s\n", audience)
+	fmt.Printf("  operations: %s\n", strings.Join(scope.Operations(), ", "))
+	fmt.Printf("  networks:   %v\n", scope.Networks)
+	fmt.Printf("  ports:      %v\n", scope.Ports)
+	fmt.Printf("  artifacts:  %v\n", scope.Artifacts)
+	fmt.Printf("  expires:    %s\n", scope.NotAfter.Local().Format(time.RFC1123))
+	return nil
+}
+
+func pin(args []string) error {
+	fs := flag.NewFlagSet("pin", flag.ExitOnError)
+	upstream := fs.String("upstream", "http://127.0.0.1:9000/mcp", "upstream MCP endpoint to review")
+	secretFile := fs.String("backend-secret-file", "secrets/backend.secret", "upstream backend bearer secret file")
+	out := fs.String("out", "state/contracts.pinned.json", "pin file to write (stored with the gateway)")
+	_ = fs.Parse(args)
+
+	var secret string
+	var err error
+	if envSec := os.Getenv("SCOPELOCK_BACKEND_SECRET"); envSec != "" {
+		secret, err = auth.ValidateSecret(envSec)
+	} else {
+		secret, err = auth.LoadSecret(*secretFile)
+	}
+	if err != nil {
+		return fmt.Errorf("loading backend secret (run \"scopelock-admin secrets\" first?): %w", err)
+	}
+
+	tools, err := backend.New(*upstream, secret, 10*time.Second).ListTools(context.Background())
+	if err != nil {
+		return err
+	}
+	if len(tools) == 0 {
+		return errors.New("upstream advertises no tools")
+	}
+	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+	pins, err := toolcontract.NewPins(*upstream, tools, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Println("Review these upstream tool definitions. Pinning them means you approve them.")
+	for _, t := range tools {
+		schema, _ := json.Marshal(t.InputSchema)
+		fmt.Printf("\n  tool:         %s\n  description:  %s\n  input schema: %s\n  fingerprint:  %s\n",
+			t.Name, t.Description, schema, pins.Tools[t.Name].Fingerprint)
+	}
+	if err := writeFile(*out, nil, 0o644); err != nil {
+		return err
+	}
+	if err := pins.Save(*out); err != nil {
+		return err
+	}
+	fmt.Printf("\npinned %d tool contract(s) -> %s\n", len(tools), *out)
+	return nil
+}
+
+func attenuate(args []string) error {
+	fs := flag.NewFlagSet("attenuate", flag.ExitOnError)
+	in := fs.String("in", "state/task.cap", "capability to narrow")
+	out := fs.String("out", "", "output file (default: print to stdout)")
+	targets := fs.String("targets", "", "comma-separated IPs/CIDRs the child may scan")
+	ports := fs.String("ports", "", "comma-separated TCP ports the child may scan")
+	arts := fs.String("artifacts", "", "comma-separated artifact ids the child may read")
+	ttl := fs.Duration("ttl", 5*time.Minute, "child lifetime")
+	_ = fs.Parse(args)
+
+	raw, err := os.ReadFile(*in)
+	if err != nil {
+		return err
+	}
+	parent, err := auth.Decode(string(raw))
+	if err != nil {
+		return err
+	}
+	scope := policy.Scope{NotAfter: time.Now().Add(*ttl)}
+	for _, t := range splitList(*targets) {
+		p, err := policy.ParseNetwork(t)
+		if err != nil {
+			return err
+		}
+		scope.Networks = append(scope.Networks, p)
+	}
+	var nums []int64
+	for _, p := range splitList(*ports) {
+		var n int64
+		if _, err := fmt.Sscanf(p, "%d", &n); err != nil {
+			return fmt.Errorf("invalid port %q", p)
+		}
+		nums = append(nums, n)
+	}
+	if len(nums) > 0 {
+		if scope.Ports, err = policy.ValidatePorts(nums); err != nil {
+			return err
+		}
+	}
+	scope.Artifacts = splitList(*arts)
+	child, err := auth.Attenuate(parent, scope)
+	if err != nil {
+		return err
+	}
+	text := auth.Encode(child) + "\n"
+	if *out == "" {
+		fmt.Print(text)
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "attenuated capability (no issuer key used) -> %s\n", *out)
+	return writeFile(*out, []byte(text), 0o600)
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func inspect(args []string) error {
+	fs := flag.NewFlagSet("inspect", flag.ExitOnError)
+	in := fs.String("in", "state/task.cap", "capability file")
+	pubPath := fs.String("pub", "secrets/issuer.pub", "issuer public key file")
+	audience := fs.String("audience", "scopelock-lab-gateway", "audience to verify for")
+	_ = fs.Parse(args)
+
+	pub, err := auth.LoadPublicKey(*pubPath)
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(*in)
+	if err != nil {
+		return err
+	}
+	token, err := auth.Decode(string(raw))
+	if err != nil {
+		return err
+	}
+	v, err := auth.NewVerifier(pub, *audience)
+	if err != nil {
+		return err
+	}
+	info, err := v.Inspect(token)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("signature chain: valid\ncapability id:   %s\nroot id:         %s\ndelegation depth: %d\n\n%s\n",
+		info.ID, info.RootID, info.Depth, info.Dump)
+	return nil
+}

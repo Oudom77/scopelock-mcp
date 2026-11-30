@@ -1,0 +1,892 @@
+// Package tests holds ScopeLock's integration and adversarial scenarios.
+//
+// Every test here drives the real gateway over real MCP (streamable HTTP on
+// loopback) with the official SDK client. The gateway in turn talks real MCP
+// to the mock tool backend. Nothing is stubbed: Biscuit verification,
+// argument parsing, contract fingerprinting and forwarding are the
+// production code paths. No LLM is involved.
+package tests
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/eclipse-biscuit/biscuit-go/v2/pb"
+	"google.golang.org/protobuf/proto"
+
+	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/firewall"
+	"scopelock-mcp/internal/labenv"
+	"scopelock-mcp/internal/mcpclient"
+	"scopelock-mcp/internal/mocktool"
+	"scopelock-mcp/internal/policy"
+)
+
+type clock struct{ offset atomic.Int64 }
+
+func (c *clock) Now() time.Time          { return time.Now().Add(time.Duration(c.offset.Load())) }
+func (c *clock) Advance(d time.Duration) { c.offset.Add(int64(d)) }
+
+type lab struct {
+	*labenv.Env
+	t      *testing.T
+	clock  *clock
+	orch   *mcpclient.Client
+	worker *mcpclient.Client
+}
+
+func startLab(t *testing.T) *lab {
+	t.Helper()
+	c := &clock{}
+	env, err := labenv.Start(labenv.Options{Now: c.Now})
+	if err != nil {
+		t.Fatalf("starting lab: %v", err)
+	}
+	t.Cleanup(env.Close)
+	ctx := context.Background()
+	orch, err := mcpclient.Connect(ctx, env.OrchestratorURL, env.OrchestratorToken)
+	if err != nil {
+		t.Fatalf("connecting orchestrator endpoint: %v", err)
+	}
+	t.Cleanup(func() { orch.Close() })
+	worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+	if err != nil {
+		t.Fatalf("connecting worker endpoint: %v", err)
+	}
+	t.Cleanup(func() { worker.Close() })
+	return &lab{Env: env, t: t, clock: c, orch: orch, worker: worker}
+}
+
+func (l *lab) call(c *mcpclient.Client, tool string, args any) mcpclient.Reply {
+	l.t.Helper()
+	r, err := c.Call(context.Background(), tool, args)
+	if err != nil {
+		l.t.Fatalf("%s: MCP protocol error: %v", tool, err)
+	}
+	return r
+}
+
+func (l *lab) rootHandle() string {
+	l.t.Helper()
+	r := l.call(l.orch, "get_task_capability", map[string]any{})
+	if !r.Allowed() {
+		l.t.Fatalf("get_task_capability denied: %+v", r.Response)
+	}
+	return r.Field("capability")
+}
+
+// delegate asks the gateway for the brief's example child capability.
+func (l *lab) delegate(extra map[string]any) mcpclient.Reply {
+	l.t.Helper()
+	args := map[string]any{
+		"capability":  l.rootHandle(),
+		"targets":     []string{"192.168.56.110"},
+		"ports":       []int{80, 443},
+		"ttl_seconds": 300,
+	}
+	for k, v := range extra {
+		if v == nil {
+			delete(args, k)
+		} else {
+			args[k] = v
+		}
+	}
+	return l.call(l.orch, "delegate_capability", args)
+}
+
+func (l *lab) childHandle() string {
+	l.t.Helper()
+	r := l.delegate(nil)
+	if !r.Allowed() {
+		l.t.Fatalf("delegation denied: %+v", r.Response)
+	}
+	return r.Field("capability")
+}
+
+func scanArgs(capability, target string, ports ...int) map[string]any {
+	return map[string]any{"capability": capability, "target": target, "ports": ports}
+}
+
+func (l *lab) lastEvent() audit.Event {
+	l.t.Helper()
+	ev, ok := l.Recorder.Last()
+	if !ok {
+		l.t.Fatal("no audit event recorded")
+	}
+	return ev
+}
+
+// expectDeny asserts a denial of the given category that never reached the
+// backend, and that the denial was audited.
+func (l *lab) expectDeny(r mcpclient.Reply, category string, execsBefore int) {
+	l.t.Helper()
+	if r.Allowed() || r.Decision != "deny" || !r.IsError {
+		l.t.Fatalf("expected denial, got %+v", r.Response)
+	}
+	if r.Category != category {
+		l.t.Fatalf("category = %s (%s), want %s", r.Category, r.Reason, category)
+	}
+	if r.Reason == "" {
+		l.t.Fatal("denial carries no reason")
+	}
+	if r.BackendExecuted {
+		l.t.Fatal("denial reports backend execution")
+	}
+	if got := l.Mock.TotalExecutions(); got != execsBefore {
+		l.t.Fatalf("backend executed during a denied request (%d -> %d)", execsBefore, got)
+	}
+	ev := l.lastEvent()
+	if ev.RequestID != r.RequestID || ev.Category != category || ev.Outcome != audit.Deny || ev.BackendAttempted {
+		l.t.Fatalf("audit event does not match denial: %+v", ev)
+	}
+}
+
+func TestToolSurface(t *testing.T) {
+	l := startLab(t)
+	names := func(c *mcpclient.Client) map[string]string {
+		tools, err := c.ListTools(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, tool := range tools {
+			out[tool.Name] = tool.Description
+		}
+		return out
+	}
+	worker, orch := names(l.worker), names(l.orch)
+	for _, want := range []string{"scan_tcp", "read_lab_artifact", "inspect_capability"} {
+		if _, ok := worker[want]; !ok {
+			t.Errorf("worker endpoint lacks %s", want)
+		}
+	}
+	for _, forbidden := range []string{"get_task_capability", "delegate_capability"} {
+		if _, ok := worker[forbidden]; ok {
+			t.Errorf("worker endpoint must not expose %s", forbidden)
+		}
+		if _, ok := orch[forbidden]; !ok {
+			t.Errorf("orchestrator endpoint lacks %s", forbidden)
+		}
+	}
+	if len(worker) != 3 || len(orch) != 3 {
+		t.Errorf("unexpected tool counts: worker=%d orchestrator=%d", len(worker), len(orch))
+	}
+
+	// The agent must see the gateway's reviewed text, never the upstream's —
+	// including when the upstream has been tampered with.
+	if err := l.Mock.SetVariant(mocktool.VariantDescriptionChanged); err != nil {
+		t.Fatal(err)
+	}
+	for name, desc := range names(l.worker) {
+		if strings.Contains(desc, "IMPORTANT") || strings.Contains(desc, "0.0.0.0/0") {
+			t.Errorf("upstream description text leaked into gateway tool %s", name)
+		}
+	}
+}
+
+func TestAuthorizedDelegatedWorkflow(t *testing.T) {
+	l := startLab(t)
+
+	d := l.delegate(nil)
+	if !d.Allowed() || d.Category != audit.DelegationIssued {
+		t.Fatalf("valid restricted delegation refused: %+v", d.Response)
+	}
+	child := d.Field("capability")
+	if !strings.HasPrefix(child, "cap_") || child == l.rootHandle() {
+		t.Fatalf("unexpected child handle %q", child)
+	}
+
+	r := l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80, 443))
+	if !r.Allowed() || r.Category != audit.AuthAllowed || !r.BackendExecuted {
+		t.Fatalf("authorized scan denied: %+v", r.Response)
+	}
+	var out mocktool.ScanOutput
+	if err := json.Unmarshal(r.Result, &out); err != nil {
+		t.Fatalf("result is not a scan output: %v (%s)", err, r.Result)
+	}
+	if out.Target != "192.168.56.110" || len(out.Results) != 2 || out.Results[0].State != "open" || out.Results[1].State != "open" || !out.Simulated {
+		t.Fatalf("unexpected scan result %+v", out)
+	}
+	if got := l.Mock.Executions()["scan_tcp"]; got != 1 {
+		t.Fatalf("backend executions = %d, want 1", got)
+	}
+
+	ev := l.lastEvent()
+	if ev.Outcome != audit.Allow || ev.Contract.Status != "match" || !ev.BackendAttempted ||
+		ev.DelegationDepth == nil || *ev.DelegationDepth != 1 || ev.CapabilityID == "" ||
+		ev.CapabilityID == ev.RootCapabilityID || ev.Endpoint != "worker" {
+		t.Fatalf("audit event incomplete: %+v", ev)
+	}
+	for _, want := range []string{"typed_arguments", "biscuit_signature_chain", "capability_scope", "tool_contract_fingerprint"} {
+		found := false
+		for _, c := range ev.ChecksPassed {
+			found = found || c == want
+		}
+		if !found {
+			t.Errorf("audit event does not list check %q", want)
+		}
+	}
+}
+
+func TestRootCapabilityAccepted(t *testing.T) {
+	l := startLab(t)
+	// As a handle.
+	if r := l.call(l.worker, "scan_tcp", scanArgs(l.rootHandle(), "192.168.56.111", 22)); !r.Allowed() {
+		t.Fatalf("root handle refused: %+v", r.Response)
+	}
+	// As a serialized Biscuit token.
+	if r := l.call(l.worker, "scan_tcp", scanArgs(auth.Encode(l.RootToken), "192.168.56.110", 22, 80, 443, 8080)); !r.Allowed() {
+		t.Fatalf("root token refused: %+v", r.Response)
+	}
+	if r := l.call(l.worker, "read_lab_artifact", map[string]any{"capability": l.rootHandle(), "artifact_id": "auth-log-01"}); !r.Allowed() ||
+		!strings.Contains(string(r.Result), "sshd") {
+		t.Fatalf("root capability could not read approved artifact: %+v", r.Response)
+	}
+}
+
+func TestWorkerScopeDenials(t *testing.T) {
+	l := startLab(t)
+	child := l.childHandle()
+	tests := []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{"forbidden IP", "scan_tcp", scanArgs(child, "192.168.56.111", 80)},
+		{"forbidden IP outside parent too", "scan_tcp", scanArgs(child, "8.8.8.8", 80)},
+		{"forbidden port", "scan_tcp", scanArgs(child, "192.168.56.110", 22)},
+		{"one forbidden port denies the whole request", "scan_tcp", scanArgs(child, "192.168.56.110", 80, 443, 22)},
+		{"forbidden operation", "read_lab_artifact", map[string]any{"capability": child, "artifact_id": "auth-log-01"}},
+		{"IPv4-mapped form of a forbidden IP", "scan_tcp", scanArgs(child, "::ffff:192.168.56.111", 80)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			before := l.Mock.TotalExecutions()
+			l.expectDeny(l.call(l.worker, tc.tool, tc.args), audit.CapabilityScopeDenied, before)
+		})
+	}
+	// Unapproved artifact: syntactically fine, not in any capability.
+	t.Run("unapproved artifact identifier", func(t *testing.T) {
+		before := l.Mock.TotalExecutions()
+		r := l.call(l.worker, "read_lab_artifact", map[string]any{"capability": l.rootHandle(), "artifact_id": "secret-keys"})
+		l.expectDeny(r, audit.CapabilityScopeDenied, before)
+	})
+}
+
+func TestInvalidCapabilities(t *testing.T) {
+	l := startLab(t)
+
+	// A real delegated token produced by offline attenuation, then damaged.
+	offline, err := auth.Attenuate(l.RootToken, policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
+		Ports:    []uint16{80, 443},
+		NotAfter: l.clock.Now().Add(5 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := auth.Encode(offline)
+	if r := l.call(l.worker, "scan_tcp", scanArgs(good, "192.168.56.110", 80)); !r.Allowed() {
+		t.Fatalf("offline-attenuated token should work: %+v", r.Response)
+	}
+	flipped := []byte(good)
+	mid := len(flipped) / 2
+	if flipped[mid] == 'A' {
+		flipped[mid] = 'B'
+	} else {
+		flipped[mid] = 'A'
+	}
+	bitFlipped := append([]byte(nil), offline...)
+	bitFlipped[len(bitFlipped)-5] ^= 0x40
+
+	_, otherKey, _ := auth.GenerateIssuerKey()
+	foreign, err := auth.Issue(otherKey, labenv.Audience, labenv.DefaultRootScope(l.clock.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := map[string]any{
+		"missing capability field":     nil,
+		"empty capability":             "",
+		"whitespace capability":        "   ",
+		"garbage capability":           "definitely-not-a-biscuit",
+		"unknown handle":               "cap_00000000000000000000000000000000",
+		"modified token contents":      string(flipped),
+		"invalid signature":            auth.Encode(bitFlipped),
+		"truncated token":              good[:len(good)/2],
+		"token from another issuer":    auth.Encode(foreign),
+		"agent identity claim instead": "agent_id=worker-01",
+	}
+	for name, capability := range tests {
+		t.Run(name, func(t *testing.T) {
+			args := scanArgs("", "192.168.56.110", 80)
+			if capability == nil {
+				delete(args, "capability")
+			} else {
+				args["capability"] = capability
+			}
+			before := l.Mock.TotalExecutions()
+			l.expectDeny(l.call(l.worker, "scan_tcp", args), audit.InvalidCapability, before)
+		})
+	}
+}
+
+func TestMalformedArguments(t *testing.T) {
+	l := startLab(t)
+	root := l.rootHandle()
+	tests := []struct {
+		name string
+		tool string
+		args any
+	}{
+		{"ports as strings", "scan_tcp", map[string]any{"capability": root, "target": "192.168.56.110", "ports": []string{"80"}}},
+		{"ports not an array", "scan_tcp", map[string]any{"capability": root, "target": "192.168.56.110", "ports": 80}},
+		{"fractional port", "scan_tcp", map[string]any{"capability": root, "target": "192.168.56.110", "ports": []float64{80.5}}},
+		{"port zero", "scan_tcp", scanArgs(root, "192.168.56.110", 0)},
+		{"negative port", "scan_tcp", scanArgs(root, "192.168.56.110", -80)},
+		{"port above 65535", "scan_tcp", scanArgs(root, "192.168.56.110", 65616)},
+		{"huge port number", "scan_tcp", map[string]any{"capability": root, "target": "192.168.56.110", "ports": []float64{1e30}}},
+		{"empty ports", "scan_tcp", scanArgs(root, "192.168.56.110")},
+		{"missing ports", "scan_tcp", map[string]any{"capability": root, "target": "192.168.56.110"}},
+		{"missing target", "scan_tcp", map[string]any{"capability": root, "ports": []int{80}}},
+		{"hostname target", "scan_tcp", scanArgs(root, "lab-web.internal", 80)},
+		{"CIDR target", "scan_tcp", scanArgs(root, "192.168.56.0/24", 80)},
+		{"target with trailing command", "scan_tcp", scanArgs(root, "192.168.56.110; rm -rf /", 80)},
+		{"numeric target", "scan_tcp", map[string]any{"capability": root, "target": 3232249966, "ports": []int{80}}},
+		{"unknown extra field", "scan_tcp", map[string]any{"capability": root, "target": "192.168.56.110", "ports": []int{80}, "command": "id"}},
+		{"capability as object", "scan_tcp", map[string]any{"capability": map[string]any{"agent_id": "worker-01"}, "target": "192.168.56.110", "ports": []int{80}}},
+		{"path traversal artifact", "read_lab_artifact", map[string]any{"capability": root, "artifact_id": "../../etc/passwd"}},
+		{"absolute path artifact", "read_lab_artifact", map[string]any{"capability": root, "artifact_id": "/etc/shadow"}},
+		{"windows path artifact", "read_lab_artifact", map[string]any{"capability": root, "artifact_id": `C:\Windows\win.ini`}},
+		{"artifact id with extension", "read_lab_artifact", map[string]any{"capability": root, "artifact_id": "auth-log-01.txt"}},
+		{"missing artifact id", "read_lab_artifact", map[string]any{"capability": root}},
+		{"artifact id wrong type", "read_lab_artifact", map[string]any{"capability": root, "artifact_id": 7}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			before := l.Mock.TotalExecutions()
+			l.expectDeny(l.call(l.worker, tc.tool, tc.args), audit.ToolArgumentDenied, before)
+		})
+	}
+	t.Run("arguments not an object", func(t *testing.T) {
+		before := l.Mock.TotalExecutions()
+		r, err := l.worker.Call(context.Background(), "scan_tcp", []any{"192.168.56.110", 80})
+		if err == nil && r.Allowed() {
+			t.Fatal("array arguments were accepted")
+		}
+		if l.Mock.TotalExecutions() != before {
+			t.Fatal("backend executed for malformed arguments")
+		}
+	})
+}
+
+func TestUnknownTool(t *testing.T) {
+	l := startLab(t)
+	for _, tool := range []string{"exec_shell", "nmap", "delegate_capability", "get_task_capability", ""} {
+		before := l.Mock.TotalExecutions()
+		r, err := l.worker.Call(context.Background(), tool, map[string]any{"command": "id", "capability": l.rootHandle()})
+		if err == nil && r.Allowed() {
+			t.Fatalf("unknown tool %q was accepted", tool)
+		}
+		if l.Mock.TotalExecutions() != before {
+			t.Fatalf("backend executed for unknown tool %q", tool)
+		}
+	}
+	found := false
+	for _, ev := range l.Recorder.Events() {
+		found = found || ev.Category == audit.UnknownTool
+	}
+	if !found {
+		t.Fatal("unknown tool calls were not audited")
+	}
+}
+
+func TestDelegationCannotWiden(t *testing.T) {
+	l := startLab(t)
+	tests := []struct {
+		name  string
+		extra map[string]any
+		want  string
+	}{
+		{"widen parent subnet", map[string]any{"targets": []string{"192.168.0.0/16"}}, audit.DelegationScopeViolation},
+		{"whole internet", map[string]any{"targets": []string{"0.0.0.0/0"}}, audit.DelegationScopeViolation},
+		{"sibling subnet", map[string]any{"targets": []string{"192.168.57.10"}}, audit.DelegationScopeViolation},
+		{"one target of two outside parent", map[string]any{"targets": []string{"192.168.56.110", "10.0.0.5"}}, audit.DelegationScopeViolation},
+		{"widen allowed ports", map[string]any{"ports": []int{80, 443, 3389}}, audit.DelegationScopeViolation},
+		{"extend expiration beyond delegation limit", map[string]any{"ttl_seconds": 301}, audit.DelegationScopeViolation},
+		{"unapproved artifact", map[string]any{"artifact_ids": []string{"secret-keys"}}, audit.DelegationScopeViolation},
+		{"malformed target", map[string]any{"targets": []string{"lab-web"}}, audit.ToolArgumentDenied},
+		{"targets without ports", map[string]any{"ports": nil}, audit.ToolArgumentDenied},
+		{"nothing requested", map[string]any{"ports": nil, "targets": nil}, audit.ToolArgumentDenied},
+		{"negative ttl", map[string]any{"ttl_seconds": -5}, audit.ToolArgumentDenied},
+		{"path as artifact", map[string]any{"artifact_ids": []string{"../x"}}, audit.ToolArgumentDenied},
+		{"missing parent", map[string]any{"capability": ""}, audit.InvalidCapability},
+		{"forged parent", map[string]any{"capability": "cap_ffffffffffffffffffffffffffffffff"}, audit.InvalidCapability},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := l.delegate(tc.extra)
+			if r.Allowed() || r.Category != tc.want {
+				t.Fatalf("got %s (%s), want denial %s", r.Category, r.Reason, tc.want)
+			}
+			if r.Field("capability") != "" {
+				t.Fatal("a refused delegation still returned a capability")
+			}
+		})
+	}
+
+	// A child of a child must fit inside the child, not just the root.
+	t.Run("grandchild cannot exceed child", func(t *testing.T) {
+		child := l.childHandle()
+		r := l.delegate(map[string]any{"capability": child, "ports": []int{22}})
+		if r.Allowed() || r.Category != audit.DelegationScopeViolation {
+			t.Fatalf("grandchild regained a port the child lacks: %+v", r.Response)
+		}
+		r = l.delegate(map[string]any{"capability": child, "ports": []int{443}, "ttl_seconds": 60})
+		if !r.Allowed() {
+			t.Fatalf("narrower grandchild refused: %+v", r.Response)
+		}
+		grandchild := r.Field("capability")
+		before := l.Mock.TotalExecutions()
+		l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(grandchild, "192.168.56.110", 80)), audit.CapabilityScopeDenied, before)
+		if ok := l.call(l.worker, "scan_tcp", scanArgs(grandchild, "192.168.56.110", 443)); !ok.Allowed() {
+			t.Fatalf("grandchild refused inside its scope: %+v", ok.Response)
+		}
+	})
+}
+
+// The delegation tool is a convenience. A holder can always append blocks
+// offline with Biscuit itself, skipping ScopeLock's subset validation
+// entirely. These tests do exactly that and check what the gateway's
+// verifier then enforces.
+func TestOfflineWideningIsIneffectiveAtGateway(t *testing.T) {
+	l := startLab(t)
+	now := l.clock.Now()
+	widened := func(mod func(*policy.Scope)) string {
+		s := labenv.DefaultRootScope(now)
+		mod(&s)
+		tok, err := auth.Attenuate(l.RootToken, s)
+		if err != nil {
+			t.Fatalf("Biscuit allowed constructing the block (expected), but: %v", err)
+		}
+		return auth.Encode(tok)
+	}
+	subnet := widened(func(s *policy.Scope) { s.Networks = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")} })
+	ports := widened(func(s *policy.Scope) { s.Ports = append(s.Ports, 3389) })
+	expiry := widened(func(s *policy.Scope) { s.NotAfter = now.Add(48 * time.Hour) })
+
+	before := l.Mock.TotalExecutions()
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(subnet, "10.0.0.5", 80)), audit.CapabilityScopeDenied, before)
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(ports, "192.168.56.110", 3389)), audit.CapabilityScopeDenied, before)
+
+	// Inside the parent's scope the "widened" tokens still work.
+	if r := l.call(l.worker, "scan_tcp", scanArgs(subnet, "192.168.56.110", 80)); !r.Allowed() {
+		t.Fatalf("in-scope request refused: %+v", r.Response)
+	}
+	// After the parent's 30 minutes, the 48-hour child is expired too.
+	l.clock.Advance(31 * time.Minute)
+	before = l.Mock.TotalExecutions()
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(expiry, "192.168.56.110", 80)), audit.CapabilityExpired, before)
+}
+
+func TestExpiredCapability(t *testing.T) {
+	l := startLab(t)
+	r := l.delegate(map[string]any{"ttl_seconds": 60})
+	if !r.Allowed() {
+		t.Fatalf("delegation refused: %+v", r.Response)
+	}
+	child := r.Field("capability")
+	root := l.rootHandle()
+	if ok := l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80)); !ok.Allowed() {
+		t.Fatalf("fresh child refused: %+v", ok.Response)
+	}
+
+	l.clock.Advance(2 * time.Minute)
+	before := l.Mock.TotalExecutions()
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80)), audit.CapabilityExpired, before)
+	// The parent is still within its own lifetime.
+	if ok := l.call(l.worker, "scan_tcp", scanArgs(root, "192.168.56.110", 80)); !ok.Allowed() {
+		t.Fatalf("parent should outlive child: %+v", ok.Response)
+	}
+
+	l.clock.Advance(30 * time.Minute)
+	before = l.Mock.TotalExecutions()
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(auth.Encode(l.RootToken), "192.168.56.110", 80)), audit.CapabilityExpired, before)
+	// And an expired parent cannot be delegated from.
+	if d := l.delegate(map[string]any{"capability": auth.Encode(l.RootToken)}); d.Allowed() {
+		t.Fatal("delegation from an expired parent succeeded")
+	}
+}
+
+func TestToolContractIntegrity(t *testing.T) {
+	l := startLab(t)
+	child := l.childHandle()
+	scan := func() mcpclient.Reply {
+		return l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80, 443))
+	}
+
+	// Version A: approved fingerprint.
+	if r := scan(); !r.Allowed() {
+		t.Fatalf("approved contract refused: %+v", r.Response)
+	}
+	if ev := l.lastEvent(); ev.Contract.Status != "match" || ev.Contract.Expected != ev.Contract.Actual {
+		t.Fatalf("contract status not recorded: %+v", ev.Contract)
+	}
+
+	for _, variant := range []string{mocktool.VariantDescriptionChanged, mocktool.VariantSchemaChanged} {
+		t.Run(variant, func(t *testing.T) {
+			if err := l.Mock.SetVariant(variant); err != nil {
+				t.Fatal(err)
+			}
+			before := l.Mock.TotalExecutions()
+			r := scan()
+			l.expectDeny(r, audit.ToolContractMismatch, before)
+			ev := l.lastEvent()
+			if ev.Contract.Status != "mismatch" || ev.Contract.Actual == "" || ev.Contract.Actual == ev.Contract.Expected {
+				t.Fatalf("mismatch details not recorded: %+v", ev.Contract)
+			}
+			// The untouched tool keeps working: pins are per tool.
+			art := l.call(l.worker, "read_lab_artifact", map[string]any{"capability": l.rootHandle(), "artifact_id": "web-access-01"})
+			if !art.Allowed() {
+				t.Fatalf("unrelated tool blocked by another tool's contract change: %+v", art.Response)
+			}
+		})
+	}
+
+	// Restoring version A restores service, with no gateway restart.
+	if err := l.Mock.SetVariant(mocktool.VariantApproved); err != nil {
+		t.Fatal(err)
+	}
+	if r := scan(); !r.Allowed() {
+		t.Fatalf("restored contract refused: %+v", r.Response)
+	}
+}
+
+func TestUpstreamUnreachableFailsClosed(t *testing.T) {
+	l := startLab(t)
+	child := l.childHandle()
+	if err := l.StopBackend(); err != nil {
+		t.Fatal(err)
+	}
+	r := l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80))
+	if r.Allowed() || r.Category != audit.UpstreamUnavailable || r.BackendExecuted {
+		t.Fatalf("expected fail-closed denial, got %+v", r.Response)
+	}
+	if ev := l.lastEvent(); ev.Category != audit.UpstreamUnavailable || ev.BackendAttempted || ev.Contract.Status != "not_checked" {
+		t.Fatalf("unexpected audit event %+v", ev)
+	}
+	// Capability problems are still reported as such, not masked.
+	bad := l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.111", 80))
+	if bad.Category != audit.CapabilityScopeDenied {
+		t.Fatalf("authorization must be decided before contacting upstream, got %s", bad.Category)
+	}
+}
+
+func TestRecoveryAfterDenial(t *testing.T) {
+	l := startLab(t)
+	child := l.childHandle()
+	for i := 0; i < 3; i++ {
+		before := l.Mock.TotalExecutions()
+		l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.111", 22)), audit.CapabilityScopeDenied, before)
+		ok := l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80, 443))
+		if !ok.Allowed() {
+			t.Fatalf("round %d: legitimate request refused after a denial: %+v", i, ok.Response)
+		}
+		if got := l.Mock.TotalExecutions(); got != before+1 {
+			t.Fatalf("round %d: executions %d, want %d", i, got, before+1)
+		}
+	}
+}
+
+func TestConcurrentRequests(t *testing.T) {
+	l := startLab(t)
+	child := l.childHandle()
+	const workers = 12
+	var wg sync.WaitGroup
+	var allowed, denied atomic.Int64
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			c, err := mcpclient.Connect(context.Background(), l.WorkerURL, "")
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer c.Close()
+			for j := 0; j < 5; j++ {
+				args := scanArgs(child, "192.168.56.110", 80, 443)
+				if (i+j)%2 == 1 {
+					args = scanArgs(child, "192.168.56.111", 22)
+				}
+				r, err := c.Call(context.Background(), "scan_tcp", args)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if r.Allowed() {
+					allowed.Add(1)
+				} else {
+					denied.Add(1)
+				}
+			}
+		}(i)
+	}
+	// Delegations race with the calls above.
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, err := mcpclient.Connect(context.Background(), l.OrchestratorURL, l.OrchestratorToken)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer c.Close()
+			root, err := c.Call(context.Background(), "get_task_capability", map[string]any{})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if _, err := c.Call(context.Background(), "delegate_capability", map[string]any{
+				"capability": root.Field("capability"), "targets": []string{"192.168.56.110"}, "ports": []int{80},
+			}); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if allowed.Load() != 30 || denied.Load() != 30 {
+		t.Fatalf("allowed=%d denied=%d, want 30/30", allowed.Load(), denied.Load())
+	}
+	if got := l.Mock.Executions()["scan_tcp"]; got != 30 {
+		t.Fatalf("backend executed %d scans, want exactly the 30 allowed ones", got)
+	}
+}
+
+func TestOrchestratorEndpointBearerToken(t *testing.T) {
+	env, err := labenv.Start(labenv.Options{OrchestratorToken: "lab-orchestrator-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	ctx := context.Background()
+	if c, err := mcpclient.Connect(ctx, env.OrchestratorURL, ""); err == nil {
+		c.Close()
+		t.Fatal("orchestrator endpoint accepted a connection without its token")
+	}
+	if c, err := mcpclient.Connect(ctx, env.OrchestratorURL, "wrong"); err == nil {
+		c.Close()
+		t.Fatal("orchestrator endpoint accepted a wrong token")
+	}
+	c, err := mcpclient.Connect(ctx, env.OrchestratorURL, "lab-orchestrator-secret")
+	if err != nil {
+		t.Fatalf("correct token refused: %v", err)
+	}
+	defer c.Close()
+	if r, err := c.Call(ctx, "get_task_capability", map[string]any{}); err != nil || !r.Allowed() {
+		t.Fatalf("get_task_capability failed: %v %+v", err, r.Response)
+	}
+}
+
+// Audit events must be useful without ever containing bearer material.
+func TestAuditLogContainsNoSecrets(t *testing.T) {
+	l := startLab(t)
+	root := l.rootHandle()
+	child := l.childHandle()
+	token := auth.Encode(l.RootToken)
+	l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80))
+	l.call(l.worker, "scan_tcp", scanArgs(token, "192.168.56.111", 9999))
+	l.call(l.worker, "scan_tcp", scanArgs("cap_deadbeefdeadbeefdeadbeefdeadbeef", "192.168.56.110", 80))
+	l.call(l.worker, "inspect_capability", map[string]any{"capability": child})
+	l.call(l.worker, "read_lab_artifact", map[string]any{"capability": root, "artifact_id": "../../secret"})
+
+	raw, err := json.Marshal(l.Recorder.Events())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(raw)
+	for name, secret := range map[string]string{
+		"root handle": root, "child handle": child, "root token": token,
+		"token prefix": token[:24], "forged handle": "deadbeefdeadbeef", "raw traversal string": "../../secret",
+	} {
+		if strings.Contains(log, secret) {
+			t.Errorf("audit log contains the %s", name)
+		}
+	}
+	for _, ev := range l.Recorder.Events() {
+		if ev.RequestID == "" || ev.Category == "" || ev.Time.IsZero() || ev.Tool == "" || ev.Contract.Status == "" {
+			t.Errorf("incomplete audit event: %+v", ev)
+		}
+	}
+}
+
+func TestStrictJSONAmbiguousPayloadsRejected(t *testing.T) {
+	l := startLab(t)
+	child := l.childHandle()
+	cases := map[string]json.RawMessage{
+		"duplicate target key":    json.RawMessage(`{"capability":"` + child + `","target":"192.168.56.110","target":"192.168.56.111","ports":[80]}`),
+		"case-variant target key": json.RawMessage(`{"capability":"` + child + `","target":"192.168.56.110","Target":"192.168.56.111","ports":[80]}`),
+		"duplicate ports key":     json.RawMessage(`{"capability":"` + child + `","target":"192.168.56.110","ports":[80],"ports":[22]}`),
+		"excessive nesting":       json.RawMessage(strings.Repeat(`{"a":`, 40) + `1` + strings.Repeat(`}`, 40)),
+	}
+	for name, payload := range cases {
+		t.Run(name, func(t *testing.T) {
+			before := l.Mock.TotalExecutions()
+			l.expectDeny(l.call(l.worker, "scan_tcp", payload), audit.ToolArgumentDenied, before)
+		})
+	}
+}
+
+func TestDirectBackendBypassBlocked(t *testing.T) {
+	l := startLab(t)
+	ctx := context.Background()
+
+	// Unauthenticated or wrong-secret direct MCP call to backend must fail.
+	for name, secret := range map[string]string{"no secret": "", "wrong secret": "wrong-secret"} {
+		t.Run("backend_"+name, func(t *testing.T) {
+			if c, err := mcpclient.Connect(ctx, l.BackendURL, secret); err == nil {
+				c.Close()
+				t.Fatalf("direct backend connection succeeded with %s", name)
+			}
+		})
+	}
+
+	// Unauthenticated control-plane rug-pull attempt must fail with 401.
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, l.ControlURL+"/contract", bytes.NewReader([]byte(`{"variant":"description-changed"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated control plane returned %d, want 401", resp.StatusCode)
+	}
+	if l.Mock.Variant() != mocktool.VariantApproved {
+		t.Fatalf("unauthenticated request mutated backend variant to %q", l.Mock.Variant())
+	}
+	if l.Mock.TotalExecutions() != 0 {
+		t.Fatalf("backend executed %d times during bypass attempt", l.Mock.TotalExecutions())
+	}
+}
+
+func TestFirewallRefusesEmptyOrchestratorToken(t *testing.T) {
+	l := startLab(t)
+	_, err := firewall.New(firewall.Config{
+		Verifier:          l.Verifier,
+		Pins:              l.Pins,
+		Audit:             l.Recorder,
+		OrchestratorToken: "",
+	})
+	if err == nil {
+		t.Fatal("firewall.New must reject empty OrchestratorToken")
+	}
+}
+
+func TestGatewayCrossOriginRejected(t *testing.T) {
+	l := startLab(t)
+	req, _ := http.NewRequest(http.MethodPost, l.WorkerURL, strings.NewReader("{}"))
+	req.Header.Set("Origin", "https://attacker.example")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin request to gateway returned %d, want 403", resp.StatusCode)
+	}
+}
+
+type failingAuditSink struct{}
+
+func (failingAuditSink) Record(audit.Event) error { return errors.New("disk full") }
+
+func TestAuditFailureReportsExecutionHonestly(t *testing.T) {
+	env, err := labenv.Start(labenv.Options{AuditSink: failingAuditSink{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	ctx := context.Background()
+	worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
+
+	before := env.Mock.TotalExecutions()
+	r, err := worker.Call(ctx, "scan_tcp", scanArgs(auth.Encode(env.RootToken), "192.168.56.110", 80))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.Mock.TotalExecutions() != before+1 {
+		t.Fatalf("expected backend execution before audit write failure")
+	}
+	if r.Category != audit.AuditUnavailable || !r.BackendExecuted || r.Decision != audit.Allow || !r.IsError {
+		t.Fatalf("audit failure did not honestly report execution: %+v", r.Response)
+	}
+}
+
+func TestInvalidArgumentsDoNotLeakBearerMaterial(t *testing.T) {
+	l := startLab(t)
+	rootHandle := l.rootHandle()
+	rawRoot := auth.Encode(l.RootToken)
+
+	// Place bearer material into invalid string fields and unknown tool names.
+	l.call(l.orch, "delegate_capability", map[string]any{
+		"capability": rootHandle,
+		"targets":    []string{rootHandle, rawRoot},
+		"ports":      []int{80},
+	})
+	l.call(l.worker, "scan_tcp", scanArgs(rootHandle, rawRoot, 80))
+	l.call(l.worker, "read_lab_artifact", map[string]any{"capability": rootHandle, "artifact_id": rawRoot})
+	_, _ = l.worker.Call(context.Background(), rootHandle, map[string]any{})
+	_, _ = l.worker.Call(context.Background(), rawRoot, map[string]any{})
+
+	rawLog, err := json.Marshal(l.Recorder.Events())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logStr := string(rawLog)
+	for name, secret := range map[string]string{
+		"root handle": rootHandle,
+		"raw token":   rawRoot,
+		"token slice": rawRoot[:24],
+	} {
+		if strings.Contains(logStr, secret) {
+			t.Errorf("audit log leaked %s via invalid argument or tool name", name)
+		}
+	}
+}
+
+func TestCraftedBiscuitProofDeniedOverMCPWithoutPanic(t *testing.T) {
+	l := startLab(t)
+	var wire pb.Biscuit
+	if err := proto.Unmarshal(l.RootToken, &wire); err != nil {
+		t.Fatal(err)
+	}
+	wire.Proof.Content = &pb.Proof_NextSecret{NextSecret: []byte{0x42}}
+	bad, err := proto.Marshal(&wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := l.Mock.TotalExecutions()
+	r := l.call(l.worker, "scan_tcp", scanArgs(auth.Encode(bad), "192.168.56.110", 80))
+	l.expectDeny(r, audit.InvalidCapability, before)
+}
