@@ -1,6 +1,18 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "scopelock-orchestrator",
+  "permissions": [
+    {
+      "action": "scopelock_orch_*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "scopelock_tools_*",
+      "resource": "*",
+      "effect": "deny"
+    }
+  ],
   "mcp": {
     "servers": {
       "scopelock_orch": {

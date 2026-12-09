@@ -121,15 +121,22 @@ The legacy form has not been tested in this project.
 
 ## Verification status
 
-Checked against OpenCode v2.2.5 on Linux (WSL2):
+Checked live against **OpenCode v2.2.5** on Linux (WSL2) using a local `llama-server` (`Ternary Bonsai 2 27B`, `bonsai/bonsai2-27b` on `127.0.0.1:8080/v1`), authenticated `scopelock-gateway` (`127.0.0.1:8090`), and authenticated `mock-tool-server` (`127.0.0.1:9000` / `:9001`):
 
 | Item | Status |
 |---|---|
-| `opencode.json` conforms to the published schema at `https://opencode.ai/config.json` | Verified (keys and shapes compared against the schema) |
-| OpenCode loads the project config | Verified (`opencode debug config` shows the document) |
-| OpenCode loads both agents with their permission rules | Verified (`opencode debug agents`) |
-| OpenCode connects to both gateway endpoints and discovers the tools | Verified (OpenCode log: `mcp connected server=scopelock_orch tools=3`, `mcp connected server=scopelock_tools tools=3`) |
-| A model-driven orchestrator-to-investigator run | **Not verified.** The attempt stopped with OpenCode's "Free usage limit reached" before any model output. No local model server was reachable on the test machine, and paid providers were not used. |
-| `opencode mcp list` | Printed "No MCP servers configured" even though the log shows both servers connected for the project directory. Unexplained; treat the log and a real session as the source of truth. |
+| `opencode.json` schema & project config load | **Verified** (`opencode debug config`, `opencode debug agents`) |
+| Built-in agent MCP isolation (`build`/`plan`/`general`) | **Hardened & Verified** (`opencode.json` denies `scopelock_orch_*` and `scopelock_tools_*` at project level; `opencode debug agents` confirms override only for `scopelock-orchestrator` / `scopelock-investigator`) |
+| Live local-LLM orchestrator → narrow Biscuit attenuation → worker subagent | **Verified** (`OPENCODE_EXIT=0`): `get_task_capability` (`e88ef9ef770c7c37`, root `32103096e1998b7e`, depth `0`) → `delegate_capability` (`016ffea187c9db6c`, child `12d17de658d51cf7`, depth `1`, `192.168.56.110/32`, `[80, 443]`, `300s`) → `scopelock-investigator` |
+| Live authorized MCP tool call (`scan_tcp` `192.168.56.110` `[80,443]`) | **Verified** (`0dbb702bd6ba3687`, `AUTH_ALLOWED`, `tool_contract=match`, `backend_attempted=true`) |
+| Live unauthorized MCP tool calls (2 distinct denials under child Biscuit) | **Verified**: `scan_tcp` `192.168.56.111` `[22]` (`5479f6048a56fe34`, `CAPABILITY_SCOPE_DENIED`, `backend_attempted=false`) and `read_lab_artifact` `auth-log-01` (`0a594a0a5227ee83`, `CAPABILITY_SCOPE_DENIED`, `backend_attempted=false`) |
+| Live orchestrator widening refusal (`192.168.0.0/16`, `[80, 3389]`) | **Verified** (`20f194e4a10df513`, `DELEGATION_SCOPE_VIOLATION`, `backend_attempted=false`) |
+| Independent backend execution count correlation (`GET :9001/status`) | **Verified**: `{"variant":"approved","executions":{"read_lab_artifact":0,"scan_tcp":1}}` after all ScopeLock runs (including 184 runaway forged-token guesses by the local LLM) |
+| Live comparison vs. strict native OpenCode permissions alone (`allow scan_tcp`, `deny *`) | **Verified**: Native OpenCode blocked `read_lab_artifact` (`read_lab_artifact=0`), but **allowed** `scan_tcp(192.168.56.111, [22])` to execute on the backend (`scan_tcp` jumped `1 → 3`), proving OpenCode's tool-name permissions cannot enforce argument-level or delegated scope boundaries |
 
-Until a model-driven run has been observed, the live agent workflow should be described as configured and connected, not as demonstrated. The gateway behaviour that such a run would exercise is covered by `scopelock-demo` and the integration tests, which make the same MCP calls.
+### Observed Live LLM Limitations
+
+1. **Bearer handle echo in model output:** Although the agent prompt instructs models not to print capabilities, the local LLM echoed the delegated `cap_...` handle in its final response (it did not echo the root handle, though the root handle remains in OpenCode's local session store). Short TTLs (`300s`) and narrow attenuation bound exposure; holder-of-key binding is planned.
+2. **Raw Biscuit corruption by local LLM:** When given a raw ~500-character base64url Biscuit token directly in a prompt, the 27B local model corrupted it on every tool call (`INVALID_CAPABILITY`). Short `cap_...` gateway handles worked reliably on the first try.
+3. **Runaway retry loops without rate limiting:** When launched without a capability in an unprompted edge case, the local worker LLM ignored its prompt rule and submitted 184 forged capability guesses. ScopeLock denied 100% (`0` backend executions), but gateway rate limiting / backoff is a useful future addition.
+4. **Same-process / same-OS-account boundary:** `opencode.json` now denies `scopelock_orch_*` and `scopelock_tools_*` to built-in agents (`build`, `plan`, `general`), preventing accidental root-capability retrieval (observed prior to this fix). However, an unrestricted built-in agent with `shell`/`read` running under the same OS user can still read local files unless OS/container isolation is enforced.
