@@ -4,42 +4,68 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"net"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/session"
 )
 
-// Endpoint names, used in audit events and URL paths.
+// Endpoint names, headers, and URL paths.
 const (
 	EndpointOrchestrator = "orchestrator"
 	EndpointWorker       = "worker"
 
 	PathOrchestrator = "/orchestrator/mcp"
 	PathWorker       = "/worker/mcp"
+
+	// HeaderSessionToken carries the broker-issued authenticated session token
+	// supplied by a trusted adapter/harness (never from untrusted tool args).
+	HeaderSessionToken = "X-ScopeLock-Session-Token"
 )
+
+type callerSessionCtxKey struct{}
+type callerHostCtxKey struct{}
+
+type authenticatedSession struct {
+	session session.Session
+	err     error
+}
+
+func callerSessionFromContext(ctx context.Context) (authenticatedSession, bool) {
+	v, ok := ctx.Value(callerSessionCtxKey{}).(authenticatedSession)
+	return v, ok
+}
+
+func callerHostFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(callerHostCtxKey{}).(string)
+	return v
+}
 
 // The tool definitions below are the gateway's own reviewed text. They are
 // what the agent sees. Upstream tool descriptions are never relayed.
 
-const capabilityParam = `"capability":{"type":"string","description":"Capability reference authorizing this call (a cap_... handle, or a base64url Biscuit token)."}`
+const capabilityParam = `"capability":{"type":"string","description":"Optional capability reference (cap_... handle or base64url Biscuit token) when not using an authenticated broker session."}`
+const grantIDParam = `"grant_id":{"type":"string","description":"Optional non-secret broker grant identifier when multiple grants are bound to the session."}`
 
 var (
 	scanTool = &mcp.Tool{
 		Name:        "scan_tcp",
-		Description: "Check TCP port state on ONE approved lab host (simulated lab network). Requires a capability whose scope covers the target address and every requested port; if any port is outside the scope the whole call is denied. A response with \"decision\":\"deny\" means nothing was executed.",
-		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["target","ports","capability"],"properties":{` +
+		Description: "Check TCP port state on ONE approved lab host (simulated lab network). Requires an authorized capability (bound to your broker session or presented explicitly) whose scope covers the target address and every requested port; if any port is outside the scope the whole call is denied. A response with \"decision\":\"deny\" means nothing was executed.",
+		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["target","ports"],"properties":{` +
 			`"target":{"type":"string","description":"Literal IP address of the lab host, e.g. 192.168.56.110. No hostnames or CIDR ranges."},` +
 			`"ports":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"integer","minimum":1,"maximum":65535},"description":"TCP ports to check."},` +
-			capabilityParam + `}}`),
+			capabilityParam + `,` + grantIDParam + `}}`),
 	}
 	artifactTool = &mcp.Tool{
 		Name:        "read_lab_artifact",
-		Description: "Read one predefined synthetic lab artifact (for example a log excerpt) by identifier. Requires a capability whose scope includes that artifact. This is not a file reader: paths are rejected.",
-		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["artifact_id","capability"],"properties":{` +
+		Description: "Read one predefined synthetic lab artifact (for example a log excerpt) by identifier. Requires an authorized capability whose scope includes that artifact. This is not a file reader: paths are rejected.",
+		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["artifact_id"],"properties":{` +
 			`"artifact_id":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$","description":"Identifier of a predefined lab artifact, e.g. auth-log-01."},` +
-			capabilityParam + `}}`),
+			capabilityParam + `,` + grantIDParam + `}}`),
 	}
 	taskCapabilityTool = &mcp.Tool{
 		Name:        "get_task_capability",
@@ -49,8 +75,9 @@ var (
 	delegateTool = &mcp.Tool{
 		Name:        "delegate_capability",
 		Description: "Create a NARROWER capability for a worker subagent from a parent capability (Biscuit attenuation). Request only what the worker's task needs. Requests that exceed the parent's networks, ports, artifacts or lifetime are refused.",
-		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["capability"],"properties":{` +
-			`"capability":{"type":"string","description":"Parent capability reference (from get_task_capability)."},` +
+		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
+			`"capability":{"type":"string","description":"Parent capability reference (omit when using an authenticated broker session)."},` +
+			grantIDParam + `,` +
 			`"targets":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Hosts or networks the worker may scan: IP addresses or CIDR prefixes, e.g. [\"192.168.56.110\"]. Requires ports."},` +
 			`"ports":{"type":"array","maxItems":64,"items":{"type":"integer","minimum":1,"maximum":65535},"description":"TCP ports the worker may scan, e.g. [80,443]. Requires targets."},` +
 			`"artifact_ids":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Lab artifacts the worker may read. Omit if none."},` +
@@ -70,16 +97,10 @@ func (g *Gateway) buildServer(endpoint string, tools map[*mcp.Tool]rawHandler) *
 	known := map[string]bool{}
 	for tool, handler := range tools {
 		known[tool.Name] = true
-		// Low-level AddTool: the gateway does its own strict decoding so
-		// that malformed arguments are audited rather than rejected
-		// silently by schema validation.
 		srv.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return handler(ctx, endpoint, req.Params.Arguments), nil
 		})
 	}
-	// Record calls to tools this endpoint does not expose. The tool name is
-	// replaced with "(unknown)" so misplaced bearer material in an unknown tool
-	// name can never leak into audit logs.
 	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if method == "tools/call" {
@@ -126,10 +147,32 @@ func requireBearer(secret string, next http.Handler) http.Handler {
 	})
 }
 
+func (g *Gateway) withCallerContext(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		host := r.RemoteAddr
+		if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			host = h
+		}
+		ctx = context.WithValue(ctx, callerHostCtxKey{}, host)
+
+		if tok := strings.TrimSpace(r.Header.Get(HeaderSessionToken)); tok != "" {
+			var as authenticatedSession
+			if g.cfg.Broker == nil {
+				as.err = session.ErrUnknownSession
+			} else {
+				as.session, as.err = g.cfg.Broker.Sessions.Authenticate(tok)
+			}
+			ctx = context.WithValue(ctx, callerSessionCtxKey{}, as)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // Handler returns the gateway's HTTP handler:
 //
 //	/orchestrator/mcp   get_task_capability, delegate_capability, inspect_capability (mandatory bearer auth)
-//	/worker/mcp         scan_tcp, read_lab_artifact, inspect_capability (optional connection bearer auth + mandatory Biscuit)
+//	/worker/mcp         scan_tcp, read_lab_artifact, inspect_capability (optional bearer auth + Biscuit/broker session)
 //	/healthz            liveness
 func (g *Gateway) Handler() http.Handler {
 	opts := &mcp.StreamableHTTPOptions{
@@ -141,9 +184,9 @@ func (g *Gateway) Handler() http.Handler {
 	orch, worker := g.OrchestratorServer(), g.WorkerServer()
 	orchHandler := requireBearer(
 		g.cfg.OrchestratorToken,
-		mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return orch }, opts),
+		g.withCallerContext(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return orch }, opts)),
 	)
-	workerHandler := http.Handler(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return worker }, opts))
+	workerHandler := g.withCallerContext(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return worker }, opts))
 	if g.cfg.WorkerToken != "" {
 		workerHandler = requireBearer(g.cfg.WorkerToken, workerHandler)
 	}

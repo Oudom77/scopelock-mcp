@@ -25,6 +25,7 @@ import (
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/revocation"
 	"scopelock-mcp/internal/toolcontract"
 )
 
@@ -40,6 +41,7 @@ func main() {
 		"pin":       pin,
 		"attenuate": attenuate,
 		"inspect":   inspect,
+		"revoke":    revokeCmd,
 	}
 	run, ok := cmds[os.Args[1]]
 	if !ok {
@@ -62,6 +64,7 @@ commands:
   pin        fetch, display and pin the upstream MCP server's tool contracts
   attenuate  append a restriction block to a capability, offline, without any key
   inspect    verify a capability's signatures and print its blocks
+  revoke     revoke a capability (cascades root->children), session, or context
 
 run "scopelock-admin <command> -h" for flags`)
 }
@@ -100,6 +103,7 @@ func initSecrets(args []string) error {
 // policyFile is the administrator's root policy (see configs/root-policy.json).
 type policyFile struct {
 	Audience  string   `json:"audience"`
+	ContextID string   `json:"context_id,omitempty"`
 	Networks  []string `json:"networks"`
 	Ports     []int64  `json:"ports"`
 	Artifacts []string `json:"artifacts"`
@@ -121,7 +125,7 @@ func loadPolicy(path string, now time.Time) (string, policy.Scope, error) {
 	if err != nil || ttl <= 0 {
 		return "", policy.Scope{}, fmt.Errorf("%s: ttl must be a positive duration such as \"30m\"", path)
 	}
-	scope := policy.Scope{Artifacts: pf.Artifacts, NotAfter: now.Add(ttl)}
+	scope := policy.Scope{Artifacts: pf.Artifacts, NotAfter: now.Add(ttl), ContextID: pf.ContextID}
 	for _, n := range pf.Networks {
 		p, err := policy.ParseNetwork(n)
 		if err != nil {
@@ -317,5 +321,42 @@ func inspect(args []string) error {
 	}
 	fmt.Printf("signature chain: valid\ncapability id:   %s\nroot id:         %s\ndelegation depth: %d\n\n%s\n",
 		info.ID, info.RootID, info.Depth, info.Dump)
+	return nil
+}
+
+func revokeCmd(args []string) error {
+	fs := flag.NewFlagSet("revoke", flag.ExitOnError)
+	revFile := fs.String("revocations", "state/revoked.json", "trusted revocation state file")
+	capID := fs.String("id", "", "capability or root capability ID to revoke (16+ hex chars; revoking root cascades to all children)")
+	sessID := fs.String("session", "", "session ID to revoke")
+	ctxID := fs.String("context", "", "authorization context ID to revoke")
+	reason := fs.String("reason", "revoked by administrator", "human-readable revocation reason")
+	_ = fs.Parse(args)
+
+	if *capID == "" && *sessID == "" && *ctxID == "" {
+		return errors.New("specify at least one of --id, --session, or --context")
+	}
+	store, err := revocation.New(*revFile, time.Now)
+	if err != nil {
+		return err
+	}
+	if *capID != "" {
+		if err := store.RevokeCapability(*capID, *reason); err != nil {
+			return err
+		}
+		fmt.Printf("revoked capability id %s in %s\n", *capID, *revFile)
+	}
+	if *sessID != "" {
+		if err := store.RevokeSession(*sessID, *reason); err != nil {
+			return err
+		}
+		fmt.Printf("revoked session %s in %s\n", *sessID, *revFile)
+	}
+	if *ctxID != "" {
+		if err := store.RevokeContext(*ctxID, *reason); err != nil {
+			return err
+		}
+		fmt.Printf("revoked context %s in %s\n", *ctxID, *revFile)
+	}
 	return nil
 }

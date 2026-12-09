@@ -1,15 +1,19 @@
 // Package firewall is the ScopeLock enforcement point. For every protected
 // tool call it runs, in order:
 //
-//  1. strict unambiguous JSON and typed argument validation;
-//  2. capability resolution (handle or token);
-//  3. Biscuit signature-chain verification (with wire validation and Datalog
+//  1. bounded invalid-request rate limiting;
+//  2. strict unambiguous JSON and typed argument validation;
+//  3. caller session / capability resolution (brokered zero-credential binding
+//     or explicit Biscuit/handle resolution);
+//  4. Biscuit signature-chain verification (with wire validation and Datalog
 //     bounds) and evaluation of every block's checks plus the deny-by-default
-//     policy, against facts the gateway derives from the parsed arguments;
-//  4. upstream tool-contract SHA-256 fingerprint verification;
-//  5. forwarding of exactly the validated arguments over authenticated HTTP;
-//  6. strict typed validation of upstream structured output;
-//  7. structured audit logging (with honest AUDIT_UNAVAILABLE on write error).
+//     policy, against facts the gateway derives from authenticated context and
+//     parsed arguments;
+//  5. synchronous cascading revocation check (fail-closed on store error);
+//  6. upstream tool-contract SHA-256 fingerprint verification;
+//  7. forwarding of validated arguments with correlated X-ScopeLock-Request-ID;
+//  8. strict typed validation of upstream structured output;
+//  9. structured audit logging (with honest AUDIT_UNAVAILABLE on write error).
 //
 // Any failure stops the pipeline; later steps do not run.
 package firewall
@@ -29,8 +33,11 @@ import (
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/revocation"
+	"scopelock-mcp/internal/session"
 	"scopelock-mcp/internal/toolcontract"
 )
 
@@ -38,7 +45,16 @@ import (
 type Config struct {
 	Verifier   *auth.Verifier
 	Delegation *delegation.Service
-	Upstream   backend.Upstream
+	// Broker is optional for legacy handle/token mode; when set, authenticated
+	// session callers resolve capabilities strictly server-side with zero
+	// credentials in LLM prompts or tool arguments.
+	Broker *broker.Broker
+	// Revocation checks Biscuit revocation IDs, sessions, and contexts before
+	// dispatch. When set, store errors fail closed.
+	Revocation *revocation.Store
+	// Limiter bounds repeated invalid/forged credential attempts.
+	Limiter  *DenialLimiter
+	Upstream backend.Upstream
 	// Pins are the administrator-approved upstream tool contracts.
 	Pins  *toolcontract.Pins
 	Audit audit.Sink
@@ -181,11 +197,48 @@ func refKind(ref string) string {
 	}
 }
 
+func callerRateKey(ctx context.Context, endpoint string) string {
+	if authSess, ok := callerSessionFromContext(ctx); ok && authSess.session.ID != "" {
+		return endpoint + "|sess:" + authSess.session.ID
+	}
+	if host := callerHostFromContext(ctx); host != "" {
+		return endpoint + "|host:" + host
+	}
+	return endpoint + "|local"
+}
+
+// checkRevocation verifies all Biscuit block revocation IDs, session ID, and
+// context ID against the trusted revocation store (failing closed on error).
+func (g *Gateway) checkRevocation(ev *audit.Event, revIDs []string) bool {
+	if g.cfg.Revocation == nil {
+		return true
+	}
+	revoked, entry, err := g.cfg.Revocation.Check(revIDs, ev.SessionID, ev.ContextID)
+	if err != nil {
+		deny(ev, audit.RevocationUnavailable, "revocation state is unavailable or corrupted; failing closed")
+		return false
+	}
+	if revoked {
+		reason := fmt.Sprintf("authorization has been revoked (%s)", entry.Kind)
+		if entry.Reason != "" {
+			reason += ": " + entry.Reason
+		}
+		deny(ev, audit.CapabilityRevoked, reason)
+		return false
+	}
+	ev.ChecksPassed = append(ev.ChecksPassed, "revocation_checked")
+	return true
+}
+
 // ---- protected tools -------------------------------------------------------
 
 // ScanTCP enforces and forwards a scan_tcp call.
 func (g *Gateway) ScanTCP(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
 	ev := g.newEvent(endpoint, policy.OpScanTCP)
+	if !g.cfg.Limiter.Allow(callerRateKey(ctx, endpoint)) {
+		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
+		return g.finish(ev, nil)
+	}
 	var a scanArgs
 	if err := decodeStrict(raw, &a); err != nil {
 		deny(&ev, audit.ToolArgumentDenied, err.Error())
@@ -213,12 +266,16 @@ func (g *Gateway) ScanTCP(ctx context.Context, endpoint string, raw json.RawMess
 	for i, p := range ports {
 		intPorts[i] = int(p)
 	}
-	return g.enforce(ctx, ev, a.Capability, req, map[string]any{"target": target.String(), "ports": intPorts})
+	return g.enforce(ctx, endpoint, ev, a.Capability, a.GrantID, req, map[string]any{"target": target.String(), "ports": intPorts})
 }
 
 // ReadLabArtifact enforces and forwards a read_lab_artifact call.
 func (g *Gateway) ReadLabArtifact(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
 	ev := g.newEvent(endpoint, policy.OpReadLabArtifact)
+	if !g.cfg.Limiter.Allow(callerRateKey(ctx, endpoint)) {
+		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
+		return g.finish(ev, nil)
+	}
 	var a artifactArgs
 	if err := decodeStrict(raw, &a); err != nil {
 		deny(&ev, audit.ToolArgumentDenied, err.Error())
@@ -232,26 +289,90 @@ func (g *Gateway) ReadLabArtifact(ctx context.Context, endpoint string, raw json
 	}
 	ev.Params["artifact_id"] = a.ArtifactID
 	req := policy.ArtifactRequest(a.ArtifactID, g.cfg.Now())
-	return g.enforce(ctx, ev, a.Capability, req, map[string]any{"artifact_id": a.ArtifactID})
+	return g.enforce(ctx, endpoint, ev, a.Capability, a.GrantID, req, map[string]any{"artifact_id": a.ArtifactID})
 }
 
-// enforce runs steps 2-7 of the pipeline for an already-parsed request.
-func (g *Gateway) enforce(ctx context.Context, ev audit.Event, capRef string, req policy.Request, upstreamArgs map[string]any) *mcp.CallToolResult {
+// enforce runs steps 3-9 of the pipeline for an already-parsed request.
+func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, capRef, grantID string, req policy.Request, upstreamArgs map[string]any) *mcp.CallToolResult {
 	ev.ChecksPassed = []string{"typed_arguments"}
+	rateKey := callerRateKey(ctx, endpoint)
 
-	if strings.TrimSpace(capRef) == "" {
-		deny(&ev, audit.InvalidCapability, "missing capability: every protected tool call must present one")
-		return g.finish(ev, nil)
+	var token []byte
+	if authSess, hasSession := callerSessionFromContext(ctx); hasSession {
+		// Authenticated brokered session path: credentials never travel in LLM arguments.
+		if authSess.err != nil {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			switch {
+			case errors.Is(authSess.err, session.ErrSessionRevoked):
+				deny(&ev, audit.CapabilityRevoked, "caller session has been revoked")
+			case errors.Is(authSess.err, session.ErrSessionExpired):
+				deny(&ev, audit.CapabilityExpired, "caller session has expired")
+			default:
+				deny(&ev, audit.SessionDenied, "caller session authentication failed")
+			}
+			return g.finish(ev, nil)
+		}
+		if g.cfg.Broker == nil {
+			deny(&ev, audit.SessionDenied, "session broker is not configured on this gateway")
+			return g.finish(ev, nil)
+		}
+		ev.SessionID = authSess.session.ID
+		ev.ContextID = authSess.session.ContextID
+		// Enforce endpoint role matches authenticated session role.
+		if endpoint == EndpointWorker && authSess.session.Role != policy.RoleWorker {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			deny(&ev, audit.SessionDenied, "orchestrator session may not invoke worker protected tools directly")
+			return g.finish(ev, nil)
+		}
+		tok, view, err := g.cfg.Broker.ResolveForCaller(authSess.session, strings.TrimSpace(grantID))
+		if err != nil {
+			switch {
+			case errors.Is(err, revocation.ErrUnavailable):
+				deny(&ev, audit.RevocationUnavailable, "revocation state is unavailable or corrupted; failing closed")
+			case errors.Is(err, broker.ErrGrantRevoked):
+				deny(&ev, audit.CapabilityRevoked, "capability grant or parent authorization has been revoked")
+			case errors.Is(err, broker.ErrGrantExpired):
+				deny(&ev, audit.CapabilityExpired, "capability grant has expired")
+			case errors.Is(err, broker.ErrUnauthorizedGrant):
+				g.cfg.Limiter.RecordInvalid(rateKey)
+				deny(&ev, audit.SessionDenied, "caller session is not entitled to use this grant")
+			default:
+				g.cfg.Limiter.RecordInvalid(rateKey)
+				deny(&ev, audit.InvalidCapability, err.Error())
+			}
+			return g.finish(ev, nil)
+		}
+		token = tok
+		ev.GrantID = view.GrantID
+		ev.Params["capability"] = "broker_session"
+		req.ContextID = authSess.session.ContextID
+		req.CallerRole = authSess.session.Role
+		ev.ChecksPassed = append(ev.ChecksPassed, "authenticated_session", "broker_entitlement")
+	} else {
+		// Explicit capability path (offline-attenuated Biscuit tokens or legacy handles).
+		if strings.TrimSpace(capRef) == "" {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			deny(&ev, audit.InvalidCapability, "missing capability: every protected tool call must present one")
+			return g.finish(ev, nil)
+		}
+		var err error
+		token, _, err = g.cfg.Delegation.Store.Resolve(capRef)
+		if err != nil {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			denyAuth(&ev, err, audit.CapabilityScopeDenied)
+			return g.finish(ev, nil)
+		}
+		if endpoint == EndpointWorker {
+			req.CallerRole = policy.RoleWorker
+		}
 	}
-	token, _, err := g.cfg.Delegation.Store.Resolve(capRef)
-	if err != nil {
-		denyAuth(&ev, err, audit.CapabilityScopeDenied)
-		return g.finish(ev, nil)
-	}
+
 	inf, err := g.cfg.Verifier.Authorize(token, req)
 	setCapability(&ev, inf)
 	if err != nil {
-		if auth.KindOf(err) != auth.KindInvalid {
+		if auth.KindOf(err) == auth.KindInvalid {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+		} else {
 			ev.ChecksPassed = append(ev.ChecksPassed, "biscuit_signature_chain")
 		}
 		denyAuth(&ev, err, audit.CapabilityScopeDenied)
@@ -260,8 +381,13 @@ func (g *Gateway) enforce(ctx context.Context, ev audit.Event, capRef string, re
 	ev.ChecksPassed = append(ev.ChecksPassed,
 		"biscuit_signature_chain", "audience", "expiration", "operation_granted", "capability_scope")
 
+	if !g.checkRevocation(&ev, inf.RevocationIDs) {
+		return g.finish(ev, nil)
+	}
+
 	var contract toolcontract.Result
-	res, attempted, err := g.cfg.Upstream.CallVerified(ctx, req.Operation, upstreamArgs, func(current *mcp.Tool) error {
+	upstreamCtx := backend.WithRequestID(ctx, ev.RequestID)
+	res, attempted, err := g.cfg.Upstream.CallVerified(upstreamCtx, req.Operation, upstreamArgs, func(current *mcp.Tool) error {
 		contract = g.cfg.Pins.Check(req.Operation, current)
 		if !contract.OK() {
 			return fmt.Errorf("status %s", contract.Status)
@@ -312,7 +438,7 @@ func viewScope(s policy.Scope) scopeView {
 	return v
 }
 
-// GetTaskCapability hands the orchestrator a handle to the administrator-
+// GetTaskCapability hands the orchestrator a reference to the administrator-
 // issued root capability for the current task.
 func (g *Gateway) GetTaskCapability(_ context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
 	ev := g.newEvent(endpoint, "get_task_capability")
@@ -330,9 +456,12 @@ func (g *Gateway) GetTaskCapability(_ context.Context, endpoint string, raw json
 		}
 		return g.finish(ev, nil)
 	}
+	if !g.checkRevocation(&ev, inf.RevocationIDs) {
+		return g.finish(ev, nil)
+	}
 	ev.Outcome = audit.Allow
 	ev.Category = audit.TaskCapabilityIssued
-	ev.ChecksPassed = []string{"biscuit_signature_chain"}
+	ev.ChecksPassed = append(ev.ChecksPassed, "biscuit_signature_chain")
 	return g.finish(ev, map[string]any{
 		"capability": handle,
 		"policy":     inf.Dump,
@@ -341,8 +470,12 @@ func (g *Gateway) GetTaskCapability(_ context.Context, endpoint string, raw json
 }
 
 // DelegateCapability attenuates a parent capability into a narrower child.
-func (g *Gateway) DelegateCapability(_ context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
+func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
 	ev := g.newEvent(endpoint, "delegate_capability")
+	if !g.cfg.Limiter.Allow(callerRateKey(ctx, endpoint)) {
+		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
+		return g.finish(ev, nil)
+	}
 	var a delegateArgs
 	if err := decodeStrict(raw, &a); err != nil {
 		deny(&ev, audit.ToolArgumentDenied, err.Error())
@@ -358,10 +491,6 @@ func (g *Gateway) DelegateCapability(_ context.Context, endpoint string, raw jso
 		"ttl_seconds":    a.TTLSeconds,
 		"capability":     refKind(a.Capability),
 	}
-	if strings.TrimSpace(a.Capability) == "" {
-		deny(&ev, audit.InvalidCapability, "missing parent capability")
-		return g.finish(ev, nil)
-	}
 	if a.TTLSeconds < 0 || a.TTLSeconds > 24*3600 {
 		deny(&ev, audit.ToolArgumentDenied, "ttl_seconds is out of range")
 		return g.finish(ev, nil)
@@ -370,6 +499,95 @@ func (g *Gateway) DelegateCapability(_ context.Context, endpoint string, raw jso
 		if !policy.ValidArtifactID(id) {
 			deny(&ev, audit.ToolArgumentDenied, "artifact_ids must be predefined lab artifact identifiers")
 			return g.finish(ev, nil)
+		}
+	}
+
+	// Brokered session delegation path: returns ONLY non-secret grant metadata.
+	if authSess, hasSession := callerSessionFromContext(ctx); hasSession {
+		if authSess.err != nil {
+			deny(&ev, audit.SessionDenied, "caller session authentication failed")
+			return g.finish(ev, nil)
+		}
+		if g.cfg.Broker == nil {
+			deny(&ev, audit.SessionDenied, "session broker is not configured on this gateway")
+			return g.finish(ev, nil)
+		}
+		ev.SessionID = authSess.session.ID
+		ev.ContextID = authSess.session.ContextID
+		scope := policy.Scope{Artifacts: a.ArtifactIDs}
+		for _, t := range a.Targets {
+			p, err := policy.ParseNetwork(t)
+			if err != nil {
+				deny(&ev, audit.ToolArgumentDenied, err.Error())
+				return g.finish(ev, nil)
+			}
+			scope.Networks = append(scope.Networks, p)
+		}
+		if len(a.Ports) > 0 {
+			ports, err := policy.ValidatePorts(a.Ports)
+			if err != nil {
+				deny(&ev, audit.ToolArgumentDenied, err.Error())
+				return g.finish(ev, nil)
+			}
+			scope.Ports = ports
+		}
+		out, err := g.cfg.Broker.Delegate(authSess.session, strings.TrimSpace(a.GrantID), scope, time.Duration(a.TTLSeconds)*time.Second)
+		if err != nil {
+			switch {
+			case errors.Is(err, revocation.ErrUnavailable):
+				deny(&ev, audit.RevocationUnavailable, "revocation state is unavailable or corrupted; failing closed")
+			case errors.Is(err, broker.ErrGrantRevoked):
+				deny(&ev, audit.CapabilityRevoked, "parent capability grant has been revoked")
+			case errors.Is(err, broker.ErrUnauthorizedGrant):
+				deny(&ev, audit.SessionDenied, err.Error())
+			case auth.KindOf(err) != 0:
+				denyAuth(&ev, err, audit.DelegationScopeViolation)
+			default:
+				deny(&ev, audit.ToolArgumentDenied, err.Error())
+			}
+			return g.finish(ev, nil)
+		}
+		view := viewScope(out.Grant.Scope)
+		ev.GrantID = out.Grant.GrantID
+		ev.CapabilityID = out.Grant.CapabilityID
+		ev.RootCapabilityID = out.Grant.RootCapabilityID
+		depth := out.Grant.DelegationDepth
+		ev.DelegationDepth = &depth
+		ev.Params = map[string]any{
+			"targets":      view.Targets,
+			"ports":        view.Ports,
+			"artifact_ids": view.ArtifactIDs,
+			"ttl_seconds":  a.TTLSeconds,
+			"capability":   "broker_session",
+		}
+		ev.Outcome = audit.Allow
+		ev.Category = audit.DelegationIssued
+		ev.ChecksPassed = []string{"typed_arguments", "authenticated_session", "biscuit_signature_chain", "revocation_checked", "requested_scope_within_parent", "biscuit_attenuation_block_appended"}
+		// Return ONLY non-secret metadata — never raw Biscuit or bearer credentials.
+		return g.finish(ev, map[string]any{
+			"grant_id":          out.Grant.GrantID,
+			"worker_session_id": out.WorkerSession.ID,
+			"context_id":        out.Grant.ContextID,
+			"expires_at":        out.Grant.ExpiresAt.UTC().Format(time.RFC3339),
+			"scope":             view,
+			"delegation_depth":  out.Grant.DelegationDepth,
+			"note":              "Child capability is stored server-side in the ScopeLock broker bound to worker_session_id. No raw token or bearer handle is exposed.",
+		})
+	}
+
+	if strings.TrimSpace(a.Capability) == "" {
+		deny(&ev, audit.InvalidCapability, "missing parent capability")
+		return g.finish(ev, nil)
+	}
+	// Check parent revocation before delegating.
+	if g.cfg.Revocation != nil {
+		if parentBytes, _, rerr := g.cfg.Delegation.Store.Resolve(a.Capability); rerr == nil {
+			if pinf, ierr := g.cfg.Verifier.Inspect(parentBytes); ierr == nil {
+				setCapability(&ev, pinf)
+				if !g.checkRevocation(&ev, pinf.RevocationIDs) {
+					return g.finish(ev, nil)
+				}
+			}
 		}
 	}
 	res, err := g.cfg.Delegation.Delegate(delegation.Request{

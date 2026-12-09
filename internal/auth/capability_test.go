@@ -545,3 +545,97 @@ func FuzzCapabilityDoesNotPanic(f *testing.F) {
 		_, _ = v.Authorize(raw, req)
 	})
 }
+
+func TestContextAndRoleBindingAcrossDelegationChain(t *testing.T) {
+	pub, priv, err := GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := NewVerifier(pub, testAudience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+
+	// Root capability bound to stable task context "ctx_task_01", without a
+	// conflicting per-session equality check.
+	rootScope := rootScope(now)
+	rootScope.ContextID = "ctx_task_01"
+	root, err := Issue(priv, testAudience, rootScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootInfo, err := v.Inspect(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rootInfo.RevocationIDs) != 1 || rootInfo.RevocationIDs[0] == "" {
+		t.Fatalf("expected 1 full revocation ID on root, got %v", rootInfo.RevocationIDs)
+	}
+
+	// Child attenuation narrows scope and restricts to worker role, inheriting ctx_task_01.
+	cs := childScope(now)
+	cs.ContextID = "ctx_task_01"
+	cs.AllowedRole = policy.RoleWorker
+	if _, err := v.ValidateSubset(root, cs, now); err != nil {
+		t.Fatalf("valid context+role subset rejected: %v", err)
+	}
+	child := mustAttenuate(t, root, cs)
+
+	// Grandchild further narrows ports to 443 only.
+	gs := cs
+	gs.Ports = []uint16{443}
+	gs.NotAfter = now.Add(2 * time.Minute)
+	if _, err := v.ValidateSubset(child, gs, now); err != nil {
+		t.Fatalf("valid grandchild rejected: %v", err)
+	}
+	grandchild := mustAttenuate(t, child, gs)
+
+	// Legitimate child and grandchild succeed under matching context + worker role.
+	req := scan("192.168.56.110", now, 443)
+	req.ContextID = "ctx_task_01"
+	req.CallerRole = policy.RoleWorker
+	childInfo, err := v.Authorize(child, req)
+	if err != nil {
+		t.Fatalf("child failed in valid context+role: %v", err)
+	}
+	gcInfo, err := v.Authorize(grandchild, req)
+	if err != nil {
+		t.Fatalf("grandchild failed in valid context+role: %v", err)
+	}
+	// Cascading revocation invariant: every descendant shares Block 0's exact RevocationID.
+	if len(childInfo.RevocationIDs) != 2 || childInfo.RevocationIDs[0] != rootInfo.RevocationIDs[0] {
+		t.Fatalf("child revocation IDs missing root ID: %v vs %v", childInfo.RevocationIDs, rootInfo.RevocationIDs)
+	}
+	if len(gcInfo.RevocationIDs) != 3 || gcInfo.RevocationIDs[0] != rootInfo.RevocationIDs[0] || gcInfo.RevocationIDs[1] != childInfo.RevocationIDs[1] {
+		t.Fatalf("grandchild revocation IDs broken: %v", gcInfo.RevocationIDs)
+	}
+
+	// Unrelated context is rejected cryptographically.
+	wrongCtx := req
+	wrongCtx.ContextID = "ctx_other_99"
+	if _, err := v.Authorize(child, wrongCtx); KindOf(err) != KindScope {
+		t.Fatalf("unrelated context accepted: %v", err)
+	}
+	noCtx := req
+	noCtx.ContextID = ""
+	if _, err := v.Authorize(child, noCtx); KindOf(err) != KindScope {
+		t.Fatalf("missing context accepted: %v", err)
+	}
+
+	// Wrong caller role is rejected cryptographically.
+	wrongRole := req
+	wrongRole.CallerRole = policy.RoleOrchestrator
+	if _, err := v.Authorize(child, wrongRole); KindOf(err) != KindScope {
+		t.Fatalf("orchestrator role accepted on worker-bound child: %v", err)
+	}
+
+	// Injected context/role facts in an adversarial block cannot spoof gateway facts.
+	spoofed := appendRaw(t, child, `context("ctx_task_01"); caller_role("worker");`)
+	if _, err := v.Authorize(spoofed, wrongCtx); KindOf(err) != KindScope {
+		t.Fatalf("spoofed context fact bypassed root context check: %v", err)
+	}
+	if _, err := v.Authorize(spoofed, wrongRole); KindOf(err) != KindScope {
+		t.Fatalf("spoofed caller_role fact bypassed child role check: %v", err)
+	}
+}

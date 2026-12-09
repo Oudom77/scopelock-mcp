@@ -14,6 +14,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -889,4 +890,311 @@ func TestCraftedBiscuitProofDeniedOverMCPWithoutPanic(t *testing.T) {
 	before := l.Mock.TotalExecutions()
 	r := l.call(l.worker, "scan_tcp", scanArgs(auth.Encode(bad), "192.168.56.110", 80))
 	l.expectDeny(r, audit.InvalidCapability, before)
+}
+
+func TestBrokeredZeroCredentialSessionDelegationAndIsolation(t *testing.T) {
+	l := startLab(t)
+	ctx := context.Background()
+	now := l.clock.Now()
+
+	// Create two distinct root task contexts: ctx_task_a and ctx_task_b.
+	orchA, orchATok, err := l.Sessions.CreateRoot("ctx_task_a", "opencode-a", 30*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orchB, orchBTok, err := l.Sessions.CreateRoot("ctx_task_b", "opencode-b", 30*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Issue root Biscuit bound to stable context ctx_task_a and store inside broker.
+	rootScope := labenv.DefaultRootScope(now)
+	rootScope.ContextID = "ctx_task_a"
+	rootTokA, err := auth.Issue(l.IssuerKey, labenv.Audience, rootScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootGrantA, err := l.Broker.BindRoot(orchA, rootTokA, rootScope.NotAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Orchestrator A delegates via broker to two sibling worker sessions.
+	del1, err := l.Broker.Delegate(orchA, rootGrantA.GrantID, policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
+		Ports:    []uint16{80, 443},
+	}, 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del2, err := l.Broker.Delegate(orchA, rootGrantA.GrantID, policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.111/32")},
+		Ports:    []uint16{22},
+	}, 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Also verify brokered delegation over real MCP returns ZERO secrets.
+	orchClientA, err := mcpclient.ConnectWithSession(ctx, l.OrchestratorURL, l.OrchestratorToken, orchATok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer orchClientA.Close()
+	delReply := l.call(orchClientA, "delegate_capability", map[string]any{
+		"targets":     []string{"192.168.56.110"},
+		"ports":       []int{80},
+		"ttl_seconds": 120,
+	})
+	if !delReply.Allowed() || delReply.Field("grant_id") == "" || delReply.Field("capability") != "" {
+		t.Fatalf("brokered MCP delegation must return grant_id and NO capability handle: %+v (%s)", delReply.Response, delReply.Result)
+	}
+
+	worker1, err := mcpclient.ConnectWithSession(ctx, l.WorkerURL, l.WorkerToken, del1.WorkerAuthToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker1.Close()
+	worker2, err := mcpclient.ConnectWithSession(ctx, l.WorkerURL, l.WorkerToken, del2.WorkerAuthToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker2.Close()
+
+	// 1. Worker 1 calls scan_tcp with NO capability/grant_id in tool arguments!
+	okReply := l.call(worker1, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80, 443}})
+	if !okReply.Allowed() || !okReply.BackendExecuted {
+		t.Fatalf("brokered zero-credential worker scan denied: %+v", okReply.Response)
+	}
+	ev := l.lastEvent()
+	if ev.SessionID != del1.WorkerSession.ID || ev.ContextID != "ctx_task_a" || ev.GrantID != del1.Grant.GrantID {
+		t.Fatalf("audit event missing broker session/context/grant correlation: %+v", ev)
+	}
+
+	// 2. Worker 1 still cannot exceed its attenuated scope (192.168.56.111:22).
+	before := l.Mock.TotalExecutions()
+	l.expectDeny(l.call(worker1, "scan_tcp", map[string]any{"target": "192.168.56.111", "ports": []int{22}}), audit.CapabilityScopeDenied, before)
+
+	// 3. Worker 1 CANNOT exercise parent orchestrator's root grant.
+	l.expectDeny(l.call(worker1, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}, "grant_id": rootGrantA.GrantID}), audit.SessionDenied, before)
+
+	// 4. Worker 1 CANNOT exercise sibling worker 2's grant.
+	l.expectDeny(l.call(worker1, "scan_tcp", map[string]any{"target": "192.168.56.111", "ports": []int{22}, "grant_id": del2.Grant.GrantID}), audit.SessionDenied, before)
+
+	// 5. Orchestrator A session CANNOT call worker protected tools directly.
+	orchOnWorker, err := mcpclient.ConnectWithSession(ctx, l.WorkerURL, l.WorkerToken, orchATok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer orchOnWorker.Close()
+	l.expectDeny(l.call(orchOnWorker, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}}), audit.SessionDenied, before)
+
+	// 6. Unrelated context B session CANNOT use context A's grants.
+	workerB, workerBTok, err := l.Sessions.CreateChild(orchB.ID, "opencode-sub-b", 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = workerB
+	_ = orchBTok
+	workerBClient, err := mcpclient.ConnectWithSession(ctx, l.WorkerURL, l.WorkerToken, workerBTok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workerBClient.Close()
+	l.expectDeny(l.call(workerBClient, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}, "grant_id": del1.Grant.GrantID}), audit.SessionDenied, before)
+
+	// 7. Forged session token fails closed.
+	forgedClient, err := mcpclient.ConnectWithSession(ctx, l.WorkerURL, l.WorkerToken, "slsess_forged_token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer forgedClient.Close()
+	l.expectDeny(l.call(forgedClient, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}}), audit.SessionDenied, before)
+
+	// 8. Worker 2 can still execute its own distinct scope cleanly.
+	ok2 := l.call(worker2, "scan_tcp", map[string]any{"target": "192.168.56.111", "ports": []int{22}})
+	if !ok2.Allowed() {
+		t.Fatalf("worker2 legitimate call denied: %+v", ok2.Response)
+	}
+}
+
+func TestCascadingRevocationAndCorruptedStoreFailClosed(t *testing.T) {
+	l := startLab(t)
+	rootHandle := l.rootHandle()
+	child := l.childHandle()
+	gcReply := l.delegate(map[string]any{"capability": child, "ports": []int{443}, "ttl_seconds": 120})
+	if !gcReply.Allowed() {
+		t.Fatalf("grandchild delegation failed: %+v", gcReply.Response)
+	}
+	grandchild := gcReply.Field("capability")
+
+	// Child works before revocation.
+	if r := l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80)); !r.Allowed() {
+		t.Fatalf("child refused before revocation: %+v", r.Response)
+	}
+
+	// Revoke ONLY the root capability ID -> cascades to root, child, and grandchild.
+	rootInfo, err := l.Verifier.Inspect(l.RootToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Revocation.RevokeCapability(rootInfo.RootID, "root incident"); err != nil {
+		t.Fatal(err)
+	}
+
+	before := l.Mock.TotalExecutions()
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(rootHandle, "192.168.56.110", 80)), audit.CapabilityRevoked, before)
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80)), audit.CapabilityRevoked, before)
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(grandchild, "192.168.56.110", 443)), audit.CapabilityRevoked, before)
+	// get_task_capability and delegate_capability on the revoked root must both be denied.
+	if tc := l.call(l.orch, "get_task_capability", map[string]any{}); tc.Allowed() || tc.Category != audit.CapabilityRevoked {
+		t.Fatalf("get_task_capability on revoked root was not rejected with CAPABILITY_REVOKED: %+v", tc.Response)
+	}
+	if d := l.call(l.orch, "delegate_capability", map[string]any{
+		"capability": rootHandle, "targets": []string{"192.168.56.110"}, "ports": []int{80}, "ttl_seconds": 60,
+	}); d.Allowed() || d.Category != audit.CapabilityRevoked {
+		t.Fatalf("delegation from revoked root was not rejected with CAPABILITY_REVOKED: %+v", d.Response)
+	}
+
+	// Corrupt the revocation store on disk -> even a brand-new unrelated root token MUST fail closed!
+	freshRoot, err := auth.Issue(l.IssuerKey, labenv.Audience, labenv.DefaultRootScope(l.clock.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.RevocationFile, []byte("{corrupted revocation json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(auth.Encode(freshRoot), "192.168.56.110", 80)), audit.RevocationUnavailable, before)
+}
+
+func TestRateLimitingOnRepeatedInvalidCapabilities(t *testing.T) {
+	c := &clock{}
+	env, err := labenv.Start(labenv.Options{Now: c.Now, MaxInvalidAttempts: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	ctx := context.Background()
+	worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
+
+	// 4 invalid attempts -> INVALID_CAPABILITY; 5th -> RATE_LIMITED.
+	for i := 0; i < 4; i++ {
+		r, err := worker.Call(ctx, "scan_tcp", scanArgs("cap_00000000000000000000000000000000", "192.168.56.110", 80))
+		if err != nil || r.Category != audit.InvalidCapability {
+			t.Fatalf("attempt %d: got %+v err=%v, want INVALID_CAPABILITY", i+1, r.Response, err)
+		}
+	}
+	r5, err := worker.Call(ctx, "scan_tcp", scanArgs(auth.Encode(env.RootToken), "192.168.56.110", 80))
+	if err != nil || r5.Allowed() || r5.Category != audit.RateLimited {
+		t.Fatalf("5th attempt during cooldown should be RATE_LIMITED, got %+v err=%v", r5.Response, err)
+	}
+	if env.Mock.TotalExecutions() != 0 {
+		t.Fatalf("backend executed %d times during rate-limited spam", env.Mock.TotalExecutions())
+	}
+
+	// After cooldown elapses, legitimate requests succeed again.
+	c.Advance(16 * time.Second)
+	ok, err := worker.Call(ctx, "scan_tcp", scanArgs(auth.Encode(env.RootToken), "192.168.56.110", 80))
+	if err != nil || !ok.Allowed() {
+		t.Fatalf("legitimate call after cooldown failed: %+v err=%v", ok.Response, err)
+	}
+}
+
+func TestIndependentCorrelatedBackendExecutionRecords(t *testing.T) {
+	l := startLab(t)
+	root := l.rootHandle()
+	child := l.childHandle()
+
+	r1 := l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80, 443))
+	if !r1.Allowed() {
+		t.Fatalf("r1 denied: %+v", r1.Response)
+	}
+	rDeny := l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.111", 22))
+	if rDeny.Allowed() {
+		t.Fatal("rDeny unexpectedly allowed")
+	}
+	r2 := l.call(l.worker, "read_lab_artifact", map[string]any{"capability": root, "artifact_id": "auth-log-01"})
+	if !r2.Allowed() {
+		t.Fatalf("r2 denied: %+v", r2.Response)
+	}
+
+	recs := l.Mock.Records()
+	if len(recs) != 2 {
+		t.Fatalf("expected exactly 2 independent backend execution records, got %d: %+v", len(recs), recs)
+	}
+	if recs[0].RequestID != r1.RequestID || recs[0].Tool != "scan_tcp" || recs[0].Outcome != "executed" || recs[0].Time.IsZero() {
+		t.Fatalf("record 0 mismatch: %+v vs request_id=%s", recs[0], r1.RequestID)
+	}
+	if recs[1].RequestID != r2.RequestID || recs[1].Tool != "read_lab_artifact" || recs[1].Outcome != "executed" || recs[1].Time.IsZero() {
+		t.Fatalf("record 1 mismatch: %+v vs request_id=%s", recs[1], r2.RequestID)
+	}
+	for _, rec := range recs {
+		if rec.RequestID == rDeny.RequestID {
+			t.Fatalf("denied request %s appeared in backend execution records", rDeny.RequestID)
+		}
+	}
+}
+
+func TestConcurrentAuthorizationAndRevocation(t *testing.T) {
+	l := startLab(t)
+	child := l.childHandle()
+	rootInfo, err := l.Verifier.Inspect(l.RootToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	var allowed, revoked atomic.Int64
+	errs := make(chan error, 10)
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, err := mcpclient.Connect(context.Background(), l.WorkerURL, l.WorkerToken)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer c.Close()
+			for j := 0; j < 8; j++ {
+				r, err := c.Call(context.Background(), "scan_tcp", scanArgs(child, "192.168.56.110", 80))
+				if err != nil {
+					errs <- err
+					return
+				}
+				switch r.Category {
+				case audit.AuthAllowed:
+					allowed.Add(1)
+				case audit.CapabilityRevoked:
+					revoked.Add(1)
+				default:
+					errs <- errors.New("unexpected category during concurrent revocation: " + r.Category)
+					return
+				}
+			}
+		}()
+	}
+	// Trigger cascading root revocation mid-flight.
+	time.Sleep(15 * time.Millisecond)
+	if err := l.Revocation.RevokeCapability(rootInfo.RootID, "live revoke"); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	// Exact 1-to-1 invariant: independent backend execution count MUST equal allowed count.
+	if got := int64(len(l.Mock.Records())); got != allowed.Load() {
+		t.Fatalf("backend records (%d) != allowed responses (%d); revoked=%d", got, allowed.Load(), revoked.Load())
+	}
+	if revoked.Load() == 0 {
+		t.Fatal("expected at least one concurrent call to observe revocation")
+	}
+	// After revocation settles, every subsequent call must be denied with CAPABILITY_REVOKED.
+	before := l.Mock.TotalExecutions()
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80)), audit.CapabilityRevoked, before)
 }

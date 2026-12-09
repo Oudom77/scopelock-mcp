@@ -13,10 +13,12 @@ import (
 	"time"
 )
 
-// Operation names. These are the only operations the gateway knows about.
+// Operation names and caller roles.
 const (
 	OpScanTCP          = "scan_tcp"
 	OpReadLabArtifact  = "read_lab_artifact"
+	RoleOrchestrator   = "orchestrator"
+	RoleWorker         = "worker"
 	MaxPortsPerRequest = 64
 	MaxScopeEntries    = 64
 )
@@ -26,11 +28,19 @@ const (
 //
 // A nil/empty Networks+Ports pair means scan_tcp is not granted; an empty
 // Artifacts slice means read_lab_artifact is not granted.
+//
+// ContextID is the stable root authorization context (task/root-session ID)
+// shared across a delegation tree. Setting ContextID on a root capability binds
+// the entire tree to that context without conflicting across child sessions.
+// AllowedRole, when set on an attenuation block (e.g., "worker"), restricts
+// exercise of that capability to callers authenticated with that role.
 type Scope struct {
-	Networks  []netip.Prefix `json:"networks,omitempty"`
-	Ports     []uint16       `json:"ports,omitempty"`
-	Artifacts []string       `json:"artifacts,omitempty"`
-	NotAfter  time.Time      `json:"not_after"`
+	Networks    []netip.Prefix `json:"networks,omitempty"`
+	Ports       []uint16       `json:"ports,omitempty"`
+	Artifacts   []string       `json:"artifacts,omitempty"`
+	NotAfter    time.Time      `json:"not_after"`
+	ContextID   string         `json:"context_id,omitempty"`
+	AllowedRole string         `json:"allowed_role,omitempty"`
 }
 
 // GrantsScan reports whether the scope includes the scan_tcp operation.
@@ -54,7 +64,17 @@ func (s Scope) Operations() []string {
 // Normalize validates the scope and returns a canonical copy: prefixes
 // masked, ports and artifacts sorted and de-duplicated.
 func (s Scope) Normalize() (Scope, error) {
-	out := Scope{NotAfter: s.NotAfter.UTC().Truncate(time.Second)}
+	out := Scope{
+		NotAfter:    s.NotAfter.UTC().Truncate(time.Second),
+		ContextID:   s.ContextID,
+		AllowedRole: s.AllowedRole,
+	}
+	if out.ContextID != "" && !ValidIdentifier(out.ContextID) {
+		return Scope{}, errors.New("scope: invalid context id")
+	}
+	if out.AllowedRole != "" && out.AllowedRole != RoleOrchestrator && out.AllowedRole != RoleWorker {
+		return Scope{}, errors.New("scope: invalid allowed role")
+	}
 	if s.NotAfter.IsZero() {
 		return Scope{}, errors.New("scope: expiration is required")
 	}
@@ -119,6 +139,22 @@ func ValidArtifactID(id string) bool {
 	return true
 }
 
+// ValidIdentifier validates short opaque IDs (such as context IDs or session IDs).
+func ValidIdentifier(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case (r == '-' || r == '_') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Request is one concrete, already type-checked tool call to authorize.
 type Request struct {
 	Operation string
@@ -128,6 +164,12 @@ type Request struct {
 	Ports  []uint16
 	// Artifact is the identifier a read_lab_artifact call names.
 	Artifact string
+	// ContextID is the authenticated root authorization context supplied by
+	// the gateway/broker, never by untrusted tool arguments.
+	ContextID string
+	// CallerRole is the authenticated caller role ("orchestrator" or "worker")
+	// supplied by the gateway/broker, never by untrusted tool arguments.
+	CallerRole string
 	// Now is the evaluation time supplied by the gateway, never the client.
 	Now time.Time
 }

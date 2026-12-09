@@ -35,6 +35,7 @@ func main() {
 	control := flag.String("control-listen", env("SCOPELOCK_MOCK_CONTROL_LISTEN", "127.0.0.1:9001"), "demo control-plane listen address (empty to disable)")
 	secretFile := flag.String("secret-file", env("SCOPELOCK_BACKEND_SECRET_FILE", "secrets/backend.secret"), "bearer secret file required on /mcp")
 	controlSecretFile := flag.String("control-secret-file", env("SCOPELOCK_CONTROL_SECRET_FILE", ""), "optional separate bearer secret file for demo control plane (defaults to --secret-file)")
+	execLogFile := flag.String("exec-log", env("SCOPELOCK_EXEC_LOG", ""), "optional independent JSONL file recording every actual backend execution")
 	flag.Parse()
 
 	secret, err := loadSecret("SCOPELOCK_BACKEND_SECRET", *secretFile)
@@ -50,6 +51,15 @@ func main() {
 	}
 
 	backend := mocktool.New()
+	if *execLogFile != "" {
+		f, err := os.OpenFile(*execLogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			log.Fatalf("mock-tool-server: opening exec log: %v", err)
+		}
+		defer f.Close()
+		backend.SetExecLog(f)
+		log.Printf("mock-tool-server: independent execution log -> %s", *execLogFile)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", backend.MCPHandler(secret))
 

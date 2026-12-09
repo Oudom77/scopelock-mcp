@@ -16,16 +16,19 @@ import (
 type scanArgs struct {
 	Target     string  `json:"target"`
 	Ports      []int64 `json:"ports"`
-	Capability string  `json:"capability"`
+	Capability string  `json:"capability,omitempty"`
+	GrantID    string  `json:"grant_id,omitempty"`
 }
 
 type artifactArgs struct {
 	ArtifactID string `json:"artifact_id"`
-	Capability string `json:"capability"`
+	Capability string `json:"capability,omitempty"`
+	GrantID    string `json:"grant_id,omitempty"`
 }
 
 type delegateArgs struct {
-	Capability  string   `json:"capability"`
+	Capability  string   `json:"capability,omitempty"`
+	GrantID     string   `json:"grant_id,omitempty"`
 	Targets     []string `json:"targets"`
 	Ports       []int64  `json:"ports"`
 	ArtifactIDs []string `json:"artifact_ids"`

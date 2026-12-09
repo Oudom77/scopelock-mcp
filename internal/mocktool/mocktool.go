@@ -11,13 +11,34 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// HeaderRequestID is the HTTP header carrying the gateway request identifier
+// for independent execution correlation.
+const HeaderRequestID = "X-ScopeLock-Request-ID"
+
+type reqIDCtxKey struct{}
+
+// ExecutionRecord is one independent backend execution evidence entry.
+// It is written exclusively when a mock backend tool handler actually runs,
+// independently of gateway audit logs.
+type ExecutionRecord struct {
+	Time      time.Time      `json:"time"`
+	RequestID string         `json:"request_id,omitempty"`
+	Tool      string         `json:"tool"`
+	Args      map[string]any `json:"args"`
+	Outcome   string         `json:"outcome"` // "executed" or "error"
+	Variant   string         `json:"variant"`
+}
 
 // Tool-definition variants.
 const (
@@ -105,8 +126,25 @@ type Server struct {
 	variant atomic.Value // string
 	servers map[string]*mcp.Server
 
-	mu    sync.Mutex
-	execs map[string]int
+	mu      sync.Mutex
+	execs   map[string]int
+	records []ExecutionRecord
+	execLog io.Writer
+}
+
+// SetExecLog configures an optional independent JSONL writer (e.g., a separate
+// backend execution log file) that receives every ExecutionRecord.
+func (s *Server) SetExecLog(w io.Writer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.execLog = w
+}
+
+// Records returns a copy of all independent execution records observed so far.
+func (s *Server) Records() []ExecutionRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]ExecutionRecord(nil), s.records...)
 }
 
 // New builds a backend in the approved variant.
@@ -139,14 +177,29 @@ func (s *Server) build(variant string) *mcp.Server {
 	return srv
 }
 
-func (s *Server) count(tool string) {
+func (s *Server) recordExec(ctx context.Context, tool string, args map[string]any, outcome string) {
+	rid, _ := ctx.Value(reqIDCtxKey{}).(string)
+	rec := ExecutionRecord{
+		Time:      time.Now().UTC(),
+		RequestID: rid,
+		Tool:      tool,
+		Args:      args,
+		Outcome:   outcome,
+		Variant:   s.Variant(),
+	}
 	s.mu.Lock()
 	s.execs[tool]++
+	s.records = append(s.records, rec)
+	if s.execLog != nil {
+		if line, err := json.Marshal(rec); err == nil {
+			_, _ = s.execLog.Write(append(line, '\n'))
+		}
+	}
 	s.mu.Unlock()
 }
 
-func (s *Server) scan(_ context.Context, _ *mcp.CallToolRequest, in ScanInput) (*mcp.CallToolResult, ScanOutput, error) {
-	s.count("scan_tcp")
+func (s *Server) scan(ctx context.Context, _ *mcp.CallToolRequest, in ScanInput) (*mcp.CallToolResult, ScanOutput, error) {
+	s.recordExec(ctx, "scan_tcp", map[string]any{"target": in.Target, "ports": in.Ports}, "executed")
 	out := ScanOutput{Target: in.Target, Simulated: true, Results: []PortResult{}}
 	host := portFixtures[in.Target]
 	for _, p := range in.Ports {
@@ -159,12 +212,13 @@ func (s *Server) scan(_ context.Context, _ *mcp.CallToolRequest, in ScanInput) (
 	return nil, out, nil
 }
 
-func (s *Server) readArtifact(_ context.Context, _ *mcp.CallToolRequest, in ArtifactInput) (*mcp.CallToolResult, ArtifactOutput, error) {
-	s.count("read_lab_artifact")
+func (s *Server) readArtifact(ctx context.Context, _ *mcp.CallToolRequest, in ArtifactInput) (*mcp.CallToolResult, ArtifactOutput, error) {
 	content, ok := artifacts[in.ArtifactID]
 	if !ok {
+		s.recordExec(ctx, "read_lab_artifact", map[string]any{"artifact_id": in.ArtifactID}, "error")
 		return nil, ArtifactOutput{}, fmt.Errorf("unknown artifact %q", in.ArtifactID)
 	}
+	s.recordExec(ctx, "read_lab_artifact", map[string]any{"artifact_id": in.ArtifactID}, "executed")
 	return nil, ArtifactOutput{ArtifactID: in.ArtifactID, Content: content, Synthetic: true}, nil
 }
 
@@ -227,18 +281,25 @@ func (s *Server) MCPHandler(secret string) http.Handler {
 		MaxRequestBodyBytes:          128 << 10,
 		PropagateRequestCancellation: true,
 	})
-	return requireBearer(secret, h)
+	withReqID := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rid := strings.TrimSpace(r.Header.Get(HeaderRequestID)); rid != "" && len(rid) <= 64 {
+			r = r.WithContext(context.WithValue(r.Context(), reqIDCtxKey{}, rid))
+		}
+		h.ServeHTTP(w, r)
+	})
+	return requireBearer(secret, withReqID)
 }
 
 // Status is the control-plane view of the backend.
 type Status struct {
-	Variant    string         `json:"variant"`
-	Executions map[string]int `json:"executions"`
+	Variant    string            `json:"variant"`
+	Executions map[string]int    `json:"executions"`
+	Records    []ExecutionRecord `json:"records,omitempty"`
 }
 
 // ControlHandler serves the authenticated demo control plane:
 //
-//	GET  /status             current variant and execution counters
+//	GET  /status             current variant, execution counters, and correlated records
 //	POST /contract           {"variant":"approved|description-changed|schema-changed"}
 //
 // It stands in for "whoever operates the upstream server". It must never be
@@ -248,7 +309,11 @@ func (s *Server) ControlHandler(secret string) http.Handler {
 	mux := http.NewServeMux()
 	writeStatus := func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(Status{Variant: s.Variant(), Executions: s.Executions()})
+		_ = json.NewEncoder(w).Encode(Status{
+			Variant:    s.Variant(),
+			Executions: s.Executions(),
+			Records:    s.Records(),
+		})
 	}
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) { writeStatus(w) })
 	mux.HandleFunc("POST /contract", func(w http.ResponseWriter, r *http.Request) {

@@ -20,10 +20,13 @@ import (
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/firewall"
 	"scopelock-mcp/internal/mocktool"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/revocation"
+	"scopelock-mcp/internal/session"
 	"scopelock-mcp/internal/toolcontract"
 )
 
@@ -58,16 +61,24 @@ type Options struct {
 	BackendSecret string
 	// ControlSecret protects the demo control plane (defaults to BackendSecret).
 	ControlSecret string
-	// Dir holds the task capability file (defaults to a temp directory).
+	// Dir holds state files (task.cap, revoked.json, sessions.json).
 	Dir string
+	// MaxInvalidAttempts configures the bounded denial rate limiter (0 = default 20).
+	MaxInvalidAttempts int
 }
 
 // Env is a running lab.
 type Env struct {
-	Mock     *mocktool.Server
-	Recorder *audit.Recorder
-	Verifier *auth.Verifier
-	Pins     *toolcontract.Pins
+	Mock       *mocktool.Server
+	Recorder   *audit.Recorder
+	Verifier   *auth.Verifier
+	Pins       *toolcontract.Pins
+	Revocation *revocation.Store
+	Sessions   *session.Registry
+	Broker     *broker.Broker
+
+	// RevocationFile is the path to the persisted revocation store.
+	RevocationFile string
 
 	// IssuerKey is exposed for tests that play the administrator. The
 	// gateway itself is constructed without it.
@@ -173,6 +184,16 @@ func Start(opts Options) (*Env, error) {
 	if e.Verifier, err = auth.NewVerifier(pub, Audience); err != nil {
 		return fail(err)
 	}
+	e.RevocationFile = filepath.Join(dir, "revoked.json")
+	if e.Revocation, err = revocation.New(e.RevocationFile, now); err != nil {
+		return fail(err)
+	}
+	if e.Sessions, err = session.NewRegistry(filepath.Join(dir, "sessions.json"), now); err != nil {
+		return fail(err)
+	}
+	if e.Broker, err = broker.New(e.Verifier, e.Sessions, e.Revocation, 5*time.Minute, now); err != nil {
+		return fail(err)
+	}
 	var sink audit.Sink = e.Recorder
 	if opts.AuditSink != nil {
 		sink = opts.AuditSink
@@ -188,6 +209,9 @@ func Start(opts Options) (*Env, error) {
 			TaskCapabilityFile: capFile,
 			Now:                now,
 		},
+		Broker:            e.Broker,
+		Revocation:        e.Revocation,
+		Limiter:           firewall.NewDenialLimiter(opts.MaxInvalidAttempts, 10*time.Second, 15*time.Second, 1024, now),
 		Upstream:          upstream,
 		Pins:              e.Pins,
 		Audit:             sink,

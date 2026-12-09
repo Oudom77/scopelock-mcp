@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"scopelock-mcp/internal/labenv"
 	"scopelock-mcp/internal/mcpclient"
 	"scopelock-mcp/internal/mocktool"
+	"scopelock-mcp/internal/policy"
 )
 
 type demo struct {
@@ -60,9 +62,11 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
+	var env *labenv.Env
 	if gateway == "" {
 		fmt.Println("Starting an in-process authenticated lab (mock backend + gateway on loopback, fresh keys & secrets)...")
-		env, err := labenv.Start(labenv.Options{
+		var err error
+		env, err = labenv.Start(labenv.Options{
 			OrchestratorToken: orchToken,
 			WorkerToken:       workerToken,
 			ControlSecret:     controlSecret,
@@ -169,10 +173,14 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 	d.expect("Worker repeats the scan again",
 		d.worker, "scan_tcp", scan(child, "192.168.56.110", 80, 443), "allow", "AUTH_ALLOWED")
 
-	section("4. Backend execution count")
-	endExecs, err := d.executions()
+	section("4. Backend execution count & independent correlation")
+	st, err := d.status()
 	if err != nil {
 		return err
+	}
+	endExecs := 0
+	for _, n := range st.Executions {
+		endExecs += n
 	}
 	ran := endExecs - startExecs
 	d.step++
@@ -182,6 +190,63 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 		d.failed++
 	}
 	fmt.Printf("[%2d] %s  backend tool handlers ran %d time(s); expected exactly 2 (the two allowed scans)\n", d.step, verdict, ran)
+
+	if env != nil {
+		section("5. Session Broker, Cascading Revocation & Correlated Records (in-process)")
+		orchSess, _, err := env.Sessions.CreateRoot("ctx_demo_task", "demo-orch", 30*time.Minute)
+		if err != nil {
+			return err
+		}
+		ctxScope := labenv.DefaultRootScope(time.Now())
+		ctxScope.ContextID = "ctx_demo_task"
+		ctxRoot, err := auth.Issue(env.IssuerKey, labenv.Audience, ctxScope)
+		if err != nil {
+			return err
+		}
+		rootGrant, err := env.Broker.BindRoot(orchSess, ctxRoot, ctxScope.NotAfter)
+		if err != nil {
+			return err
+		}
+		del, err := env.Broker.Delegate(orchSess, rootGrant.GrantID, policy.Scope{
+			Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
+			Ports:    []uint16{80, 443},
+		}, 5*time.Minute)
+		if err != nil {
+			return err
+		}
+		brokerWorker, err := mcpclient.ConnectWithSession(ctx, env.WorkerURL, env.WorkerToken, del.WorkerAuthToken)
+		if err != nil {
+			return err
+		}
+		defer brokerWorker.Close()
+
+		okBroker := d.expect("Brokered worker scans 192.168.56.110 [80,443] with ZERO credentials in tool arguments",
+			brokerWorker, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80, 443}}, "allow", "AUTH_ALLOWED")
+		d.expect("Brokered worker tries to use orchestrator's root grant_id",
+			brokerWorker, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}, "grant_id": rootGrant.GrantID}, "deny", "SESSION_DENIED")
+		if err := env.Broker.RevokeGrant(rootGrant.GrantID, "demo root revocation"); err != nil {
+			return err
+		}
+		d.expect("After revoking ROOT capability, delegated child is immediately rejected (cascading revocation)",
+			brokerWorker, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}}, "deny", "CAPABILITY_REVOKED")
+
+		// Verify independent correlated backend record for the brokered allowed scan.
+		d.step++
+		matched := false
+		for _, rec := range env.Mock.Records() {
+			if rec.RequestID == okBroker.RequestID && rec.Tool == "scan_tcp" && rec.Outcome == "executed" {
+				matched = true
+				break
+			}
+		}
+		v := "PASS"
+		if !matched || env.Mock.TotalExecutions() != 3 {
+			v = "FAIL"
+			d.failed++
+		}
+		fmt.Printf("[%2d] %s  independent backend execution log matched request_id=%s (total backend executions=%d, expected 3)\n",
+			d.step, v, okBroker.RequestID, env.Mock.TotalExecutions())
+	}
 
 	fmt.Println()
 	if d.failed > 0 {
@@ -256,19 +321,27 @@ func (d *demo) setVariant(v string) error {
 	return nil
 }
 
-func (d *demo) executions() (int, error) {
+func (d *demo) status() (mocktool.Status, error) {
 	req, err := http.NewRequestWithContext(d.ctx, http.MethodGet, d.control+"/status", nil)
 	if err != nil {
-		return 0, err
+		return mocktool.Status{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+d.controlSecret)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return 0, err
+		return mocktool.Status{}, err
 	}
 	defer resp.Body.Close()
 	var st mocktool.Status
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&st); err != nil {
+		return mocktool.Status{}, err
+	}
+	return st, nil
+}
+
+func (d *demo) executions() (int, error) {
+	st, err := d.status()
+	if err != nil {
 		return 0, err
 	}
 	total := 0

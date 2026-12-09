@@ -4,133 +4,102 @@
 
 | Component | Binary / package | Holds | Responsibility |
 |---|---|---|---|
-| Administrator tooling | `cmd/scopelock-admin` | Issuer **private** key | Generate keys, sign root capabilities, review and pin upstream tool contracts |
-| Gateway | `cmd/scopelock-gateway`, `internal/firewall` | Issuer **public** key, pin file, task capability file, in-memory handle store | Verify capabilities, validate arguments, check contracts, forward, audit |
-| Protected backend | `cmd/mock-tool-server`, `internal/mocktool` | Fixtures only | Execute the (simulated) tools |
-| Agent host | OpenCode | Capability handles in model context | Run the orchestrator and investigator agents |
+| Administrator tooling | `cmd/scopelock-admin` | Issuer **private** key | Generate keys/secrets, sign root capabilities, pin upstream tool contracts, revoke capabilities/sessions/contexts |
+| Gateway | `cmd/scopelock-gateway`, `internal/firewall` | Issuer **public** key, pins, revocation & session stores, credential broker | Authenticate sessions, resolve brokered grants, verify Biscuits, enforce argument firewall, check revocations & pins, rate-limit invalid loops, forward, audit |
+| Protected backend | `cmd/mock-tool-server`, `internal/mocktool` | Fixtures & independent exec log | Execute simulated tools (`scan_tcp`, `read_lab_artifact`), record correlated `X-ScopeLock-Request-ID` execution evidence |
+| Agent host | OpenCode v2.2.5 | Agent prompts & MCP client config | Run orchestrator and investigator subagents |
 
-Supporting packages:
+### Internal Packages
 
-- `internal/policy`: the vocabulary. `Scope` (what a block grants or restricts to) and `Request` (one concrete call). Target, CIDR and port validation with `net/netip`. No cryptography.
-- `internal/auth`: turns scopes into Biscuit Datalog, issues, attenuates, verifies. The only package that imports Biscuit.
-- `internal/toolcontract`: canonical JSON, SHA-256 fingerprint, pin file, comparison.
-- `internal/delegation`: handle store and the service that validates and performs a delegation.
-- `internal/backend`: the gateway's MCP client for the upstream; checks the contract and calls the tool in one session.
-- `internal/audit`: event type and sinks.
+- `internal/policy`: Typed domain model (`Scope`, `Request`, `RoleOrchestrator`, `RoleWorker`, `ContextID`), `net/netip` CIDR containment, port and artifact ID validation. No cryptography.
+- `internal/auth`: The **only** package importing `biscuit-go/v2`. Ed25519 key management, Biscuit issuance (`context`, `caller_role`, scope, audience, expiration), offline attenuation, protobuf wire pre-validation, panic-safe verification, Datalog resource bounds, and `RevocationIds()` extraction.
+- `internal/statefile`: Crash-safe stdlib atomic JSON persistence (`0600` temp file + `fsync` + `rename`) wrapped in a SHA-256 integrity envelope. Fails closed (`ErrCorrupt`) on tampering or truncation.
+- `internal/revocation`: Trusted fail-closed revocation store keyed by full/short Biscuit revocation IDs, session IDs, and context IDs. Auto-reloads on file change so `scopelock-admin revoke` takes effect without restarting the gateway.
+- `internal/session`: Trusted session registry mapping authenticated opaque channel tokens (`slsess_...`, stored only as SHA-256 hashes) to `(SessionID, ParentSessionID, ContextID, Role, ExpiresAt)` with explicit closure and cascading revocation.
+- `internal/broker`: Server-side capability broker keeping raw Biscuit tokens and reusable handles out of LLM prompts/outputs. Binds grants to `(OwnerSessionID, OwnerRole, ContextID)`, creates attenuated `worker`-bound child grants, and auto-resolves single active worker grants when `grant_id` is omitted.
+- `internal/delegation`: Legacy in-memory `cap_...` handle store and subset-validated attenuation helper.
+- `internal/strictjson`: Unambiguous JSON decoder rejecting duplicate keys, case-variant keys, trailing garbage, and excessive nesting depth.
+- `internal/toolcontract`: Canonical JSON serialization and domain-separated SHA-256 contract fingerprinting/pinning.
+- `internal/firewall`: Argument decoding, bounded invalid-request rate limiter (`ratelimit.go`), 10-step enforcement pipeline, and Streamable HTTP MCP endpoints (`/orchestrator/mcp`, `/worker/mcp`).
+- `internal/backend`: Authenticated upstream MCP client forwarding `X-ScopeLock-Request-ID` and strictly validating upstream `StructuredContent`.
+- `internal/audit`: Zero-secret structured JSONL audit sink with explicit write-error propagation (`AUDIT_UNAVAILABLE`).
 
-## Trust boundaries
+---
 
+## Trust Boundaries
+
+```mermaid
+flowchart LR
+  Admin["Trusted Admin CLI\n(scopelock-admin)\nholds issuer.key"] -->|"issuer.pub, pins, task.cap,\nrevoked.json (SHA-256 atomic)"| GW
+  Host["Agent Host / Adapter\n(Untrusted LLM output)"] -->|"X-ScopeLock-Session-Token\n(or legacy cap_... handle)"| GW["ScopeLock Gateway (Go)\n(holds issuer.pub ONLY)\nBroker + Session + Revocation + RateLimiter"]
+  GW -->|"Bearer backend.secret +\nX-ScopeLock-Request-ID\n1. tools/list pin check\n2. tools/call validated args"| Backend["Protected Mock MCP Server\n(scan_tcp, read_lab_artifact)"]
+  GW --> Audit["Gateway Audit Log\n(decisions, zero secrets)"]
+  Backend --> ExecLog["Independent Backend Exec Log\n(correlated request_id + outcome)"]
 ```
-+--------------------------- administrator (trusted) ---------------------------+
-| issuer.key   root-policy.json   reviewed tool definitions                      |
-+------------------+---------------------------+--------------------------------+
-                   | signs                     | pins
-                   v                           v
-            state/task.cap          state/contracts.pinned.json     secrets/issuer.pub
-                   \_________________________  |  ____________________/
-                                             \ | /
-+------ agent host (UNTRUSTED) ------+   +-----v-----------------+   +--- upstream (UNTRUSTED) ---+
-| OpenCode, the model, both agents,  |   | gateway (trusted to   |   | mock-tool-server: its      |
-| every argument and every           |-->| enforce; holds no     |-->| tool list, descriptions,   |
-| capability reference they send     |   | signing key)          |   | schemas and results        |
-+------------------------------------+   +-----------------------+   +----------------------------+
-```
 
-The gateway treats **both neighbours as untrusted**. From the agent side it trusts nothing but a capability that verifies. From the upstream side it trusts nothing but a definition whose fingerprint matches the administrator's pin, and it never relays upstream descriptions to the agent.
+See [THREAT_MODEL.md](THREAT_MODEL.md) for the explicit separation between **Threat Model A** (untrusted model, trusted runtime/adapter) and **Threat Model B** (compromised runtime or shared OS account).
 
-What separates the gateway from the agent:
+---
 
-- **Docker Compose deployment**: separate containers; the backend is on an internal network with no published MCP port, so the gateway is the only route to it from the host. The gateway container has the public key and read-only state, nothing else.
-- **Local (`run`) deployment**: separate processes on loopback under the same OS user. Although the backend requires `secrets/backend.secret` and `/orchestrator/mcp` requires `secrets/orch.secret`, this is still a functional demonstration rather than OS isolation: another process running as the same OS user could read `secrets/` from disk.
+## Session-Binding & Context Design (`ContextID` vs. `SessionID`)
 
-Neither deployment resists a compromised host, a Docker administrator, or an agent with access to the Docker socket. See [THREAT_MODEL.md](THREAT_MODEL.md).
+A subtle cryptographic pitfall in Biscuit delegation is appending distinct current-session equality checks to parent and child blocks (e.g., Block 0 requires `session("S001")` and Block 1 adds `session("S002")`). Because Biscuit requires **every** check in **every** block to pass simultaneously, those two checks contradict each other and make delegation impossible.
 
-## Two endpoints
+ScopeLock avoids this by cleanly separating two concepts:
 
-The gateway serves two MCP endpoints with disjoint privileged tools:
+1. **Stable Authorization Context (`ContextID`) — Cryptographically enforced in Biscuit:**
+   - Block 0 (authority block) embeds `check if context("ctx_...")`.
+   - Every child session spawned from the root session inherits the exact same `ContextID`.
+   - At verification time, the gateway injects ambient `context("<authenticated session's ContextID>")`. An unrelated task/session with a different `ContextID` can never satisfy Block 0.
+2. **Individual Caller Session & Role (`SessionID`, `Role`) — Enforced by Biscuit + Trusted Broker:**
+   - Attenuation blocks created for workers embed `check if caller_role("worker")`, while the gateway injects ambient `caller_role(...)` from the authenticated session (never from agent arguments).
+   - The trusted `internal/broker` stores every grant's exact `(OwnerSessionID, OwnerRole, ContextID)` server-side. A worker session calling `/worker/mcp` can only resolve grants owned by its own `SessionID` (and if it has exactly one active grant, it does not even need to pass `grant_id` or `capability` in tool arguments). Attempting to reference the orchestrator's root `grant_id` or a sibling worker's `grant_id` is rejected with `SESSION_DENIED`.
+
+---
+
+## Two Endpoints & Two Credential Modes
 
 | Endpoint | Tools | Purpose |
 |---|---|---|
-| `/orchestrator/mcp` | `get_task_capability`, `delegate_capability`, `inspect_capability` | Capability management. Protected by a mandatory bearer token (`SCOPELOCK_ORCH_TOKEN` / `secrets/orch.secret`). |
-| `/worker/mcp` | `scan_tcp`, `read_lab_artifact`, `inspect_capability` | Protected tools. Has no way to obtain the task capability or mint handles. |
+| `/orchestrator/mcp` | `get_task_capability`, `delegate_capability`, `inspect_capability` | Capability management. Protected by mandatory bearer auth (`secrets/orch.secret`). |
+| `/worker/mcp` | `scan_tcp`, `read_lab_artifact`, `inspect_capability` | Protected tools. Cannot access the root task capability or mint delegations. |
 
-OpenCode registers them as two MCP servers and each agent's permission rules allow only one. This is configuration in the agent host, not cryptography: both agents live in one OpenCode process, so the gateway cannot tell them apart by connection. What the split does provide is that a client limited to the worker endpoint cannot ask the gateway for the root capability at all.
+### Mode 1: Brokered Zero-Credential Mode (Recommended, Threat Model A)
+- A trusted runtime/adapter authenticates each agent session with `X-ScopeLock-Session-Token: slsess_...`.
+- `delegate_capability` (with `target_session_id`) attenuates the root Biscuit into a `worker`-role child stored server-side in `internal/broker` and returns only a non-secret metadata view (`grant_id`, `scope`, `expires_at`, `delegation_depth`) — **zero raw tokens or bearer handles enter model context**.
+- The worker invokes `scan_tcp` / `read_lab_artifact` with **no `capability` argument at all** (and optional `grant_id`).
 
-## Delegation flow
+### Mode 2: Legacy Bearer Handle / Raw Token Mode (Current OpenCode v2.2.5 static config)
+- When no `X-ScopeLock-Session-Token` header is present, the gateway supports short-lived `cap_...` handles (128 random bits) or raw base64url Biscuit tokens produced offline by `scopelock-admin attenuate`.
+- This mode preserves compatibility with static OpenCode MCP configurations until the Milestone 2 adapter injects per-session headers.
 
-```
-admin            gateway                     orchestrator            investigator
-  | issue           |                             |                       |
-  |--task.cap------>| (file)                      |                       |
-  |                 |<--get_task_capability-------|                       |
-  |                 |  verify signature           |                       |
-  |                 |--cap_ROOT handle + policy-->|                       |
-  |                 |<--delegate_capability-------|                       |
-  |                 |   (cap_ROOT, 192.168.56.110, [80,443], 300s)        |
-  |                 |  1 ValidateSubset: run the real verifier on the     |
-  |                 |    extreme points of the requested scope            |
-  |                 |  2 Biscuit Append: add attenuation block (no key)   |
-  |                 |  3 store child, mint handle                         |
-  |                 |--cap_CHILD handle + scope-->|                       |
-  |                 |                             |--task + cap_CHILD---->|
-  |                 |<---------------- scan_tcp(target, ports, cap_CHILD)-|
-```
+---
 
-Step 1 is a courtesy so the orchestrator gets a clear refusal. The security property does not depend on it: a child block that is wider than its parent is constructible by anyone with the token, and gains nothing, because the parent's checks are still in the token and still evaluated (tested in `TestOfflineWideningIsIneffectiveAtGateway`).
+## MCP Request Enforcement Pipeline
 
-### Capability handles
+For every `scan_tcp` or `read_lab_artifact` call on `/worker/mcp`, `internal/firewall` executes these steps in order and stops at the first failure:
 
-A serialized Biscuit is 400 to 700 base64 characters. Language models, small local ones especially, do not copy strings that long reliably. The gateway therefore gives agents a handle, `cap_` plus 128 random bits in hex, that refers to a token held in gateway memory. The tools also accept a raw base64url token, which is what the offline `scopelock-admin attenuate` command produces.
+1. **Bounded rate-limit check:** Rejects clients currently in cooldown after repeated invalid-capability failures (`RATE_LIMITED`).
+2. **Strict JSON & typed argument parse:** Rejects unknown fields, duplicate/case-variant keys, deep nesting, non-literal IPs, invalid ports, and path-like artifact IDs (`TOOL_ARGUMENT_DENIED`).
+3. **Caller session authentication (if header present):** Validates `X-ScopeLock-Session-Token` against the trusted `internal/session` registry and checks session expiration/closure/revocation (`SESSION_DENIED`).
+4. **Credential resolution:** Resolves the Biscuit via `internal/broker` (verifying `OwnerSessionID`, `OwnerRole`, `ContextID`) or legacy `cap_...`/raw token (`INVALID_CAPABILITY` or `SESSION_DENIED`).
+5. **Biscuit verification & Datalog evaluation:** Pre-validates protobuf wire structure, verifies the Ed25519 signature chain against `issuer.pub`, injects trusted ambient facts (`time`, `audience`, `context`, `caller_role`, `operation`, `target_within` prefixes, `ports`, `artifact`), and runs bounded Datalog (`INVALID_CAPABILITY`, `CAPABILITY_EXPIRED`, `CAPABILITY_SCOPE_DENIED`).
+6. **Fail-closed cascading revocation check:** Checks every `RevocationId` in the verified Biscuit chain (root + all attenuation blocks) plus `SessionID` and `ContextID` against `internal/revocation` (`CAPABILITY_REVOKED`, or `REVOCATION_UNAVAILABLE` if state is missing/corrupted).
+7. **Tool-contract pin check:** Opens an authenticated MCP session to the upstream backend, runs `tools/list`, canonicalizes and SHA-256 hashes the advertised definition, and compares with `state/contracts.pinned.json` (`TOOL_CONTRACT_MISMATCH` or `UPSTREAM_UNAVAILABLE`).
+8. **Validated dispatch with correlated Request ID:** Forwards only the Go-validated struct values (never raw JSON) along with `X-ScopeLock-Request-ID`.
+9. **Typed upstream output validation:** Validates returned `StructuredContent` against strict Go structs (`UPSTREAM_ERROR`).
+10. **Zero-secret audit & reply:** Emits a structured JSONL event (reporting `AUDIT_UNAVAILABLE` if disk write fails) and returns the JSON decision envelope.
 
-A handle is a bearer reference with exactly the authority of its token. It is not an identity.
+---
 
-## MCP request path
+## Independent Backend Execution Evidence
 
-For `scan_tcp` and `read_lab_artifact`, `internal/firewall` runs these steps in order and stops at the first failure:
-
-1. **Parse.** Strict JSON decoding into a typed struct: unknown fields, wrong types, fractional or out-of-range ports, and trailing data are errors. The target must be a literal IP (no hostname, CIDR, or zone); IPv4-mapped IPv6 is unmapped. The artifact ID must match `[a-z0-9][a-z0-9_-]*`, so nothing path-like gets further. Failure: `TOOL_ARGUMENT_DENIED`.
-2. **Resolve the capability.** Handle lookup or base64 decode. Missing or unknown: `INVALID_CAPABILITY`.
-3. **Authorize.** Biscuit verifies the signature chain against the issuer public key, then evaluates every check in every block, then the allow policy, against facts the gateway builds from step 1. Failure: `INVALID_CAPABILITY`, `CAPABILITY_EXPIRED`, or `CAPABILITY_SCOPE_DENIED`.
-4. **Check the tool contract.** Open an MCP session to the upstream, list its tools, fingerprint the current definition, compare with the pin. Failure: `TOOL_CONTRACT_MISMATCH`. Upstream unreachable: `UPSTREAM_UNAVAILABLE`.
-5. **Forward** the values validated in step 1 (not the client's raw JSON) over the same session.
-6. **Audit** and reply.
-
-Authorization comes before any contact with the upstream, so an unauthorized request never causes upstream traffic.
-
-A request for ports `[80, 443, 22]` with a capability for `[80, 443]` is denied whole. Forbidden ports are never silently dropped.
-
-Every reply to the agent is a JSON document:
+The mock backend (`cmd/mock-tool-server`) independently logs every executed tool invocation (both in memory for `GET /status` and optionally to `--exec-log` JSONL):
 
 ```json
-{"decision":"deny","category":"CAPABILITY_SCOPE_DENIED","reason":"...","request_id":"35a3c5934157497d","backend_executed":false,"capability_id":"0f13ad691ae988d0"}
+{"time":"2026-12-09T17:00:01Z","request_id":"ef3704acdb61a375","tool":"scan_tcp","args":{"target":"192.168.56.110","ports":[80,443]},"outcome":"ok","variant":"approved"}
 ```
 
-with the MCP `isError` flag set on denials.
-
-## Tool integrity checking
-
-- `scopelock-admin pin` connects to the upstream, prints each tool's name, description and input schema for review, and writes their fingerprints to a pin file that lives with the gateway.
-- The gateway loads the pin file at startup and refuses to start without one.
-- Before every forwarded call it re-fetches the upstream's definition and compares. There is no cache, so a change is caught on the next call and a restored definition works again without a restart.
-- The upstream has no interface for changing a pin.
-- The agent only ever sees the gateway's own tool descriptions, which are constants in `internal/firewall/server.go`.
-
-The fingerprint covers `name`, `title`, `description`, `inputSchema`, `outputSchema` and `annotations`. It excludes `_meta` and `icons`. Details and limits are in [CRYPTOGRAPHY.md](CRYPTOGRAPHY.md).
-
-## Audit events
-
-One JSON object per line, to stdout and optionally a file:
-
-```json
-{"time":"2026-11-10T16:29:23.674Z","request_id":"6c48b355cbdaf9ce","endpoint":"worker","tool":"scan_tcp",
- "category":"AUTH_ALLOWED","outcome":"allow",
- "params":{"capability":"handle","ports":[80,443],"target":"192.168.56.110"},
- "capability_id":"0f13ad691ae988d0","root_capability_id":"2e5cd0c41e3e3a6c","delegation_depth":1,
- "checks_passed":["typed_arguments","biscuit_signature_chain","audience","expiration","operation_granted","capability_scope","tool_contract_fingerprint"],
- "tool_contract":{"status":"match","expected":"sha256:2d61...","actual":"sha256:2d61..."},
- "backend_attempted":true}
-```
-
-Categories: `AUTH_ALLOWED`, `INVALID_CAPABILITY`, `CAPABILITY_EXPIRED`, `CAPABILITY_SCOPE_DENIED`, `TOOL_ARGUMENT_DENIED`, `UNKNOWN_TOOL`, `TOOL_CONTRACT_MISMATCH`, `UPSTREAM_UNAVAILABLE`, `UPSTREAM_ERROR`, `DELEGATION_ISSUED`, `DELEGATION_SCOPE_VIOLATION`, `TASK_CAPABILITY_PROVIDED`, `TASK_CAPABILITY_UNAVAILABLE`, `CAPABILITY_INSPECTED`.
-
-Events never contain a token or a handle. The `capability` parameter is logged only as `handle`, `token` or `missing`. `capability_id` is derived from the Biscuit block signature (its revocation identifier), which is public and cannot be used to reconstruct the token. A rejected artifact ID is logged as `(rejected)`, not verbatim. `TestAuditLogContainsNoSecrets` asserts this.
+This allows experiments and tests to prove independently of gateway logs that:
+- Every allowed gateway `request_id` corresponds 1-to-1 with an actual backend execution.
+- Every denied gateway `request_id` (and every `TOOL_CONTRACT_MISMATCH` / `CAPABILITY_REVOKED` / `SESSION_DENIED` / `RATE_LIMITED` denial) produced **zero** backend execution records.

@@ -48,6 +48,22 @@ type Upstream interface {
 	CallVerified(ctx context.Context, name string, args map[string]any, verify func(*mcp.Tool) error) (res *mcp.CallToolResult, attempted bool, err error)
 }
 
+// HeaderRequestID propagates the gateway's unique request_id to the protected
+// backend so the backend can record independent correlated execution logs.
+const HeaderRequestID = "X-ScopeLock-Request-ID"
+
+type reqIDKey struct{}
+
+// WithRequestID attaches the gateway request_id to ctx for upstream correlation.
+func WithRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, reqIDKey{}, requestID)
+}
+
+func requestIDFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(reqIDKey{}).(string)
+	return v
+}
+
 type authTransport struct {
 	base   http.RoundTripper
 	secret string
@@ -58,6 +74,9 @@ func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	clone.Header = r.Header.Clone()
 	if t.secret != "" {
 		clone.Header.Set("Authorization", "Bearer "+t.secret)
+	}
+	if rid := requestIDFromContext(r.Context()); rid != "" {
+		clone.Header.Set(HeaderRequestID, rid)
 	}
 	resp, err := t.base.RoundTrip(clone)
 	if err != nil {

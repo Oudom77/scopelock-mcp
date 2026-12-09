@@ -21,22 +21,35 @@ type Client struct {
 	cs *mcp.ClientSession
 }
 
-type bearer struct {
-	token string
-	next  http.RoundTripper
+type headerTransport struct {
+	bearer  string
+	session string
+	next    http.RoundTripper
 }
 
-func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer "+b.token)
-	return b.next.RoundTrip(r)
+	r.Header = r.Header.Clone()
+	if h.bearer != "" {
+		r.Header.Set("Authorization", "Bearer "+h.bearer)
+	}
+	if h.session != "" {
+		r.Header.Set(firewall.HeaderSessionToken, h.session)
+	}
+	return h.next.RoundTrip(r)
 }
 
 // Connect opens a session. bearerToken may be empty.
 func Connect(ctx context.Context, endpoint, bearerToken string) (*Client, error) {
+	return ConnectWithSession(ctx, endpoint, bearerToken, "")
+}
+
+// ConnectWithSession opens a session with an optional bearer token and an
+// optional broker-issued session authentication token header.
+func ConnectWithSession(ctx context.Context, endpoint, bearerToken, sessionToken string) (*Client, error) {
 	hc := &http.Client{Timeout: 15 * time.Second}
-	if bearerToken != "" {
-		hc.Transport = bearer{token: bearerToken, next: http.DefaultTransport}
+	if bearerToken != "" || sessionToken != "" {
+		hc.Transport = headerTransport{bearer: bearerToken, session: sessionToken, next: http.DefaultTransport}
 	}
 	c := mcp.NewClient(&mcp.Implementation{Name: "scopelock-test-client", Version: "1.0.0"}, nil)
 	cs, err := c.Connect(ctx, &mcp.StreamableClientTransport{

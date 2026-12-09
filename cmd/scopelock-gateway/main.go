@@ -22,8 +22,11 @@ import (
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/firewall"
+	"scopelock-mcp/internal/revocation"
+	"scopelock-mcp/internal/session"
 	"scopelock-mcp/internal/toolcontract"
 )
 
@@ -47,6 +50,8 @@ func main() {
 	pubFile := flag.String("issuer-pub", env("SCOPELOCK_ISSUER_PUB_FILE", "secrets/issuer.pub"), "issuer public key file")
 	pinsFile := flag.String("pins", env("SCOPELOCK_PINS_FILE", "state/contracts.pinned.json"), "approved tool-contract pin file")
 	capFile := flag.String("task-capability", env("SCOPELOCK_TASK_CAPABILITY_FILE", "state/task.cap"), "administrator-issued task capability file")
+	revFile := flag.String("revocations", env("SCOPELOCK_REVOCATIONS_FILE", "state/revoked.json"), "trusted revocation state file (fail-closed if corrupted)")
+	sessFile := flag.String("sessions", env("SCOPELOCK_SESSIONS_FILE", "state/sessions.json"), "trusted session registry file")
 	orchTokenFile := flag.String("orch-token-file", env("SCOPELOCK_ORCH_TOKEN_FILE", "secrets/orch.secret"), "required bearer token file for /orchestrator/mcp")
 	workerTokenFile := flag.String("worker-token-file", env("SCOPELOCK_WORKER_TOKEN_FILE", ""), "optional bearer token file for /worker/mcp")
 	backendSecretFile := flag.String("backend-secret-file", env("SCOPELOCK_BACKEND_SECRET_FILE", "secrets/backend.secret"), "required bearer secret file for authenticating to the upstream backend")
@@ -55,12 +60,12 @@ func main() {
 	maxTTL := flag.Duration("max-delegation-ttl", 5*time.Minute, "maximum lifetime of delegated capabilities")
 	flag.Parse()
 
-	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL); err != nil {
+	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *revFile, *sessFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL); err != nil {
 		log.Fatalf("scopelock-gateway: %v", err)
 	}
 }
 
-func run(listen, upstream, pubFile, pinsFile, capFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration) error {
+func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration) error {
 	var pub ed25519.PublicKey
 	var err error
 	if hexKey := os.Getenv("SCOPELOCK_ISSUER_PUBLIC_KEY"); hexKey != "" {
@@ -105,6 +110,19 @@ func run(listen, upstream, pubFile, pinsFile, capFile, orchTokenFile, workerToke
 		out = io.MultiWriter(os.Stdout, f)
 	}
 
+	revStore, err := revocation.New(revFile, time.Now)
+	if err != nil {
+		return fmt.Errorf("revocation store: %w", err)
+	}
+	sessReg, err := session.NewRegistry(sessFile, time.Now)
+	if err != nil {
+		return fmt.Errorf("session registry: %w", err)
+	}
+	credBroker, err := broker.New(verifier, sessReg, revStore, maxTTL, time.Now)
+	if err != nil {
+		return err
+	}
+
 	gw, err := firewall.New(firewall.Config{
 		Verifier: verifier,
 		Delegation: &delegation.Service{
@@ -113,6 +131,9 @@ func run(listen, upstream, pubFile, pinsFile, capFile, orchTokenFile, workerToke
 			MaxTTL:             maxTTL,
 			TaskCapabilityFile: capFile,
 		},
+		Broker:            credBroker,
+		Revocation:        revStore,
+		Limiter:           firewall.NewDenialLimiter(20, 10*time.Second, 15*time.Second, 1024, time.Now),
 		Upstream:          backend.New(upstream, backendSecret, 5*time.Second),
 		Pins:              pins,
 		Audit:             audit.NewJSONSink(out),

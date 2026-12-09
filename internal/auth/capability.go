@@ -214,6 +214,14 @@ func scopeChecks(s policy.Scope) (string, parser.ParametersMap) {
 	}
 	src := "check if time($t), $t <= {exp};\n" +
 		"check if " + strings.Join(alts, " or ") + ";\n"
+	if s.ContextID != "" {
+		params["ctx"] = biscuit.String(s.ContextID)
+		src += "check if context({ctx});\n"
+	}
+	if s.AllowedRole != "" {
+		params["role"] = biscuit.String(s.AllowedRole)
+		src += "check if caller_role({role});\n"
+	}
 	return src, params
 }
 
@@ -317,13 +325,17 @@ func blockCount(b *biscuit.Biscuit) int { return b.BlockCount() + 1 }
 
 // Info is non-secret metadata about a verified capability, safe to log.
 type Info struct {
-	// ID identifies this exact capability (derived from the last block's
+	// ID identifies this exact capability (short hex prefix of the last block's
 	// Biscuit revocation identifier, i.e. its signature). It is not a secret
 	// and cannot be used to reconstruct the token.
 	ID string `json:"id"`
 	// RootID identifies the authority block, shared by every capability
 	// derived from the same root.
 	RootID string `json:"root_id"`
+	// RevocationIDs holds the full hex-encoded Biscuit revocation identifier
+	// for every block in the token (index 0 = root authority block, last = leaf).
+	// Checking every entry against a revocation store gives cascading revocation.
+	RevocationIDs []string `json:"-"`
 	// Depth is the number of attenuation blocks (0 for a root capability).
 	Depth int `json:"depth"`
 	// Attenuations is the Datalog source of each attenuation block, oldest
@@ -379,6 +391,10 @@ func info(b *biscuit.Biscuit) Info {
 	if len(ids) > 0 {
 		out.RootID = shortID(ids[0])
 		out.ID = shortID(ids[len(ids)-1])
+		out.RevocationIDs = make([]string, len(ids))
+		for i, id := range ids {
+			out.RevocationIDs[i] = hex.EncodeToString(id)
+		}
 	}
 	for _, code := range b.Code() {
 		out.Attenuations = append(out.Attenuations, strings.Join(strings.Fields(code), " "))
@@ -434,6 +450,12 @@ func (v *Verifier) authorize(b *biscuit.Biscuit, req policy.Request) (Info, erro
 	add("time", biscuit.Date(req.Now))
 	add("audience", biscuit.String(v.audience))
 	add("operation", biscuit.String(req.Operation))
+	if req.ContextID != "" {
+		add("context", biscuit.String(req.ContextID))
+	}
+	if req.CallerRole != "" {
+		add("caller_role", biscuit.String(req.CallerRole))
+	}
 	switch req.Operation {
 	case policy.OpScanTCP:
 		if !req.Target.IsValid() || len(req.Ports) == 0 {
@@ -501,10 +523,21 @@ func (v *Verifier) ValidateSubset(parent []byte, child policy.Scope, now time.Ti
 	}
 	var probes []policy.Request
 	for _, n := range child.Networks {
-		probes = append(probes, policy.Request{Operation: policy.OpScanTCP, Target: n, Ports: child.Ports})
+		probes = append(probes, policy.Request{
+			Operation:  policy.OpScanTCP,
+			Target:     n,
+			Ports:      child.Ports,
+			ContextID:  child.ContextID,
+			CallerRole: child.AllowedRole,
+		})
 	}
 	for _, a := range child.Artifacts {
-		probes = append(probes, policy.Request{Operation: policy.OpReadLabArtifact, Artifact: a})
+		probes = append(probes, policy.Request{
+			Operation:  policy.OpReadLabArtifact,
+			Artifact:   a,
+			ContextID:  child.ContextID,
+			CallerRole: child.AllowedRole,
+		})
 	}
 	var inf Info
 	for _, at := range []time.Time{now, child.NotAfter} {

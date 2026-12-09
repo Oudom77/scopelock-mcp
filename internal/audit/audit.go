@@ -14,6 +14,10 @@ const (
 	AuthAllowed              = "AUTH_ALLOWED"
 	InvalidCapability        = "INVALID_CAPABILITY"
 	CapabilityExpired        = "CAPABILITY_EXPIRED"
+	CapabilityRevoked        = "CAPABILITY_REVOKED"
+	RevocationUnavailable    = "REVOCATION_UNAVAILABLE"
+	SessionDenied            = "SESSION_DENIED"
+	RateLimited              = "RATE_LIMITED"
 	CapabilityScopeDenied    = "CAPABILITY_SCOPE_DENIED"
 	ToolArgumentDenied       = "TOOL_ARGUMENT_DENIED"
 	UnknownTool              = "UNKNOWN_TOOL"
@@ -59,6 +63,9 @@ type Event struct {
 	// Biscuit block signatures; DelegationDepth counts attenuation blocks.
 	CapabilityID     string   `json:"capability_id,omitempty"`
 	RootCapabilityID string   `json:"root_capability_id,omitempty"`
+	SessionID        string   `json:"session_id,omitempty"`
+	ContextID        string   `json:"context_id,omitempty"`
+	GrantID          string   `json:"grant_id,omitempty"`
 	DelegationDepth  *int     `json:"delegation_depth,omitempty"`
 	ChecksPassed     []string `json:"checks_passed,omitempty"`
 	Contract         Contract `json:"tool_contract"`
