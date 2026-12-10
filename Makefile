@@ -1,13 +1,14 @@
 # ScopeLock MCP — developer tasks (Linux/macOS/WSL/Git Bash with make).
 # Windows without make: use scripts\dev.ps1 with the same task names.
 
-BIN     := bin
-ADMIN   := $(BIN)/scopelock-admin
-GATEWAY := $(BIN)/scopelock-gateway
-MOCK    := $(BIN)/mock-tool-server
-DEMO    := $(BIN)/scopelock-demo
+BIN      := bin
+ADMIN    := $(BIN)/scopelock-admin
+APPROVAL := $(BIN)/scopelock-approval
+GATEWAY  := $(BIN)/scopelock-gateway
+MOCK     := $(BIN)/mock-tool-server
+DEMO     := $(BIN)/scopelock-demo
 
-.PHONY: help setup build test test-race fuzz vet run issue demo demo-live docker-setup docker-up docker-down clean
+.PHONY: help setup build test test-race fuzz vet run run-dynamic issue demo demo-live docker-setup docker-up docker-down clean
 
 help:
 	@echo "setup        build, generate issuer keys & connection secrets, pin contracts, issue task capability"
@@ -16,7 +17,8 @@ help:
 	@echo "test-race    go test -race ./..."
 	@echo "fuzz         fuzz Biscuit wire/parser boundary for 5s"
 	@echo "vet          go vet ./..."
-	@echo "run          start mock backend (background) and gateway (foreground) on loopback"
+	@echo "run          start mock backend and gateway (static pre-issued task.cap mode)"
+	@echo "run-dynamic  start mock backend, trusted approval UI (:8095), and gateway (dynamic prompt approval)"
 	@echo "issue        re-issue the 30-minute task capability"
 	@echo "demo         deterministic demo against an in-process lab (no setup needed)"
 	@echo "demo-live    the same demo against the services started by 'make run' or Docker"
@@ -58,9 +60,18 @@ issue: build
 
 run: build issue
 	@test -f state/contracts.pinned.json || { echo "run 'make setup' first"; exit 1; }
-	@$(MOCK) --listen 127.0.0.1:9000 --control-listen 127.0.0.1:9001 --secret-file secrets/backend.secret & echo $$! > .mock.pid; \
+	@$(MOCK) --listen 127.0.0.1:9000 --control-listen 127.0.0.1:9001 --secret-file secrets/backend.secret --exec-log state/backend-exec.jsonl & echo $$! > .mock.pid; \
 	  trap 'kill `cat .mock.pid` 2>/dev/null; rm -f .mock.pid' EXIT INT TERM; \
 	  $(GATEWAY) --listen 127.0.0.1:8090 --upstream http://127.0.0.1:9000/mcp --audit-log audit.log
+
+run-dynamic: build
+	@test -f state/contracts.pinned.json || { echo "run 'make setup' first"; exit 1; }
+	@$(ADMIN) secrets --dir secrets >/dev/null
+	@$(MOCK) --listen 127.0.0.1:9000 --control-listen 127.0.0.1:9001 --secret-file secrets/backend.secret --exec-log state/backend-exec.jsonl & echo $$! > .mock.pid; \
+	  $(APPROVAL) --listen 127.0.0.1:8095 --key secrets/issuer.key --ceiling configs/root-policy.json --revocations state/revoked.json --open-browser & echo $$! > .approval.pid; \
+	  sleep 1; \
+	  trap 'kill `cat .mock.pid` `cat .approval.pid` 2>/dev/null; rm -f .mock.pid .approval.pid' EXIT INT TERM; \
+	  $(GATEWAY) --listen 127.0.0.1:8090 --upstream http://127.0.0.1:9000/mcp --approval-url http://127.0.0.1:8095 --task-capability "" --audit-log audit.log
 
 demo:
 	go run ./cmd/scopelock-demo

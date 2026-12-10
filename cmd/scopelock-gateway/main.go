@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
@@ -52,6 +53,8 @@ func main() {
 	capFile := flag.String("task-capability", env("SCOPELOCK_TASK_CAPABILITY_FILE", "state/task.cap"), "administrator-issued task capability file")
 	revFile := flag.String("revocations", env("SCOPELOCK_REVOCATIONS_FILE", "state/revoked.json"), "trusted revocation state file (fail-closed if corrupted)")
 	sessFile := flag.String("sessions", env("SCOPELOCK_SESSIONS_FILE", "state/sessions.json"), "trusted session registry file")
+	approvalURL := flag.String("approval-url", env("SCOPELOCK_APPROVAL_URL", ""), "optional trusted out-of-process approval server URL (e.g. http://127.0.0.1:8095)")
+	approvalSecretFile := flag.String("approval-secret-file", env("SCOPELOCK_GATEWAY_APPROVAL_SECRET_FILE", "secrets/gateway-approval.secret"), "bearer secret file for authenticating to the approval server")
 	orchTokenFile := flag.String("orch-token-file", env("SCOPELOCK_ORCH_TOKEN_FILE", "secrets/orch.secret"), "required bearer token file for /orchestrator/mcp")
 	workerTokenFile := flag.String("worker-token-file", env("SCOPELOCK_WORKER_TOKEN_FILE", ""), "optional bearer token file for /worker/mcp")
 	backendSecretFile := flag.String("backend-secret-file", env("SCOPELOCK_BACKEND_SECRET_FILE", "secrets/backend.secret"), "required bearer secret file for authenticating to the upstream backend")
@@ -60,12 +63,12 @@ func main() {
 	maxTTL := flag.Duration("max-delegation-ttl", 5*time.Minute, "maximum lifetime of delegated capabilities")
 	flag.Parse()
 
-	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *revFile, *sessFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL); err != nil {
+	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL); err != nil {
 		log.Fatalf("scopelock-gateway: %v", err)
 	}
 }
 
-func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration) error {
+func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration) error {
 	var pub ed25519.PublicKey
 	var err error
 	if hexKey := os.Getenv("SCOPELOCK_ISSUER_PUBLIC_KEY"); hexKey != "" {
@@ -123,6 +126,18 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, orchTo
 		return err
 	}
 
+	var approvalClient *approval.Client
+	if approvalURL != "" {
+		gwAppSecret, err := loadSecret("SCOPELOCK_GATEWAY_APPROVAL_SECRET", approvalSecretFile)
+		if err != nil {
+			return fmt.Errorf("gateway approval secret required when --approval-url is set: %w", err)
+		}
+		approvalClient, err = approval.NewClient(approvalURL, gwAppSecret)
+		if err != nil {
+			return err
+		}
+	}
+
 	gw, err := firewall.New(firewall.Config{
 		Verifier: verifier,
 		Delegation: &delegation.Service{
@@ -131,6 +146,7 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, orchTo
 			MaxTTL:             maxTTL,
 			TaskCapabilityFile: capFile,
 		},
+		ApprovalClient:    approvalClient,
 		Broker:            credBroker,
 		Revocation:        revStore,
 		Limiter:           firewall.NewDenialLimiter(20, 10*time.Second, 15*time.Second, 1024, time.Now),
@@ -144,12 +160,16 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, orchTo
 		return err
 	}
 
+	writeTimeout := 30 * time.Second
+	if approvalClient != nil {
+		writeTimeout = approval.MaxProposalTTL + 30*time.Second
+	}
 	srv := &http.Server{
 		Addr:              listen,
 		Handler:           gw.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
@@ -166,6 +186,9 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, orchTo
 	log.Printf("  orchestrator endpoint: %s (bearer auth required)", firewall.PathOrchestrator)
 	log.Printf("  worker endpoint:       %s (Biscuit capability required)", firewall.PathWorker)
 	log.Printf("  upstream: %s   audience: %s   pinned tools: %d", upstream, audience, len(pins.Tools))
+	if approvalURL != "" {
+		log.Printf("  dynamic approval server: %s (enabled)", approvalURL)
+	}
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

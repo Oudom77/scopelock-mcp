@@ -31,6 +31,11 @@ const (
 	TaskCapabilityIssued     = "TASK_CAPABILITY_PROVIDED"
 	TaskCapabilityMissing    = "TASK_CAPABILITY_UNAVAILABLE"
 	CapabilityInspected      = "CAPABILITY_INSPECTED"
+	ApprovalGranted          = "APPROVAL_GRANTED"
+	ApprovalDenied           = "APPROVAL_DENIED"
+	ApprovalExpired          = "APPROVAL_EXPIRED"
+	ApprovalCeilingDenied    = "APPROVAL_CEILING_DENIED"
+	ApprovalUnavailable      = "APPROVAL_UNAVAILABLE"
 )
 
 // Outcomes.

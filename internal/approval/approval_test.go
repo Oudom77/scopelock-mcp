@@ -1,0 +1,348 @@
+package approval
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/revocation"
+)
+
+func testCeiling() *Ceiling {
+	return &Ceiling{
+		Audience:           "scopelock-lab-gateway",
+		Networks:           []string{"192.168.56.0/24"},
+		Ports:              []int{22, 80, 443, 8080},
+		Artifacts:          []string{"auth-log-01", "web-access-01"},
+		MaxTTL:             30 * time.Minute,
+		MaxTTLString:       "30m",
+		MaxDelegationDepth: 2,
+	}
+}
+
+func TestNormalizeAndValidateAndCeilingEnforcement(t *testing.T) {
+	ceil := testCeiling()
+
+	sc, err := NormalizeAndValidate([]string{"192.168.56.110"}, []int{443, 80, 80}, []string{"web-access-01"}, 300, true, 1, ceil)
+	if err != nil {
+		t.Fatalf("expected valid proposal, got %v", err)
+	}
+	if len(sc.Targets) != 1 || sc.Targets[0] != "192.168.56.110/32" {
+		t.Fatalf("unexpected normalized targets: %v", sc.Targets)
+	}
+	if len(sc.Ports) != 2 || sc.Ports[0] != 80 || sc.Ports[1] != 443 {
+		t.Fatalf("unexpected normalized ports: %v", sc.Ports)
+	}
+
+	cases := []struct {
+		name      string
+		targets   []string
+		ports     []int
+		artifacts []string
+		ttl       int
+		wantErr   error
+	}{
+		{"outside network", []string{"10.0.0.5"}, []int{80}, nil, 300, ErrExceedsCeiling},
+		{"broader cidr", []string{"192.168.0.0/16"}, []int{80}, nil, 300, ErrExceedsCeiling},
+		{"disallowed port", []string{"192.168.56.110"}, []int{3389}, nil, 300, ErrExceedsCeiling},
+		{"disallowed artifact", nil, nil, []string{"secret-db"}, 300, ErrExceedsCeiling},
+		{"excessive ttl", []string{"192.168.56.110"}, []int{80}, nil, 7200, ErrExceedsCeiling},
+		{"path traversal artifact", nil, nil, []string{"../etc/passwd"}, 300, ErrInvalidProposal},
+		{"empty scope", nil, nil, nil, 300, ErrInvalidProposal},
+		{"too short ttl", []string{"192.168.56.110"}, []int{80}, nil, 3, ErrInvalidProposal},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NormalizeAndValidate(tc.targets, tc.ports, tc.artifacts, tc.ttl, true, 1, ceil)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got error %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestApprovalHumanNarrowingAntiReplayAndVerification(t *testing.T) {
+	pub, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+
+	svc, err := NewService(ServiceConfig{
+		IssuerKey: priv,
+		Audience:  "scopelock-lab-gateway",
+		Ceiling:   testCeiling(),
+		StatePath: filepath.Join(dir, "proposals.json"),
+		Now:       func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prop, err := svc.Submit(ProposalInput{
+		TaskSummary:          "Inspect web service on 192.168.56.110",
+		Targets:              []string{"192.168.56.110"},
+		Ports:                []int{22, 80, 443},
+		ArtifactIDs:          []string{"auth-log-01"},
+		TTLSeconds:           600,
+		ExplicitRequirements: []string{"192.168.56.110"},
+		InferredPermissions:  []string{"port 22 SSH", "ports 80/443", "auth-log-01"},
+	})
+	if err != nil {
+		t.Fatalf("submit failed: %v", err)
+	}
+
+	// Human edits & narrows the proposal: removes port 22 and auth-log-01.
+	decided, err := svc.Decide(prop.ID, DecisionInput{
+		Approve:        true,
+		UseEditedScope: true,
+		Targets:        []string{"192.168.56.110"},
+		Ports:          []int{80, 443},
+		ArtifactIDs:    nil,
+		TTLSeconds:     300,
+		Reason:         "narrowed to HTTP/HTTPS only",
+	})
+	if err != nil {
+		t.Fatalf("decide failed: %v", err)
+	}
+	if decided.Status != StatusApproved || decided.ApprovedScope == nil || decided.ApprovedScopeHash == "" {
+		t.Fatalf("unexpected decided proposal: %+v", decided)
+	}
+
+	// Second decision on same proposal must fail.
+	if _, err := svc.Decide(prop.ID, DecisionInput{Approve: false}); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("expected ErrNotPending on double decide, got %v", err)
+	}
+
+	// Consume single-use grant.
+	grant, consumedProp, err := svc.Consume(prop.ID)
+	if err != nil {
+		t.Fatalf("consume failed: %v", err)
+	}
+	if consumedProp.Status != StatusConsumed {
+		t.Fatalf("expected consumed status, got %s", consumedProp.Status)
+	}
+
+	// Replay attempt must fail with ErrAlreadyConsumed.
+	if _, _, err := svc.Consume(prop.ID); !errors.Is(err, ErrAlreadyConsumed) {
+		t.Fatalf("expected ErrAlreadyConsumed on replay, got %v", err)
+	}
+
+	// Verify the minted Biscuit reflects ONLY the human-narrowed scope.
+	verifier, err := auth.NewVerifier(pub, "scopelock-lab-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokBytes, err := auth.Decode(grant.Token)
+	if err != nil {
+		t.Fatalf("decode token: %v", err)
+	}
+	ip := netip.MustParseAddr("192.168.56.110")
+	if _, err := verifier.Authorize(tokBytes, policy.ScanRequest(ip, []uint16{80, 443}, now.Add(time.Minute))); err != nil {
+		t.Fatalf("expected narrowed 80/443 scan to succeed: %v", err)
+	}
+	if _, err := verifier.Authorize(tokBytes, policy.ScanRequest(ip, []uint16{22}, now.Add(time.Minute))); auth.KindOf(err) != auth.KindScope {
+		t.Fatalf("expected removed port 22 to be denied by Biscuit, got %v", err)
+	}
+	if _, err := verifier.Authorize(tokBytes, policy.ArtifactRequest("auth-log-01", now.Add(time.Minute))); auth.KindOf(err) != auth.KindScope {
+		t.Fatalf("expected removed artifact auth-log-01 to be denied by Biscuit, got %v", err)
+	}
+}
+
+func TestProposalExpirationAndDenial(t *testing.T) {
+	_, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	cur := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return cur
+	}
+	svc, err := NewService(ServiceConfig{
+		IssuerKey: priv,
+		Audience:  "scopelock-lab-gateway",
+		Ceiling:   testCeiling(),
+		Now:       clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Denial flow.
+	p1, err := svc.Submit(ProposalInput{
+		TaskSummary: "Scan host",
+		Targets:     []string{"192.168.56.110"},
+		Ports:       []int{80},
+		TTLSeconds:  300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(15 * time.Millisecond)
+		_, _ = svc.Decide(p1.ID, DecisionInput{Approve: false, Reason: "not needed"})
+	}()
+	if _, _, err := svc.WaitAndConsume(context.Background(), p1.ID); !errors.Is(err, ErrDenied) {
+		t.Fatalf("expected ErrDenied, got %v", err)
+	}
+
+	// Expiration flow.
+	p2, err := svc.Submit(ProposalInput{
+		TaskSummary:        "Scan host",
+		Targets:            []string{"192.168.56.110"},
+		Ports:              []int{80},
+		TTLSeconds:         300,
+		ProposalTTLSeconds: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	cur = cur.Add(20 * time.Second)
+	mu.Unlock()
+	if _, err := svc.Decide(p2.ID, DecisionInput{Approve: true}); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expected ErrExpired on late approval, got %v", err)
+	}
+}
+
+func TestHTTPAuthPlaneSeparationAndOperatorLogin(t *testing.T) {
+	_, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	rev, err := revocation.New(filepath.Join(dir, "revoked.json"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceConfig{
+		IssuerKey:  priv,
+		Audience:   "scopelock-lab-gateway",
+		Ceiling:    testCeiling(),
+		Revocation: rev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwSec := strings.Repeat("a", 64)
+	opSec := strings.Repeat("b", 64)
+	pin := "48291047"
+
+	// Distinct secret check.
+	if _, err := NewHTTPServer(ServerConfig{Service: svc, GatewaySecret: gwSec, OperatorSecret: gwSec}); err == nil {
+		t.Fatal("expected error when gateway secret equals operator secret")
+	}
+
+	srv, err := NewHTTPServer(ServerConfig{
+		Service:        svc,
+		GatewaySecret:  gwSec,
+		OperatorSecret: opSec,
+		OperatorPIN:    pin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Gateway secret CANNOT access operator endpoints (cannot self-approve!).
+	for _, ep := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{"GET", "/operator/proposals", ""},
+		{"POST", "/operator/decide", `{"proposal_id":"prop_1","approve":true}`},
+		{"POST", "/operator/revoke", `{"capability_id":"abc"}`},
+	} {
+		req, _ := http.NewRequest(ep.method, ts.URL+ep.path, strings.NewReader(ep.body))
+		req.Header.Set("Authorization", "Bearer "+gwSec)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("gateway secret on %s %s returned %d, want 401", ep.method, ep.path, resp.StatusCode)
+		}
+	}
+
+	// 2. Operator secret CANNOT submit proposals as the gateway.
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/proposals", strings.NewReader(`{"task_summary":"test","targets":["192.168.56.110"],"ports":[80]}`))
+	req.Header.Set("Authorization", "Bearer "+opSec)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("operator secret on /api/v1/proposals returned %d, want 401", resp.StatusCode)
+	}
+
+	// 3. Operator logs in with PIN cookie and approves a gateway-submitted proposal.
+	client, err := NewClient(ts.URL, gwSec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := client.Submit(context.Background(), ProposalInput{
+		TaskSummary: "Check HTTP",
+		Targets:     []string{"192.168.56.110"},
+		Ports:       []int{80},
+		TTLSeconds:  300,
+	})
+	if err != nil {
+		t.Fatalf("gateway submit failed: %v", err)
+	}
+
+	noRedir := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"credential": {pin}}
+	loginResp, err := noRedir.PostForm(ts.URL+"/login", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginResp.Body.Close()
+	if loginResp.StatusCode != http.StatusSeeOther || len(loginResp.Cookies()) == 0 {
+		t.Fatalf("expected login redirect with cookie, got status=%d cookies=%d", loginResp.StatusCode, len(loginResp.Cookies()))
+	}
+	opCookie := loginResp.Cookies()[0]
+	if !opCookie.HttpOnly || opCookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("expected HttpOnly + SameSite=Strict cookie, got %+v", opCookie)
+	}
+
+	decBody, _ := json.Marshal(map[string]any{"proposal_id": sub.Proposal.ID, "approve": true})
+	decReq, _ := http.NewRequest("POST", ts.URL+"/operator/decide", bytes.NewReader(decBody))
+	decReq.Header.Set("Content-Type", "application/json")
+	decReq.AddCookie(opCookie)
+	decResp, err := http.DefaultClient.Do(decReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decResp.Body.Close()
+	if decResp.StatusCode != http.StatusOK {
+		t.Fatalf("operator cookie decide returned %d, want 200", decResp.StatusCode)
+	}
+
+	waitResp, err := client.WaitAndConsume(context.Background(), sub.Proposal.ID)
+	if err != nil {
+		t.Fatalf("wait failed: %v", err)
+	}
+	if waitResp.Status != StatusApproved || waitResp.Grant == nil || waitResp.Grant.Token == "" {
+		t.Fatalf("unexpected wait response: %+v", waitResp)
+	}
+}

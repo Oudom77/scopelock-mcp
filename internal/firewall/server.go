@@ -88,6 +88,21 @@ var (
 		Description: "Show the verified Biscuit blocks (authority and attenuations) of a capability. Read-only; authorizes nothing.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["capability"],"properties":{` + capabilityParam + `}}`),
 	}
+	requestApprovalTool = &mcp.Tool{
+		Name:        "request_approval",
+		Description: "Propose a structured permission scope for a user task and wait for the human operator to review, optionally narrow, and approve or deny it in ScopeLock's trusted approval console. Use this whenever you need a fresh root capability for a task (or when no static task capability exists). Clearly separate explicit user requirements from AI-inferred permissions. Returns the human-approved scope and capability reference on approval, or decision:deny if rejected or timed out.",
+		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_summary"],"properties":{` +
+			`"task_summary":{"type":"string","maxLength":500,"description":"Concise plain-English summary of the user's task and why these permissions are requested."},` +
+			`"targets":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Requested lab IP addresses or CIDR ranges for scan_tcp, e.g. [\"192.168.56.110\"]. Requires ports."},` +
+			`"ports":{"type":"array","maxItems":64,"items":{"type":"integer","minimum":1,"maximum":65535},"description":"Requested TCP ports for scan_tcp, e.g. [80, 443]. Requires targets."},` +
+			`"artifact_ids":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Requested lab artifact IDs for read_lab_artifact, e.g. [\"web-access-01\"]. Omit if none."},` +
+			`"ttl_seconds":{"type":"integer","minimum":10,"maximum":1800,"description":"Requested grant lifetime in seconds (default 600)."},` +
+			`"allow_delegation":{"type":"boolean","description":"Whether delegating narrower capabilities to worker subagents is requested (default true)."},` +
+			`"max_delegation_depth":{"type":"integer","minimum":0,"maximum":3,"description":"Maximum delegation depth requested (default 1)."},` +
+			`"explicit_requirements":{"type":"array","maxItems":16,"items":{"type":"string"},"description":"Permissions explicitly stated by the user in their prompt."},` +
+			`"inferred_permissions":{"type":"array","maxItems":16,"items":{"type":"string"},"description":"Permissions inferred by the AI (highlighted for human review)."},` +
+			`"ambiguous_or_missing":{"type":"array","maxItems":16,"items":{"type":"string"},"description":"Any unclear or missing requirements the human should verify."}}}`),
+	}
 )
 
 type rawHandler func(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult
@@ -119,9 +134,10 @@ func (g *Gateway) buildServer(endpoint string, tools map[*mcp.Tool]rawHandler) *
 // OrchestratorServer exposes capability management only.
 func (g *Gateway) OrchestratorServer() *mcp.Server {
 	return g.buildServer(EndpointOrchestrator, map[*mcp.Tool]rawHandler{
-		taskCapabilityTool: g.GetTaskCapability,
-		delegateTool:       g.DelegateCapability,
-		inspectTool:        g.InspectCapability,
+		taskCapabilityTool:  g.GetTaskCapability,
+		requestApprovalTool: g.RequestApproval,
+		delegateTool:        g.DelegateCapability,
+		inspectTool:         g.InspectCapability,
 	})
 }
 

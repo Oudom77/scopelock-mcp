@@ -99,6 +99,21 @@ func (s *Store) Resolve(ref string) (token []byte, kind string, err error) {
 	return append([]byte(nil), e.token...), "handle", nil
 }
 
+// ExpiresOf returns the stored expiration time for a handle, if known.
+func (s *Store) ExpiresOf(ref string) (time.Time, bool) {
+	ref = strings.TrimSpace(ref)
+	if !strings.HasPrefix(ref, HandlePrefix) {
+		return time.Time{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[ref]
+	if !ok || !e.expires.After(s.now()) {
+		return time.Time{}, false
+	}
+	return e.expires, true
+}
+
 // Request is what the orchestrator asks for: a narrower scope.
 type Request struct {
 	Parent    string   // capability reference (handle or token)
@@ -155,6 +170,11 @@ func (s *Service) Delegate(req Request) (Result, error) {
 	}
 	if req.TTL <= 0 {
 		req.TTL = maxTTL
+		if parentExp, ok := s.Store.ExpiresOf(req.Parent); ok {
+			if rem := parentExp.Sub(now) - time.Second; rem > 0 && rem < req.TTL {
+				req.TTL = rem
+			}
+		}
 	}
 	if req.TTL > maxTTL {
 		return Result{}, &auth.Error{Kind: auth.KindScope,

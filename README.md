@@ -33,7 +33,7 @@ This repository is an active university Go cryptography project. The table below
 | **Independent correlated backend execution evidence** | **Implemented & Verified (Tests + Live Run)** | Gateway forwards `X-ScopeLock-Request-ID`; `mock-tool-server` records independent `ExecutionRecord` entries in `GET /status` and `--exec-log` JSONL. |
 | **Deterministic security, race, fuzz & 18-step demo** | **Implemented & Verified** | `go test -count=1 -race ./...`, `FuzzCapabilityDoesNotPanic`, `cmd/scopelock-demo` (18 steps). |
 | **OpenCode v2.2.5 live integration (local LLM)** | **Implemented & Verified** | Verified live with `opencode v2.2.5` + local `Ternary Bonsai 2 27B`: narrow delegation, authorized execution with correlated backend `request_id`, unauthorized denials, and live CLI revocation (`CAPABILITY_REVOKED`). See [docs/OPENCODE.md](docs/OPENCODE.md). |
-| **Permission proposal engine & interactive trusted approval** | **Planned (Milestone 2)** | Static human-approved `configs/root-policy.json` is implemented today; natural-language proposal validation + interactive approval UI + OpenCode session adapter are planned for Milestone 2. |
+| **Permission proposal engine & interactive trusted approval** | **Implemented & Verified (Milestone 2)** | `internal/approval`, `cmd/scopelock-approval`, and `/orchestrator/mcp` `request_approval`. Deterministic Go validation against administrator ceiling (`configs/root-policy.json`), separated gateway vs. operator auth (`secrets/gateway-approval.secret` vs. `secrets/approval.secret` / session PIN), editable scope narrowing, single-use anti-replay issuance, and one-click live revocation in the local approval web UI (`http://127.0.0.1:8095`). Start with `make run-dynamic`. |
 | **Holder-of-key / proof-of-possession** | **Planned / Future** | Capabilities are not bound to an agent-held private signing key; Threat Model A isolation uses authenticated `X-ScopeLock-Session-Token` channels. |
 | **ScopeLock Bench & conventional centralized baseline** | **Planned (Milestones 3–4)** | Automated comparative evaluation (Prompt-only vs. Native OpenCode vs. ScopeLock, and Biscuit vs. centralized opaque-token engine) is planned for Milestones 3–4. |
 
@@ -75,7 +75,16 @@ go test -count=1 -race ./...
 go test ./internal/auth -fuzz FuzzCapabilityDoesNotPanic -fuzztime 3s
 ```
 
-### 3. Run services locally (Linux / macOS / WSL)
+### 3. Run dynamically with the Trusted Human Approval UI (`make run-dynamic`)
+
+```bash
+make setup        # one-time: keys, secrets, pinned tool contracts
+make run-dynamic  # starts mock backend (:9000), approval UI (:8095), and gateway (:8090) with NO static task.cap
+```
+
+Open `http://127.0.0.1:8095` using the 8-digit Operator PIN printed in the terminal (OpenCode never sees this PIN or `issuer.key`). Then launch OpenCode (`export SCOPELOCK_ORCH_TOKEN="$(cat secrets/orch.secret)" && opencode`) and type a natural-language prompt — the orchestrator will automatically submit a structured permission proposal to your approval console so you can edit, approve, deny, or revoke live.
+
+### 4. Run in static pre-issued mode (Linux / macOS / WSL)
 
 ```bash
 make setup    # generates secrets/issuer.key, secrets/*.secret, state/contracts.pinned.json, state/task.cap
@@ -104,10 +113,12 @@ The backend's MCP port (`:9000`) stays on an internal Docker network (`backend_n
 ```text
 cmd/
   scopelock-admin/      trusted offline CLI: keygen, secrets, issue, pin, attenuate, inspect, revoke
+  scopelock-approval/   trusted out-of-process approval console (:8095) & Ed25519 Biscuit signer
   scopelock-gateway/    MCP authorization firewall (holds issuer PUBLIC key only)
   mock-tool-server/     authenticated simulated MCP backend + independent --exec-log
   scopelock-demo/       18-step deterministic MCP demo client
 internal/
+  approval/             proposal validator, ceiling enforcement, immutable anti-replay store, operator UI & client
   auth/                 Ed25519 keys, Biscuit issuance/attenuation/verification, ContextID & Role checks
   policy/               scopes, roles, net/netip CIDR prefix containment, port & artifact validation
   statefile/            crash-safe atomic 0600 JSON persistence with SHA-256 integrity envelope

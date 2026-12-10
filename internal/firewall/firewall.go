@@ -30,6 +30,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
@@ -45,6 +46,9 @@ import (
 type Config struct {
 	Verifier   *auth.Verifier
 	Delegation *delegation.Service
+	// ApprovalClient, if configured, enables dynamic human-in-the-loop
+	// permission proposals via the out-of-process trusted approval server.
+	ApprovalClient *approval.Client
 	// Broker is optional for legacy handle/token mode; when set, authenticated
 	// session callers resolve capabilities strictly server-side with zero
 	// credentials in LLM prompts or tool arguments.

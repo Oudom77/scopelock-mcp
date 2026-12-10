@@ -39,6 +39,19 @@ type inspectArgs struct {
 	Capability string `json:"capability"`
 }
 
+type requestApprovalArgs struct {
+	TaskSummary          string   `json:"task_summary"`
+	Targets              []string `json:"targets,omitempty"`
+	Ports                []int64  `json:"ports,omitempty"`
+	ArtifactIDs          []string `json:"artifact_ids,omitempty"`
+	TTLSeconds           int64    `json:"ttl_seconds,omitempty"`
+	AllowDelegation      *bool    `json:"allow_delegation,omitempty"`
+	MaxDelegationDepth   *int     `json:"max_delegation_depth,omitempty"`
+	ExplicitRequirements []string `json:"explicit_requirements,omitempty"`
+	InferredPermissions  []string `json:"inferred_permissions,omitempty"`
+	AmbiguousOrMissing   []string `json:"ambiguous_or_missing,omitempty"`
+}
+
 type noArgs struct{}
 
 // decodeStrict unmarshals raw into dst, rejecting anything that is not

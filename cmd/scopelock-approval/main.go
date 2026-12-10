@@ -1,0 +1,191 @@
+// Command scopelock-approval is ScopeLock's trusted out-of-process human
+// approval console and Ed25519 Biscuit signer.
+//
+// Security boundary:
+//   - Holds secrets/issuer.key (never exposed to OpenCode or scopelock-gateway).
+//   - Authenticates the human operator via secrets/approval.secret OR the
+//     ephemeral operator PIN printed ONLY to this terminal.
+//   - Authenticates scopelock-gateway separately via secrets/gateway-approval.secret,
+//     which permits submitting and waiting on proposals ONLY — never approving.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"math/big"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"scopelock-mcp/internal/approval"
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/revocation"
+)
+
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func loadSecret(envKey, path string) (string, error) {
+	if v := os.Getenv(envKey); v != "" {
+		return auth.ValidateSecret(v)
+	}
+	return auth.LoadSecret(path)
+}
+
+func main() {
+	listen := flag.String("listen", env("SCOPELOCK_APPROVAL_LISTEN", "127.0.0.1:8095"), "loopback address for the approval console and API")
+	keyFile := flag.String("key", env("SCOPELOCK_ISSUER_KEY_FILE", "secrets/issuer.key"), "issuer Ed25519 private key file")
+	ceilingFile := flag.String("ceiling", env("SCOPELOCK_CEILING_POLICY", "configs/root-policy.json"), "administrator maximum ceiling policy JSON (empty disables ceiling)")
+	audience := flag.String("audience", env("SCOPELOCK_AUDIENCE", "scopelock-lab-gateway"), "Biscuit audience to issue capabilities for")
+	stateFile := flag.String("state", env("SCOPELOCK_APPROVAL_STATE", "state/proposals.json"), "atomic SHA-256-verified proposal log file")
+	revFile := flag.String("revocations", env("SCOPELOCK_REVOCATIONS_FILE", "state/revoked.json"), "shared fail-closed revocation store for one-click revoke")
+	gatewaySecretFile := flag.String("gateway-secret-file", env("SCOPELOCK_GATEWAY_APPROVAL_SECRET_FILE", "secrets/gateway-approval.secret"), "bearer secret shared ONLY with scopelock-gateway")
+	operatorSecretFile := flag.String("operator-secret-file", env("SCOPELOCK_APPROVAL_SECRET_FILE", "secrets/approval.secret"), "out-of-band human operator approval secret")
+	openBrowser := flag.Bool("open-browser", false, "attempt to open the local approval URL automatically when a new proposal arrives")
+	flag.Parse()
+
+	if err := run(*listen, *keyFile, *ceilingFile, *audience, *stateFile, *revFile, *gatewaySecretFile, *operatorSecretFile, *openBrowser); err != nil {
+		log.Fatalf("scopelock-approval: %v", err)
+	}
+}
+
+func run(listen, keyFile, ceilingFile, audience, statePath, revPath, gatewaySecretFile, operatorSecretFile string, openBrowser bool) error {
+	priv, err := auth.LoadPrivateKey(keyFile)
+	if err != nil {
+		return fmt.Errorf("issuer private key: %w", err)
+	}
+	gwSecret, err := loadSecret("SCOPELOCK_GATEWAY_APPROVAL_SECRET", gatewaySecretFile)
+	if err != nil {
+		return fmt.Errorf("gateway approval secret (run \"scopelock-admin secrets\" first?): %w", err)
+	}
+	opSecret, err := loadSecret("SCOPELOCK_APPROVAL_SECRET", operatorSecretFile)
+	if err != nil {
+		return fmt.Errorf("operator approval secret (run \"scopelock-admin secrets\" first?): %w", err)
+	}
+
+	var ceil *approval.Ceiling
+	if strings.TrimSpace(ceilingFile) != "" {
+		ceil, err = approval.LoadCeiling(ceilingFile)
+		if err != nil {
+			return fmt.Errorf("ceiling policy: %w", err)
+		}
+		if ceil.Audience != "" && audience == "" {
+			audience = ceil.Audience
+		}
+	}
+
+	var revStore *revocation.Store
+	if strings.TrimSpace(revPath) != "" {
+		revStore, err = revocation.New(revPath, time.Now)
+		if err != nil {
+			return fmt.Errorf("revocation store: %w", err)
+		}
+	}
+
+	pin, err := generatePIN(8)
+	if err != nil {
+		return err
+	}
+
+	baseURL := "http://" + listen
+	svc, err := approval.NewService(approval.ServiceConfig{
+		IssuerKey:  priv,
+		Audience:   audience,
+		Ceiling:    ceil,
+		StatePath:  statePath,
+		Revocation: revStore,
+		Now:        time.Now,
+		OnProposal: func(p approval.Proposal) {
+			url := baseURL + "/#" + p.ID
+			log.Printf("\n================ SCOPELOCK APPROVAL REQUEST ================\n"+
+				"  Proposal: %s (expires %s)\n"+
+				"  Task:     %s\n"+
+				"  Scope:    targets=%v ports=%v artifacts=%v ttl=%ds\n"+
+				"  Review:   %s\n"+
+				"============================================================\n",
+				p.ID, p.ExpiresAt.Format(time.RFC3339), p.TaskSummary,
+				p.ProposedScope.Targets, p.ProposedScope.Ports, p.ProposedScope.ArtifactIDs, p.ProposedScope.TTLSeconds, url)
+			if openBrowser {
+				go tryOpenBrowser(url)
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	srv, err := approval.NewHTTPServer(approval.ServerConfig{
+		Service:        svc,
+		PublicBaseURL:  baseURL,
+		GatewaySecret:  gwSecret,
+		OperatorSecret: opSecret,
+		OperatorPIN:    pin,
+	})
+	if err != nil {
+		return err
+	}
+
+	httpSrv := &http.Server{
+		Addr:              listen,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutdownCtx)
+	}()
+
+	log.Printf("scopelock-approval listening on %s", baseURL)
+	log.Printf("  Operator PIN (this session only, NEVER give to OpenCode): %s", pin)
+	log.Printf("  Open in browser: %s", baseURL)
+	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func generatePIN(digits int) (string, error) {
+	var sb strings.Builder
+	ten := big.NewInt(10)
+	for range digits {
+		n, err := rand.Int(rand.Reader, ten)
+		if err != nil {
+			return "", err
+		}
+		sb.WriteByte(byte('0' + n.Int64()))
+	}
+	return sb.String(), nil
+}
+
+func tryOpenBrowser(url string) {
+	// Support WSL2 Windows host browsers and standard Linux desktop openers.
+	candidates := [][]string{
+		{"wslview", url},
+		{"explorer.exe", url},
+		{"xdg-open", url},
+	}
+	for _, cmdArgs := range candidates {
+		if _, err := exec.LookPath(cmdArgs[0]); err == nil {
+			_ = exec.Command(cmdArgs[0], cmdArgs[1:]...).Start()
+			return
+		}
+	}
+}

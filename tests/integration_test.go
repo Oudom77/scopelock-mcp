@@ -24,6 +24,7 @@ import (
 	"github.com/eclipse-biscuit/biscuit-go/v2/pb"
 	"google.golang.org/protobuf/proto"
 
+	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/firewall"
@@ -171,7 +172,7 @@ func TestToolSurface(t *testing.T) {
 			t.Errorf("worker endpoint lacks %s", want)
 		}
 	}
-	for _, forbidden := range []string{"get_task_capability", "delegate_capability"} {
+	for _, forbidden := range []string{"get_task_capability", "request_approval", "delegate_capability"} {
 		if _, ok := worker[forbidden]; ok {
 			t.Errorf("worker endpoint must not expose %s", forbidden)
 		}
@@ -179,7 +180,7 @@ func TestToolSurface(t *testing.T) {
 			t.Errorf("orchestrator endpoint lacks %s", forbidden)
 		}
 	}
-	if len(worker) != 3 || len(orch) != 3 {
+	if len(worker) != 3 || len(orch) != 4 {
 		t.Errorf("unexpected tool counts: worker=%d orchestrator=%d", len(worker), len(orch))
 	}
 
@@ -1197,4 +1198,178 @@ func TestConcurrentAuthorizationAndRevocation(t *testing.T) {
 	// After revocation settles, every subsequent call must be denied with CAPABILITY_REVOKED.
 	before := l.Mock.TotalExecutions()
 	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80)), audit.CapabilityRevoked, before)
+}
+
+func TestDynamicApprovalWorkflowHumanNarrowingDenialAndRevocation(t *testing.T) {
+	clk := &clock{}
+	env, err := labenv.Start(labenv.Options{Now: clk.Now, EnableApproval: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+
+	ctx := context.Background()
+	orch, err := mcpclient.Connect(ctx, env.OrchestratorURL, env.OrchestratorToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = orch.Close() })
+	worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = worker.Close() })
+
+	operatorPost := func(path string, payload map[string]any) {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest("POST", env.ApprovalURL+path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+env.OperatorSecret)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("operator POST %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("operator POST %s status=%d", path, resp.StatusCode)
+		}
+	}
+
+	waitForPending := func() approval.Proposal {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, p := range env.Approval.List() {
+				if p.Status == approval.StatusPending {
+					return p
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for pending proposal")
+		return approval.Proposal{}
+	}
+
+	// 1. Out-of-ceiling proposal is rejected deterministically before human review.
+	rCeil, err := orch.Call(ctx, "request_approval", map[string]any{
+		"task_summary": "Scan public host outside lab ceiling",
+		"targets":      []string{"10.0.0.5"},
+		"ports":        []int{80},
+		"ttl_seconds":  300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rCeil.Decision != audit.Deny || rCeil.Category != audit.ApprovalCeilingDenied {
+		t.Fatalf("expected APPROVAL_CEILING_DENIED, got %+v", rCeil.Response)
+	}
+
+	// 2. Human denies a pending proposal -> orchestrator immediately receives APPROVAL_DENIED.
+	denyCh := make(chan mcpclient.Reply, 1)
+	go func() {
+		res, _ := orch.Call(ctx, "request_approval", map[string]any{
+			"task_summary": "Scan 192.168.56.110 port 22",
+			"targets":      []string{"192.168.56.110"},
+			"ports":        []int{22},
+			"ttl_seconds":  300,
+		})
+		denyCh <- res
+	}()
+	pDeny := waitForPending()
+	operatorPost("/operator/decide", map[string]any{
+		"proposal_id": pDeny.ID,
+		"approve":     false,
+		"reason":      "SSH not needed for this check",
+	})
+	rDenied := <-denyCh
+	if rDenied.Decision != audit.Deny || rDenied.Category != audit.ApprovalDenied {
+		t.Fatalf("expected APPROVAL_DENIED, got %+v", rDenied.Response)
+	}
+
+	// 3. Human approves while NARROWING the proposal (removes port 22 and auth-log-01).
+	approveCh := make(chan mcpclient.Reply, 1)
+	go func() {
+		res, _ := orch.Call(ctx, "request_approval", map[string]any{
+			"task_summary":          "Investigate web service on 192.168.56.110",
+			"targets":               []string{"192.168.56.110"},
+			"ports":                 []int{22, 80, 443},
+			"artifact_ids":          []string{"auth-log-01"},
+			"ttl_seconds":           600,
+			"explicit_requirements": []string{"192.168.56.110 web service"},
+			"inferred_permissions":  []string{"port 22 SSH", "auth-log-01"},
+		})
+		approveCh <- res
+	}()
+	pApp := waitForPending()
+	operatorPost("/operator/decide", map[string]any{
+		"proposal_id":      pApp.ID,
+		"approve":          true,
+		"use_edited_scope": true,
+		"targets":          []string{"192.168.56.110"},
+		"ports":            []int{80, 443},
+		"artifact_ids":     []string{},
+		"ttl_seconds":      300,
+		"reason":           "approved web ports only",
+	})
+	rApp := <-approveCh
+	if rApp.Decision != audit.Allow || rApp.Category != audit.ApprovalGranted {
+		t.Fatalf("expected APPROVAL_GRANTED, got %+v", rApp.Response)
+	}
+	rootCap := rApp.Field("capability")
+	capID := rApp.Field("capability_id")
+	if rootCap == "" || capID == "" {
+		t.Fatalf("missing capability or capability_id in approval response: %s", string(rApp.Result))
+	}
+
+	// Orchestrator CANNOT delegate port 22 because human removed it during approval!
+	rWiden, err := orch.Call(ctx, "delegate_capability", map[string]any{
+		"capability":  rootCap,
+		"targets":     []string{"192.168.56.110"},
+		"ports":       []int{22, 80},
+		"ttl_seconds": 120,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rWiden.Decision != audit.Deny || rWiden.Category != audit.DelegationScopeViolation {
+		t.Fatalf("expected DELEGATION_SCOPE_VIOLATION for removed port 22, got %+v", rWiden.Response)
+	}
+
+	// Orchestrator delegates narrowed 80/443 -> worker succeeds -> independent backend record matches.
+	rDel, err := orch.Call(ctx, "delegate_capability", map[string]any{
+		"capability":  rootCap,
+		"targets":     []string{"192.168.56.110"},
+		"ports":       []int{80, 443},
+		"ttl_seconds": 120,
+	})
+	if err != nil || rDel.Decision != audit.Allow {
+		t.Fatalf("expected narrowed delegation to succeed, err=%v resp=%+v", err, rDel.Response)
+	}
+	childCap := rDel.Field("capability")
+
+	rScan, err := worker.Call(ctx, "scan_tcp", scanArgs(childCap, "192.168.56.110", 80, 443))
+	if err != nil || rScan.Decision != audit.Allow || !rScan.BackendExecuted {
+		t.Fatalf("expected approved worker scan to execute, err=%v resp=%+v", err, rScan.Response)
+	}
+	recs := env.Mock.Records()
+	if len(recs) != 1 || recs[0].RequestID != rScan.RequestID {
+		t.Fatalf("independent backend record mismatch: %+v vs request_id=%s", recs, rScan.RequestID)
+	}
+
+	// 4. Human clicks Revoke in approval UI -> delegated child immediately fails closed.
+	operatorPost("/operator/revoke", map[string]any{
+		"capability_id": capID,
+		"reason":        "one-click UI revoke",
+	})
+	rAfterRev, err := worker.Call(ctx, "scan_tcp", scanArgs(childCap, "192.168.56.110", 80, 443))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rAfterRev.Decision != audit.Deny || rAfterRev.Category != audit.CapabilityRevoked || rAfterRev.BackendExecuted {
+		t.Fatalf("expected CAPABILITY_REVOKED after operator UI revoke, got %+v", rAfterRev.Response)
+	}
+	if len(env.Mock.Records()) != 1 {
+		t.Fatalf("revoked call must not execute on backend; got %d records", len(env.Mock.Records()))
+	}
 }

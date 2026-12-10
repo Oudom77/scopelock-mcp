@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
@@ -65,6 +66,9 @@ type Options struct {
 	Dir string
 	// MaxInvalidAttempts configures the bounded denial rate limiter (0 = default 20).
 	MaxInvalidAttempts int
+	// EnableApproval spins up the out-of-process trusted approval server and
+	// wires it into the gateway so dynamic request_approval calls work.
+	EnableApproval bool
 }
 
 // Env is a running lab.
@@ -76,6 +80,7 @@ type Env struct {
 	Revocation *revocation.Store
 	Sessions   *session.Registry
 	Broker     *broker.Broker
+	Approval   *approval.Service
 
 	// RevocationFile is the path to the persisted revocation store.
 	RevocationFile string
@@ -86,18 +91,21 @@ type Env struct {
 	// RootToken is the serialized task capability.
 	RootToken []byte
 
-	OrchestratorToken string
-	WorkerToken       string
-	BackendSecret     string
-	ControlSecret     string
+	OrchestratorToken     string
+	WorkerToken           string
+	BackendSecret         string
+	ControlSecret         string
+	GatewayApprovalSecret string
+	OperatorSecret        string
 
 	BackendURL      string // upstream MCP endpoint
 	ControlURL      string // upstream demo control plane
 	GatewayURL      string // gateway base URL
+	ApprovalURL     string // trusted out-of-process approval server URL
 	OrchestratorURL string
 	WorkerURL       string
 
-	backendSrv, controlSrv, gatewaySrv *http.Server
+	backendSrv, controlSrv, gatewaySrv, approvalSrv *http.Server
 	tmp                                string
 }
 
@@ -200,6 +208,50 @@ func Start(opts Options) (*Env, error) {
 	} else if opts.AuditWriter != nil {
 		sink = audit.Multi{e.Recorder, audit.NewJSONSink(opts.AuditWriter)}
 	}
+	var approvalClient *approval.Client
+	if opts.EnableApproval {
+		if e.GatewayApprovalSecret, err = auth.GenerateSecret(); err != nil {
+			return fail(err)
+		}
+		if e.OperatorSecret, err = auth.GenerateSecret(); err != nil {
+			return fail(err)
+		}
+		ceil := &approval.Ceiling{
+			Audience:           Audience,
+			Networks:           []string{"192.168.56.0/24"},
+			Ports:              []int{22, 80, 443, 8080},
+			Artifacts:          []string{"auth-log-01", "web-access-01"},
+			MaxTTL:             30 * time.Minute,
+			MaxTTLString:       "30m",
+			MaxDelegationDepth: 2,
+		}
+		e.Approval, err = approval.NewService(approval.ServiceConfig{
+			IssuerKey:  priv,
+			Audience:   Audience,
+			Ceiling:    ceil,
+			StatePath:  filepath.Join(dir, "proposals.json"),
+			Revocation: e.Revocation,
+			Now:        now,
+		})
+		if err != nil {
+			return fail(err)
+		}
+		appHTTP, err := approval.NewHTTPServer(approval.ServerConfig{
+			Service:        e.Approval,
+			GatewaySecret:  e.GatewayApprovalSecret,
+			OperatorSecret: e.OperatorSecret,
+		})
+		if err != nil {
+			return fail(err)
+		}
+		if e.approvalSrv, e.ApprovalURL, err = serve(appHTTP.Handler()); err != nil {
+			return fail(err)
+		}
+		if approvalClient, err = approval.NewClient(e.ApprovalURL, e.GatewayApprovalSecret); err != nil {
+			return fail(err)
+		}
+	}
+
 	gw, err := firewall.New(firewall.Config{
 		Verifier: e.Verifier,
 		Delegation: &delegation.Service{
@@ -209,6 +261,7 @@ func Start(opts Options) (*Env, error) {
 			TaskCapabilityFile: capFile,
 			Now:                now,
 		},
+		ApprovalClient:    approvalClient,
 		Broker:            e.Broker,
 		Revocation:        e.Revocation,
 		Limiter:           firewall.NewDenialLimiter(opts.MaxInvalidAttempts, 10*time.Second, 15*time.Second, 1024, now),
@@ -242,7 +295,7 @@ func (e *Env) StopBackend() error {
 
 // Close stops every server and removes temporary files.
 func (e *Env) Close() {
-	for _, s := range []*http.Server{e.gatewaySrv, e.backendSrv, e.controlSrv} {
+	for _, s := range []*http.Server{e.gatewaySrv, e.approvalSrv, e.backendSrv, e.controlSrv} {
 		if s != nil {
 			_ = s.Close()
 		}

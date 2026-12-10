@@ -90,7 +90,7 @@ func initSecrets(args []string) error {
 	fs := flag.NewFlagSet("secrets", flag.ExitOnError)
 	dir := fs.String("dir", "secrets", "directory for connection secret files")
 	_ = fs.Parse(args)
-	for _, name := range []string{"backend.secret", "orch.secret"} {
+	for _, name := range []string{"backend.secret", "orch.secret", "approval.secret", "gateway-approval.secret"} {
 		path := filepath.Join(*dir, name)
 		if _, err := auth.EnsureSecret(path); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
