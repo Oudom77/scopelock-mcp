@@ -2,15 +2,18 @@
 # Windows without make: use scripts\dev.ps1 with the same task names.
 
 BIN      := bin
+CLI      := $(BIN)/scopelock
 ADMIN    := $(BIN)/scopelock-admin
 APPROVAL := $(BIN)/scopelock-approval
 GATEWAY  := $(BIN)/scopelock-gateway
 MOCK     := $(BIN)/mock-tool-server
 DEMO     := $(BIN)/scopelock-demo
 
-.PHONY: help setup build test test-race fuzz vet run run-dynamic issue demo demo-live docker-setup docker-up docker-down clean
+.PHONY: help setup build test test-race fuzz vet up opencode run run-dynamic issue demo demo-live docker-setup docker-up docker-down clean
 
 help:
+	@echo "up           one-command launch: auto-setup + backend + approval UI (:8095) + gateway (:8090)"
+	@echo "opencode     launch OpenCode cleanly (auto-starts services if not running, injects orch token)"
 	@echo "setup        build, generate issuer keys & connection secrets, pin contracts, issue task capability"
 	@echo "build        build all binaries into ./bin"
 	@echo "test         go test ./..."
@@ -57,6 +60,12 @@ setup: build secrets/issuer.key secrets/backend.secret
 
 issue: build
 	$(ADMIN) issue --key secrets/issuer.key --policy configs/root-policy.json --out state/task.cap
+
+up: build
+	$(CLI) up
+
+opencode: build
+	$(CLI) opencode
 
 run: build issue
 	@test -f state/contracts.pinned.json || { echo "run 'make setup' first"; exit 1; }

@@ -75,14 +75,20 @@ go test -count=1 -race ./...
 go test ./internal/auth -fuzz FuzzCapabilityDoesNotPanic -fuzztime 3s
 ```
 
-### 3. Run dynamically with the Trusted Human Approval UI (`make run-dynamic`)
+### 3. One-Command Launch (Auto-Setup + Dynamic Approval UI + OpenCode)
+
+Build once (`make build`), then anyone can run ScopeLock like a normal CLI program — no manual keygen, pinning, `export`, or `pkill` commands needed:
 
 ```bash
-make setup        # one-time: keys, secrets, pinned tool contracts
-make run-dynamic  # starts mock backend (:9000), approval UI (:8095), and gateway (:8090) with NO static task.cap
+# Option A (single command): auto-starts backend + approval UI + gateway, launches OpenCode, stops everything on exit
+./bin/scopelock opencode
+
+# Option B (two terminals, best for live demos):
+./bin/scopelock up          # Terminal 1: auto-bootstraps, runs all 3 services, prints URL & 8-digit Operator PIN
+./bin/scopelock opencode    # Terminal 2: launches OpenCode cleanly connected to the running gateway
 ```
 
-Open `http://127.0.0.1:8095` using the 8-digit Operator PIN printed in the terminal (OpenCode never sees this PIN or `issuer.key`). Then launch OpenCode (`export SCOPELOCK_ORCH_TOKEN="$(cat secrets/orch.secret)" && opencode`) and type a natural-language prompt — the orchestrator will automatically submit a structured permission proposal to your approval console so you can edit, approve, deny, or revoke live.
+Open `http://127.0.0.1:8095` using the 8-digit Operator PIN printed by `scopelock` (OpenCode never receives this PIN, `approval.secret`, `backend.secret`, or `issuer.key`). Other handy shortcuts: `./bin/scopelock status`, `./bin/scopelock demo`, `./bin/scopelock revoke --id <cap-id>`.
 
 ### 4. Run in static pre-issued mode (Linux / macOS / WSL)
 
@@ -112,6 +118,7 @@ The backend's MCP port (`:9000`) stays on an internal Docker network (`backend_n
 
 ```text
 cmd/
+  scopelock/            unified CLI launcher: up, opencode, status, demo, revoke, setup
   scopelock-admin/      trusted offline CLI: keygen, secrets, issue, pin, attenuate, inspect, revoke
   scopelock-approval/   trusted out-of-process approval console (:8095) & Ed25519 Biscuit signer
   scopelock-gateway/    MCP authorization firewall (holds issuer PUBLIC key only)
