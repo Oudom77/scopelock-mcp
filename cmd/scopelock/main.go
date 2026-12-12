@@ -459,21 +459,30 @@ func cmdOpenCode(args []string) error {
 		return errors.New("secrets/orch.secret is empty")
 	}
 
-	// Refresh any stale OpenCode v2.2.5 background daemon so it inherits the
-	// current SCOPELOCK_ORCH_TOKEN and discovers the live gateway tool list.
-	_ = exec.Command("pkill", "-x", "opencode.exe").Run()
-	time.Sleep(400 * time.Millisecond)
+	// Pass --standalone by default so OpenCode spawns its own private server
+	// inheriting SCOPELOCK_ORCH_TOKEN cleanly (immune to other open OpenCode
+	// tabs respawning the shared background daemon without the token).
+	ocArgs := prependStandaloneIfNeeded(args)
 
 	// Build a clean environment for OpenCode: inject ONLY SCOPELOCK_ORCH_TOKEN,
 	// stripping any sensitive ScopeLock admin/approval/backend secrets if set.
 	env := filteredEnvForOpenCode(os.Environ(), orchToken)
 
-	c := exec.Command(ocBin, args...)
+	c := exec.Command(ocBin, ocArgs...)
 	c.Env = env
 	c.Stdin = os.Stdin
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
 	return c.Run()
+}
+
+func prependStandaloneIfNeeded(args []string) []string {
+	for _, a := range args {
+		if a == "--standalone" || a == "--server" || strings.HasPrefix(a, "--server=") {
+			return args
+		}
+	}
+	return append([]string{"--standalone"}, args...)
 }
 
 func filteredEnvForOpenCode(base []string, orchToken string) []string {
