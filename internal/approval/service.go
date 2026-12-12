@@ -452,12 +452,23 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 		ExpiresAt:         grantExp,
 	}
 	s.proposals[propID] = prop
+	// Security: if replacing an existing active mission (for example narrowing
+	// from Full Lab down to Single Host), immediately revoke the superseded
+	// mission's Biscuit so broader old grants cannot linger until expiry.
+	var prevToRevoke *IssuedGrant
+	if s.activeMission != nil && s.activeMission.CapabilityID != info.ID {
+		prevCopy := *s.activeMission
+		prevToRevoke = &prevCopy
+	}
 	grantCopy := grant
 	s.activeMission = &grantCopy
 	s.pruneHistoryLocked()
 	if err := s.saveLocked(); err != nil {
-		s.activeMission = nil
+		s.activeMission = prevToRevoke
 		return Proposal{}, IssuedGrant{}, err
+	}
+	if prevToRevoke != nil && s.revocation != nil {
+		_ = s.revocation.RevokeCapability(prevToRevoke.CapabilityID, "superseded by new active mission")
 	}
 	return prop, grant, nil
 }

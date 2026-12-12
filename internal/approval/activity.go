@@ -87,7 +87,7 @@ func LoadCorrelatedActivity(auditPath, execLogPath string, limit int) []Activity
 			decision = "ALLOW"
 		}
 		out = append(out, ActivityItem{
-			Time:            ev.Time.Local().Format("15:04:05"),
+			Time:            ev.Time.Local().Format("01-02 15:04:05"),
 			RequestID:       ev.RequestID,
 			Endpoint:        ev.Endpoint,
 			Tool:            ev.Tool,

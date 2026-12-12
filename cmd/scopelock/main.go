@@ -15,7 +15,9 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -62,6 +64,8 @@ func main() {
 		err = cmdStatus()
 	case "logs":
 		err = cmdLogs(args)
+	case "mission":
+		err = cmdMission(args)
 	case "demo":
 		err = runSibling("scopelock-demo", args)
 	case "revoke":
@@ -99,9 +103,13 @@ Usage:
   scopelock status
       Check health of the running backend, approval console, and gateway.
 
-  scopelock logs [-n 20]
+  scopelock logs [-n 20] [--follow]
       Show the plain-English live activity timeline correlating gateway
       decisions with independent backend execution records.
+
+  scopelock mission --targets 192.168.56.0/24 --ports 80,443 [--artifacts ...] [--ttl 1800]
+      Arm a signed Active Mission Biscuit directly from the terminal (no
+      browser needed; auto-revokes any superseded mission).
 
   scopelock demo
       Run the 18-step deterministic end-to-end security demonstration.
@@ -568,18 +576,16 @@ func cmdStatus() error {
 func cmdLogs(args []string) error {
 	fs := flag.NewFlagSet("logs", flag.ExitOnError)
 	n := fs.Int("n", 15, "number of recent events to show")
+	follow := fs.Bool("follow", false, "continuously watch for new events in plain English")
 	auditPath := fs.String("audit-log", "audit.log", "gateway audit log path")
 	execPath := fs.String("exec-log", "state/backend-exec.jsonl", "independent backend execution log path")
 	_ = fs.Parse(args)
 
-	items := approval.LoadCorrelatedActivity(*auditPath, *execPath, *n)
-	if len(items) == 0 {
-		fmt.Println("No ScopeLock activity recorded yet.")
-		return nil
+	printHeader := func() {
+		fmt.Printf("%-15s %-7s %-44s %-16s %s\n", "TIME", "RESULT", "ACTION", "BACKEND", "PLAIN-ENGLISH REASON")
+		fmt.Println(strings.Repeat("-", 118))
 	}
-	fmt.Printf("%-10s %-7s %-44s %-16s %s\n", "TIME", "RESULT", "ACTION", "BACKEND", "PLAIN-ENGLISH REASON")
-	fmt.Println(strings.Repeat("-", 112))
-	for _, it := range items {
+	printRow := func(it approval.ActivityItem) {
 		badge := "ALLOW"
 		if it.Decision != "ALLOW" {
 			badge = "DENY "
@@ -588,8 +594,106 @@ func cmdLogs(args []string) error {
 		if len(summary) > 43 {
 			summary = summary[:40] + "..."
 		}
-		fmt.Printf("%-10s %-7s %-44s %-16s %s\n", it.Time, badge, summary, it.BackendStatus, it.PlainReason)
+		fmt.Printf("%-15s %-7s %-44s %-16s %s\n", it.Time, badge, summary, it.BackendStatus, it.PlainReason)
 	}
+
+	items := approval.LoadCorrelatedActivity(*auditPath, *execPath, *n)
+	if len(items) == 0 && !*follow {
+		fmt.Println("No ScopeLock activity recorded yet.")
+		return nil
+	}
+	printHeader()
+	seen := map[string]bool{}
+	for _, it := range items {
+		printRow(it)
+		seen[it.RequestID] = true
+	}
+	if !*follow {
+		return nil
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			latest := approval.LoadCorrelatedActivity(*auditPath, *execPath, 30)
+			// Print new items oldest-first as they arrive.
+			for i := len(latest) - 1; i >= 0; i-- {
+				it := latest[i]
+				if !seen[it.RequestID] {
+					seen[it.RequestID] = true
+					printRow(it)
+				}
+			}
+		}
+	}
+}
+
+func cmdMission(args []string) error {
+	fs := flag.NewFlagSet("mission", flag.ExitOnError)
+	label := fs.String("label", "CLI Mission", "human-readable mission label")
+	targetsCSV := fs.String("targets", "", "comma-separated target IPs or CIDRs, e.g. 192.168.56.0/24")
+	portsCSV := fs.String("ports", "", "comma-separated TCP ports, e.g. 80,443")
+	artifactsCSV := fs.String("artifacts", "", "comma-separated artifact IDs, e.g. web-access-01")
+	ttl := fs.Int("ttl", 1800, "mission lifetime in seconds")
+	approvalURL := fs.String("approval-url", "http://"+defaultApprovalAddr, "trusted approval server URL")
+	secretFile := fs.String("operator-secret-file", "secrets/approval.secret", "operator approval secret file")
+	_ = fs.Parse(args)
+
+	ports, err := approval.ParseCSVInts(*portsCSV)
+	if err != nil {
+		return err
+	}
+	targets := approval.ParseCSVStrings(*targetsCSV)
+	artifacts := approval.ParseCSVStrings(*artifactsCSV)
+	if len(targets) == 0 && len(artifacts) == 0 {
+		return errors.New("specify at least --targets + --ports or --artifacts")
+	}
+
+	rawSec, err := os.ReadFile(*secretFile)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", *secretFile, err)
+	}
+	opSecret := strings.TrimSpace(string(rawSec))
+
+	payload, err := json.Marshal(map[string]any{
+		"label":        *label,
+		"targets":      targets,
+		"ports":        ports,
+		"artifact_ids": artifacts,
+		"ttl_seconds":  *ttl,
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(*approvalURL, "/")+"/operator/mission", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+opSecret)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("connect to %s (is \"scopelock up\" running?): %w", *approvalURL, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("approval server returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var prop approval.Proposal
+	if err := json.Unmarshal(body, &prop); err != nil {
+		return err
+	}
+	fmt.Printf("Active Mission armed -> capability_id=%s targets=%v ports=%v artifacts=%v ttl=%ds\n",
+		prop.CapabilityID, prop.ApprovedScope.Targets, prop.ApprovedScope.Ports, prop.ApprovedScope.ArtifactIDs, prop.ApprovedScope.TTLSeconds)
 	return nil
 }
 

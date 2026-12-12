@@ -731,11 +731,21 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
   <div class="section-title">Active Mission Scope (Zero Popups While In Bounds)</div>
   <div class="card" id="missionCard">
     <div id="missionStatus" style="margin-bottom:12px;font-size:14px;color:#cbd5e1">No active mission yet — click a 1-click preset below or submit a prompt in OpenCode.</div>
-    <div class="actions">
+    <div class="actions" style="margin-bottom:12px">
       <button class="btn-approve" onclick="activatePreset('Web Triage (30m)', ['192.168.56.0/24'], [80, 443], ['web-access-01'], 1800)">1-Click: Web Triage (.0/24 :80,443 &bull; 30m)</button>
       <button class="btn-approve" style="background:#0284c7" onclick="activatePreset('Full Lab Mission (30m)', ['192.168.56.0/24'], [22, 80, 443, 8080], ['auth-log-01', 'web-access-01'], 1800)">1-Click: Full Lab (.0/24 + logs &bull; 30m)</button>
       <button class="btn-approve" style="background:#4f46e5" onclick="activatePreset('Single Host Web (10m)', ['192.168.56.110'], [80, 443], [], 600)">1-Click: Single Host .110 (:80,443 &bull; 10m)</button>
     </div>
+    <details style="margin-top:8px">
+      <summary style="cursor:pointer;font-size:13px;color:#93c5fd;font-weight:600">+ Custom Mission Scope (auto-revokes any previous mission)</summary>
+      <div class="grid" style="margin-top:10px">
+        <div><label>Targets / CIDRs</label><input type="text" id="cmTargets" value="192.168.56.110"></div>
+        <div><label>TCP Ports</label><input type="text" id="cmPorts" value="80, 443"></div>
+        <div><label>Lab Artifacts (optional)</label><input type="text" id="cmArtifacts" placeholder="web-access-01"></div>
+        <div><label>TTL (seconds)</label><input type="number" id="cmTTL" min="10" max="1800" value="900"></div>
+      </div>
+      <button class="btn-approve" onclick="activateCustomMission()">Arm Custom Mission</button>
+    </details>
   </div>
 
   <div class="section-title">Pending Step-Up Permission Proposals (<span id="pendingCount">0</span>)</div>
@@ -812,6 +822,14 @@ async function activatePreset(label, targets, ports, artifacts, ttl) {
   }
   flash('Active Mission armed: ' + label + ' (Biscuit ' + (data.capability_id || '') + '). OpenCode can now run inside this scope with zero popups!', false);
   refresh();
+}
+
+async function activateCustomMission() {
+  const targets = parseCSV(document.getElementById('cmTargets').value);
+  const ports = parsePorts(document.getElementById('cmPorts').value);
+  const artifacts = parseCSV(document.getElementById('cmArtifacts').value);
+  const ttl = Number(document.getElementById('cmTTL').value || 900);
+  await activatePreset('Custom Mission', targets, ports, artifacts, ttl);
 }
 
 async function decide(id, approve) {
@@ -936,6 +954,9 @@ async function refresh() {
     const pending = (data.proposals || []).filter(p => p.status === 'pending');
     const history = (data.proposals || []).filter(p => p.status !== 'pending');
     document.getElementById('pendingCount').textContent = pending.length;
+    document.title = pending.length > 0
+      ? ('(' + pending.length + ') APPROVAL NEEDED — ScopeLock')
+      : 'ScopeLock MCP — Trusted Human Approval Console';
 
     const pList = document.getElementById('pendingList');
     const activeIds = new Set(pending.map(p => p.proposal_id));

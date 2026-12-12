@@ -119,9 +119,6 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, e
 				"============================================================\n",
 				p.ID, p.ExpiresAt.Format(time.RFC3339), p.TaskSummary,
 				p.ProposedScope.Targets, p.ProposedScope.Ports, p.ProposedScope.ArtifactIDs, p.ProposedScope.TTLSeconds, url)
-			if openBrowser {
-				go tryOpenBrowser(url)
-			}
 		},
 	})
 	if err != nil {

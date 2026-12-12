@@ -1373,3 +1373,103 @@ func TestDynamicApprovalWorkflowHumanNarrowingDenialAndRevocation(t *testing.T) 
 		t.Fatalf("revoked call must not execute on backend; got %d records", len(env.Mock.Records()))
 	}
 }
+
+func TestMissionPresetZeroPopupStepUpAndSupersedeRevocation(t *testing.T) {
+	clk := &clock{}
+	env, err := labenv.Start(labenv.Options{Now: clk.Now, EnableApproval: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+
+	ctx := context.Background()
+	orch, err := mcpclient.Connect(ctx, env.OrchestratorURL, env.OrchestratorToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = orch.Close() })
+	worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = worker.Close() })
+
+	postMission := func(payload map[string]any) {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest("POST", env.ApprovalURL+"/operator/mission", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+env.OperatorSecret)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /operator/mission status=%d", resp.StatusCode)
+		}
+	}
+
+	// 1. Human activates 1-click Mission Preset (Web Triage: 192.168.56.0/24 ports 80,443).
+	postMission(map[string]any{
+		"label":       "Web Triage",
+		"targets":     []string{"192.168.56.0/24"},
+		"ports":       []int{80, 443},
+		"ttl_seconds": 1800,
+	})
+
+	// 2. Orchestrator fetches active mission via get_task_capability (ZERO popups!).
+	rTask, err := orch.Call(ctx, "get_task_capability", map[string]any{})
+	if err != nil || rTask.Decision != audit.Allow {
+		t.Fatalf("expected active mission from get_task_capability, err=%v resp=%+v", err, rTask.Response)
+	}
+	missionRoot := rTask.Field("capability")
+	if missionRoot == "" {
+		t.Fatalf("expected capability handle in get_task_capability reply: %s", string(rTask.Result))
+	}
+
+	// 3. Orchestrator delegates 192.168.56.110 [80,443] -> worker executes cleanly.
+	rDel, err := orch.Call(ctx, "delegate_capability", map[string]any{
+		"capability": missionRoot,
+		"targets":    []string{"192.168.56.110"},
+		"ports":      []int{80, 443},
+	})
+	if err != nil || rDel.Decision != audit.Allow {
+		t.Fatalf("delegation inside mission failed: err=%v resp=%+v", err, rDel.Response)
+	}
+	child1 := rDel.Field("capability")
+
+	rScan, err := worker.Call(ctx, "scan_tcp", scanArgs(child1, "192.168.56.110", 80, 443))
+	if err != nil || rScan.Decision != audit.Allow || !rScan.BackendExecuted {
+		t.Fatalf("expected scan inside active mission to execute, err=%v resp=%+v", err, rScan.Response)
+	}
+
+	// 4. Attempting to delegate port 22 (outside active mission) is denied -> forces step-up.
+	rOut, err := orch.Call(ctx, "delegate_capability", map[string]any{
+		"capability": missionRoot,
+		"targets":    []string{"192.168.56.110"},
+		"ports":      []int{22},
+	})
+	if err != nil || rOut.Decision != audit.Deny || rOut.Category != audit.DelegationScopeViolation {
+		t.Fatalf("expected DELEGATION_SCOPE_VIOLATION outside active mission, err=%v resp=%+v", err, rOut.Response)
+	}
+
+	// 5. Human swaps to a narrower Single-Host Mission -> previous broader mission & its child MUST be auto-revoked!
+	postMission(map[string]any{
+		"label":       "Single Host Narrow",
+		"targets":     []string{"192.168.56.111"},
+		"ports":       []int{80},
+		"ttl_seconds": 600,
+	})
+
+	rOldChild, err := worker.Call(ctx, "scan_tcp", scanArgs(child1, "192.168.56.110", 80, 443))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rOldChild.Decision != audit.Deny || rOldChild.Category != audit.CapabilityRevoked || rOldChild.BackendExecuted {
+		t.Fatalf("expected superseded mission's child to be auto-revoked (CAPABILITY_REVOKED), got %+v", rOldChild.Response)
+	}
+	if len(env.Mock.Records()) != 1 {
+		t.Fatalf("expected exactly 1 backend execution total, got %d", len(env.Mock.Records()))
+	}
+}
