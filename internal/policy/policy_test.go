@@ -102,3 +102,31 @@ func TestScopeNormalize(t *testing.T) {
 		}
 	}
 }
+
+func TestIPv4MappedIPv6PrefixNormalization(t *testing.T) {
+	// Valid IPv4-mapped IPv6 CIDR (bits >= 96) maps cleanly to IPv4 prefix.
+	p, err := ParseNetwork("::ffff:192.168.56.10/120")
+	if err != nil {
+		t.Fatalf("expected ::ffff:192.168.56.10/120 to normalize, got %v", err)
+	}
+	if !p.IsValid() || p.String() != "192.168.56.0/24" {
+		t.Fatalf("got %q (valid=%v), want 192.168.56.0/24", p.String(), p.IsValid())
+	}
+
+	// Ambiguous IPv4-mapped IPv6 CIDR with bits < 96 MUST be rejected (never silently turned into IPv4 /24).
+	if _, err := ParseNetwork("::ffff:192.168.56.1/24"); err == nil {
+		t.Fatal("expected ::ffff:192.168.56.1/24 to be rejected")
+	}
+
+	// ContainingPrefixes must never emit an invalid Prefix for IPv4-mapped IPv6 input.
+	mappedHost := netip.MustParsePrefix("::ffff:192.168.56.110/128")
+	cps := ContainingPrefixes(mappedHost)
+	if len(cps) != 33 {
+		t.Fatalf("expected 33 IPv4 prefixes, got %d", len(cps))
+	}
+	for _, cp := range cps {
+		if !cp.IsValid() {
+			t.Fatalf("ContainingPrefixes emitted invalid prefix: %+v", cp)
+		}
+	}
+}

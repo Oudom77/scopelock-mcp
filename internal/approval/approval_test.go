@@ -28,7 +28,7 @@ func testCeiling() *Ceiling {
 		Artifacts:          []string{"auth-log-01", "web-access-01"},
 		MaxTTL:             30 * time.Minute,
 		MaxTTLString:       "30m",
-		MaxDelegationDepth: 2,
+		MaxDelegationDepth: IntPtr(2),
 	}
 }
 
@@ -433,5 +433,75 @@ func TestMagicLoginSingleUseAndDirectMissionPreset(t *testing.T) {
 	after, err := client.ActiveMission(context.Background())
 	if err != nil || after != nil {
 		t.Fatalf("expected nil active mission after revoke, got err=%v active=%+v", err, after)
+	}
+}
+
+func TestPINBruteForceLockoutLoopbackHostAndTTLOverflow(t *testing.T) {
+	_, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ceil := testCeiling()
+	// Verify int64 duration overflow cannot bypass TTL ceiling!
+	if _, err := NormalizeAndValidate([]string{"192.168.56.110"}, []int{80}, nil, 18446744100, true, 1, ceil); !errors.Is(err, ErrExceedsCeiling) {
+		t.Fatalf("expected ErrExceedsCeiling on int64 overflow ttl, got %v", err)
+	}
+
+	svc, err := NewService(ServiceConfig{IssuerKey: priv, Audience: "scopelock-lab-gateway", Ceiling: ceil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opSec := strings.Repeat("e", 64)
+	pin := "91827364"
+	srv, err := NewHTTPServer(ServerConfig{
+		Service:        svc,
+		GatewaySecret:  strings.Repeat("f", 64),
+		OperatorSecret: opSec,
+		OperatorPIN:    pin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Non-loopback Host header (DNS rebinding) must return 403 Forbidden.
+	reqHost, _ := http.NewRequest("GET", ts.URL+"/login", nil)
+	reqHost.Host = "evil.attacker.example:8095"
+	respHost, err := http.DefaultClient.Do(reqHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respHost.Body.Close()
+	if respHost.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-loopback Host header, got %d", respHost.StatusCode)
+	}
+
+	// 2. Five failed PIN attempts permanently lock out the PIN while OperatorSecret still works.
+	noRedir := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for range maxPINFailures {
+		r, err := noRedir.PostForm(ts.URL+"/login", url.Values{"credential": {"00000000"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+	}
+	// Correct PIN must now be rejected because PIN was permanently disabled!
+	rPin, err := noRedir.PostForm(ts.URL+"/login", url.Values{"credential": {pin}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rPin.Body.Close()
+	if rPin.Header.Get("Location") == "/" {
+		t.Fatal("expected locked-out PIN to be rejected")
+	}
+	// 256-bit OperatorSecret still unlocks cleanly.
+	rSec, err := noRedir.PostForm(ts.URL+"/login", url.Values{"credential": {opSec}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rSec.Body.Close()
+	if rSec.Header.Get("Location") != "/" {
+		t.Fatalf("expected 256-bit OperatorSecret to still work after PIN lockout, got loc=%q", rSec.Header.Get("Location"))
 	}
 }

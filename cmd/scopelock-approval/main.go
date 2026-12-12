@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -141,7 +142,11 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, e
 	httpSrv := &http.Server{
 		Addr:              listen,
 		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      approval.MaxProposalTTL + 30*time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -184,16 +189,22 @@ func generatePIN(digits int) (string, error) {
 }
 
 func tryOpenBrowser(url string) {
-	// Support WSL2 Windows host browsers and standard Linux desktop openers.
-	candidates := [][]string{
-		{"wslview", url},
-		{"explorer.exe", url},
-		{"xdg-open", url},
+	// Support macOS, WSL2 Windows host browsers, and Linux desktop openers.
+	var candidates [][]string
+	if runtime.GOOS == "darwin" {
+		candidates = [][]string{{"open", url}}
+	} else {
+		candidates = [][]string{
+			{"wslview", url},
+			{"explorer.exe", url},
+			{"xdg-open", url},
+		}
 	}
 	for _, cmdArgs := range candidates {
 		if _, err := exec.LookPath(cmdArgs[0]); err == nil {
-			_ = exec.Command(cmdArgs[0], cmdArgs[1:]...).Start()
-			return
+			if err := exec.Command(cmdArgs[0], cmdArgs[1:]...).Start(); err == nil {
+				return
+			}
 		}
 	}
 }

@@ -21,6 +21,10 @@ import (
 const (
 	operatorCookieName = "scopelock_op_session"
 	maxAPIBodyBytes    = 64 * 1024
+	maxLoginBodyBytes  = 4 * 1024
+	maxOperatorSessions = 32
+	maxPINFailures     = 5
+	magicTokenTTL      = 2 * time.Minute
 )
 
 // ServerConfig configures the independently authenticated local approval HTTP
@@ -56,9 +60,11 @@ type HTTPServer struct {
 	auditLogPath   string
 	execLogPath    string
 
-	mu         sync.Mutex
-	sessions   map[string]time.Time
-	magicToken string
+	mu              sync.Mutex
+	sessions        map[string]time.Time
+	magicToken      string
+	magicExpiresAt  time.Time
+	pinFailCount    int
 }
 
 // NewHTTPServer validates cfg and constructs the approval HTTP server.
@@ -91,6 +97,7 @@ func NewHTTPServer(cfg ServerConfig) (*HTTPServer, error) {
 		execLogPath:    strings.TrimSpace(cfg.ExecLogPath),
 		sessions:       map[string]time.Time{},
 		magicToken:     hex.EncodeToString(mb[:]),
+		magicExpiresAt: time.Now().Add(magicTokenTTL),
 	}, nil
 }
 
@@ -138,7 +145,27 @@ func (s *HTTPServer) Handler() http.Handler {
 	mux.Handle("POST /operator/revoke", s.requireOperator(http.HandlerFunc(s.handleOperatorRevoke)))
 
 	cop := http.NewCrossOriginProtection()
-	return withSecurityHeaders(cop.Handler(mux))
+	return withLoopbackHostCheck(withSecurityHeaders(cop.Handler(mux)))
+}
+
+// withLoopbackHostCheck rejects non-loopback HTTP Host headers to mitigate
+// browser DNS-rebinding attacks against loopback-bound services.
+func withLoopbackHostCheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(strings.TrimSpace(r.Host))
+		if h, _, ok := strings.Cut(host, ":"); ok && !strings.HasPrefix(host, "[") {
+			host = h
+		} else if strings.HasPrefix(host, "[") {
+			if end := strings.Index(host, "]"); end > 0 {
+				host = host[1:end]
+			}
+		}
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func withSecurityHeaders(next http.Handler) http.Handler {
@@ -199,18 +226,30 @@ func (s *HTTPServer) requireOperator(next http.Handler) http.Handler {
 	})
 }
 
-func (s *HTTPServer) verifyOperatorCredential(cred string) bool {
+func (s *HTTPServer) verifyOperatorCredential(cred string) (ok bool, lockedOut bool) {
 	cred = strings.TrimSpace(cred)
 	if cred == "" {
-		return false
+		return false, false
 	}
 	if subtle.ConstantTimeCompare([]byte(cred), []byte(s.operatorSecret)) == 1 {
-		return true
+		return true, false
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.operatorPIN != "" && subtle.ConstantTimeCompare([]byte(cred), []byte(s.operatorPIN)) == 1 {
-		return true
+		s.pinFailCount = 0
+		return true, false
 	}
-	return false
+	if s.operatorPIN != "" {
+		s.pinFailCount++
+		if s.pinFailCount >= maxPINFailures {
+			// Permanently disable the short PIN after repeated failures; the
+			// 256-bit OperatorSecret remains usable as fallback.
+			s.operatorPIN = ""
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func (s *HTTPServer) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -298,20 +337,28 @@ func (s *HTTPServer) handleActiveMission(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *HTTPServer) handleMagicAuth(w http.ResponseWriter, r *http.Request) {
+	// If the browser already has a valid operator session cookie, redirect
+	// straight to / without consuming the single-use magic token.
+	if s.isOperatorAuthenticated(r) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
 	tok := strings.TrimSpace(r.URL.Query().Get("token"))
 	if tok == "" {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 	s.mu.Lock()
-	valid := s.magicToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.magicToken)) == 1
+	valid := s.magicToken != "" &&
+		time.Now().Before(s.magicExpiresAt) &&
+		subtle.ConstantTimeCompare([]byte(tok), []byte(s.magicToken)) == 1
 	if valid {
 		// Single-use: consume immediately so browser history / replay cannot reuse it.
 		s.magicToken = ""
 	}
 	s.mu.Unlock()
 	if !valid {
-		http.Redirect(w, r, "/login?err=magic+link+already+used+or+invalid", http.StatusSeeOther)
+		http.Redirect(w, r, "/login?err=magic_used", http.StatusSeeOther)
 		return
 	}
 	if err := s.setOperatorSessionCookie(w); err != nil {
@@ -327,8 +374,25 @@ func (s *HTTPServer) setOperatorSessionCookie(w http.ResponseWriter) error {
 		return err
 	}
 	sid := hex.EncodeToString(b[:])
+	now := time.Now()
 	s.mu.Lock()
-	s.sessions[sid] = time.Now().Add(8 * time.Hour)
+	for k, exp := range s.sessions {
+		if now.After(exp) {
+			delete(s.sessions, k)
+		}
+	}
+	if len(s.sessions) >= maxOperatorSessions {
+		// Evict earliest-expiring session to keep map bounded.
+		var oldestKey string
+		var oldestExp time.Time
+		for k, exp := range s.sessions {
+			if oldestKey == "" || exp.Before(oldestExp) {
+				oldestKey, oldestExp = k, exp
+			}
+		}
+		delete(s.sessions, oldestKey)
+	}
+	s.sessions[sid] = now.Add(8 * time.Hour)
 	s.mu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
@@ -358,12 +422,31 @@ type operatorListResponse struct {
 
 type operatorProposalView struct {
 	Proposal
-	Revoked          bool `json:"revoked"`
-	RemainingSeconds int  `json:"remaining_seconds"`
+	Revoked                   bool `json:"revoked"`
+	RemainingSeconds          int  `json:"remaining_seconds"`
+	CapabilityExpired         bool `json:"capability_expired"`
+	CapabilityRemainingSeconds int `json:"capability_remaining_seconds"`
+	IsActiveMission           bool `json:"is_active_mission"`
 }
 
 func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) {
 	now := s.svc.now().UTC()
+	var mv operatorMissionView
+	var activeCapID string
+	if am, ok := s.svc.ActiveMission(); ok {
+		rem := int(am.ExpiresAt.Sub(now).Seconds())
+		if rem < 0 {
+			rem = 0
+		}
+		activeCapID = am.CapabilityID
+		mv = operatorMissionView{
+			Active:           true,
+			CapabilityID:     am.CapabilityID,
+			ContextID:        am.ContextID,
+			Scope:            am.ApprovedScope,
+			RemainingSeconds: rem,
+		}
+	}
 	list := s.svc.List()
 	views := make([]operatorProposalView, 0, len(list))
 	for _, p := range list {
@@ -373,25 +456,23 @@ func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) 
 				rem = d
 			}
 		}
+		capRem := 0
+		capExp := false
+		if p.CapabilityExpiresAt != nil {
+			if d := int(p.CapabilityExpiresAt.Sub(now).Seconds()); d > 0 {
+				capRem = d
+			} else {
+				capExp = true
+			}
+		}
 		views = append(views, operatorProposalView{
-			Proposal:         p,
-			Revoked:          s.svc.IsRevoked(p.CapabilityID, p.ContextID),
-			RemainingSeconds: rem,
+			Proposal:                   p,
+			Revoked:                    s.svc.IsRevoked(p.CapabilityID, p.ContextID),
+			RemainingSeconds:           rem,
+			CapabilityExpired:          capExp,
+			CapabilityRemainingSeconds: capRem,
+			IsActiveMission:            activeCapID != "" && p.CapabilityID == activeCapID,
 		})
-	}
-	var mv operatorMissionView
-	if am, ok := s.svc.ActiveMission(); ok {
-		rem := int(am.ExpiresAt.Sub(now).Seconds())
-		if rem < 0 {
-			rem = 0
-		}
-		mv = operatorMissionView{
-			Active:           true,
-			CapabilityID:     am.CapabilityID,
-			ContextID:        am.ContextID,
-			Scope:            am.ApprovedScope,
-			RemainingSeconds: rem,
-		}
 	}
 	writeJSON(w, http.StatusOK, operatorListResponse{
 		Ceiling:       s.svc.Ceiling(),
@@ -524,24 +605,37 @@ func (s *HTTPServer) handleOperatorRevoke(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": true, "capability_id": req.CapabilityID, "context_id": req.ContextID})
 }
 
+var loginErrorMessages = map[string]string{
+	"invalid_form": "Invalid login form submission.",
+	"invalid_cred": "Invalid operator PIN or approval secret.",
+	"pin_locked":   "Session PIN disabled after too many failed attempts. Use secrets/approval.secret.",
+	"magic_used":   "Auto-login link was already used or expired. Sign in with your operator PIN or secrets/approval.secret.",
+}
+
 func (s *HTTPServer) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if s.isOperatorAuthenticated(r) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	errMsg := r.URL.Query().Get("err")
+	errMsg := loginErrorMessages[r.URL.Query().Get("err")]
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = loginTmpl.Execute(w, map[string]any{"Error": errMsg})
 }
 
 func (s *HTTPServer) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
 	if err := r.ParseForm(); err != nil {
-		http.Redirect(w, r, "/login?err=invalid+form", http.StatusSeeOther)
+		http.Redirect(w, r, "/login?err=invalid_form", http.StatusSeeOther)
 		return
 	}
 	cred := r.FormValue("credential")
-	if !s.verifyOperatorCredential(cred) {
-		http.Redirect(w, r, "/login?err=invalid+operator+credential", http.StatusSeeOther)
+	ok, locked := s.verifyOperatorCredential(cred)
+	if !ok {
+		if locked {
+			http.Redirect(w, r, "/login?err=pin_locked", http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, "/login?err=invalid_cred", http.StatusSeeOther)
 		return
 	}
 	if err := s.setOperatorSessionCookie(w); err != nil {
@@ -653,7 +747,7 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <body>
   <div class="card">
     <h1>ScopeLock Trusted Approval</h1>
-    <p>Enter the operator PIN printed in the <code>scopelock-approval</code> terminal (or <code>secrets/approval.secret</code>). OpenCode and the AI agents never receive this credential.</p>
+    <p>Enter the Fallback Operator PIN printed by <code>scopelock up</code> (or <code>secrets/approval.secret</code>). OpenCode and the AI agents never receive this credential.</p>
     {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
     <form method="POST" action="/login">
       <label for="credential">Operator PIN / Approval Secret</label>
@@ -725,6 +819,7 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
     <form method="POST" action="/logout"><button class="btn-logout" type="submit">Lock Console</button></form>
   </header>
 
+  <div id="offlineBanner" class="msg err" style="display:none">Disconnected from ScopeLock Approval Server — retrying automatically...</div>
   <div id="ceilingBox" class="ceiling">Loading administrator policy ceiling...</div>
   <div id="flash" class="msg"></div>
 
@@ -732,9 +827,9 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
   <div class="card" id="missionCard">
     <div id="missionStatus" style="margin-bottom:12px;font-size:14px;color:#cbd5e1">No active mission yet — click a 1-click preset below or submit a prompt in OpenCode.</div>
     <div class="actions" style="margin-bottom:12px">
-      <button class="btn-approve" onclick="activatePreset('Web Triage (30m)', ['192.168.56.0/24'], [80, 443], ['web-access-01'], 1800)">1-Click: Web Triage (.0/24 :80,443 &bull; 30m)</button>
-      <button class="btn-approve" style="background:#0284c7" onclick="activatePreset('Full Lab Mission (30m)', ['192.168.56.0/24'], [22, 80, 443, 8080], ['auth-log-01', 'web-access-01'], 1800)">1-Click: Full Lab (.0/24 + logs &bull; 30m)</button>
-      <button class="btn-approve" style="background:#4f46e5" onclick="activatePreset('Single Host Web (10m)', ['192.168.56.110'], [80, 443], [], 600)">1-Click: Single Host .110 (:80,443 &bull; 10m)</button>
+      <button class="btn-approve" data-preset="web">1-Click: Web Triage (.0/24 :80,443 &bull; 30m)</button>
+      <button class="btn-approve" style="background:#0284c7" data-preset="full">1-Click: Full Lab (.0/24 + logs &bull; 30m)</button>
+      <button class="btn-approve" style="background:#4f46e5" data-preset="host">1-Click: Single Host .110 (:80,443 &bull; 10m)</button>
     </div>
     <details style="margin-top:8px">
       <summary style="cursor:pointer;font-size:13px;color:#93c5fd;font-weight:600">+ Custom Mission Scope (auto-revokes any previous mission)</summary>
@@ -744,7 +839,7 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
         <div><label>Lab Artifacts (optional)</label><input type="text" id="cmArtifacts" placeholder="web-access-01"></div>
         <div><label>TTL (seconds)</label><input type="number" id="cmTTL" min="10" max="1800" value="900"></div>
       </div>
-      <button class="btn-approve" onclick="activateCustomMission()">Arm Custom Mission</button>
+      <button class="btn-approve" id="btnCustomMission">Arm Custom Mission</button>
     </details>
   </div>
 
@@ -759,12 +854,13 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
           <th>Time</th>
           <th>Decision</th>
           <th>Action</th>
+          <th>Authority</th>
           <th>Plain-English Reason</th>
           <th>Backend Proof</th>
         </tr>
       </thead>
       <tbody id="activityBody">
-        <tr><td colspan="5" class="empty">No gateway activity recorded yet.</td></tr>
+        <tr><td colspan="6" class="empty">No gateway activity recorded yet.</td></tr>
       </tbody>
     </table>
   </div>
@@ -790,6 +886,17 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
 
 <script>
 const renderedPending = new Set();
+let lastActivityJSON = '';
+let lastHistoryJSON = '';
+let lastMissionJSON = '';
+let busy = false;
+let maxTTLSec = 1800;
+
+const PRESETS = {
+  web:  { label: 'Web Triage (30m)', targets: ['192.168.56.0/24'], ports: [80, 443], artifacts: ['web-access-01'], ttl: 1800 },
+  full: { label: 'Full Lab Mission (30m)', targets: ['192.168.56.0/24'], ports: [22, 80, 443, 8080], artifacts: ['auth-log-01', 'web-access-01'], ttl: 1800 },
+  host: { label: 'Single Host Web (10m)', targets: ['192.168.56.110'], ports: [80, 443], artifacts: [], ttl: 600 }
+};
 
 function flash(text, isErr) {
   const el = document.getElementById('flash');
@@ -805,76 +912,110 @@ function parseCSV(str) {
   return str.split(',').map(x => x.trim()).filter(Boolean);
 }
 
-function parsePorts(str) {
-  return parseCSV(str).map(x => Number(x)).filter(n => Number.isInteger(n));
-}
-
-async function activatePreset(label, targets, ports, artifacts, ttl) {
-  const res = await fetch('/operator/mission', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label, targets, ports, artifact_ids: artifacts, ttl_seconds: ttl })
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    flash('Mission activation failed: ' + (data.error || res.statusText), true);
-    return;
+// Strict port parser: never silently strips typos like "80 443", "80-443", or "ssh".
+function parsePortsStrict(str) {
+  const tokens = parseCSV(str);
+  const out = [];
+  for (const t of tokens) {
+    if (!/^[0-9]+$/.test(t)) {
+      throw new Error('Invalid port "' + t + '" (use comma-separated integers 1-65535, e.g. 80, 443)');
+    }
+    const n = Number(t);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) {
+      throw new Error('Port ' + t + ' is out of valid TCP range 1-65535');
+    }
+    out.push(n);
   }
-  flash('Active Mission armed: ' + label + ' (Biscuit ' + (data.capability_id || '') + '). OpenCode can now run inside this scope with zero popups!', false);
-  refresh();
+  return out;
 }
 
-async function activateCustomMission() {
-  const targets = parseCSV(document.getElementById('cmTargets').value);
-  const ports = parsePorts(document.getElementById('cmPorts').value);
-  const artifacts = parseCSV(document.getElementById('cmArtifacts').value);
-  const ttl = Number(document.getElementById('cmTTL').value || 900);
-  await activatePreset('Custom Mission', targets, ports, artifacts, ttl);
+async function activatePreset(label, targets, ports, artifacts, ttl, btn) {
+  if (busy) return;
+  busy = true;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/operator/mission', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label, targets, ports, artifact_ids: artifacts, ttl_seconds: ttl })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      flash('Mission activation failed: ' + (data.error || res.statusText), true);
+      return;
+    }
+    flash('Active Mission armed: ' + label + ' (Biscuit ' + (data.capability_id || '') + '). Previous missions auto-revoked.', false);
+    await refresh();
+  } finally {
+    busy = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
-async function decide(id, approve) {
+async function decide(id, approve, btn) {
+  if (busy) return;
   const card = document.getElementById('card-' + id);
   const payload = { proposal_id: id, approve: approve };
   if (approve && card) {
-    payload.use_edited_scope = true;
-    payload.targets = parseCSV(card.querySelector('[name=targets]').value);
-    payload.ports = parsePorts(card.querySelector('[name=ports]').value);
-    payload.artifact_ids = parseCSV(card.querySelector('[name=artifacts]').value);
-    payload.ttl_seconds = Number(card.querySelector('[name=ttl]').value || 0);
-    payload.allow_delegation = card.querySelector('[name=allow_delegation]').checked;
-    payload.max_delegation_depth = Number(card.querySelector('[name=max_depth]').value || 1);
-    payload.reason = card.querySelector('[name=reason]').value.trim();
+    try {
+      payload.use_edited_scope = true;
+      payload.targets = parseCSV(card.querySelector('[name=targets]').value);
+      payload.ports = parsePortsStrict(card.querySelector('[name=ports]').value);
+      payload.artifact_ids = parseCSV(card.querySelector('[name=artifacts]').value);
+      payload.ttl_seconds = Number(card.querySelector('[name=ttl]').value || 0);
+      payload.allow_delegation = card.querySelector('[name=allow_delegation]').checked;
+      payload.max_delegation_depth = payload.allow_delegation ? Number(card.querySelector('[name=max_depth]').value || 1) : 0;
+      payload.reason = card.querySelector('[name=reason]').value.trim();
+    } catch (err) {
+      flash(err.message, true);
+      return;
+    }
   } else if (card) {
     payload.reason = card.querySelector('[name=reason]').value.trim() || 'denied by operator';
   }
-  const res = await fetch('/operator/decide', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    flash('Decision failed: ' + (data.error || res.statusText), true);
-    return;
+  busy = true;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/operator/decide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      flash('Decision failed: ' + (data.error || res.statusText), true);
+      return;
+    }
+    flash(approve ? ('Approved & signed Biscuit ' + (data.capability_id || '') + ' (now your active mission)') : ('Denied proposal ' + id), false);
+    renderedPending.delete(id);
+    await refresh();
+  } finally {
+    busy = false;
+    if (btn) btn.disabled = false;
   }
-  flash(approve ? ('Approved & signed Biscuit ' + (data.capability_id || '') + ' (now your active mission)') : ('Denied proposal ' + id), false);
-  renderedPending.delete(id);
-  refresh();
 }
 
-async function revokeGrant(capId, ctxId) {
-  const res = await fetch('/operator/revoke', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ capability_id: capId, context_id: ctxId, reason: 'revoked in approval UI' })
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    flash('Revocation failed: ' + (data.error || res.statusText), true);
-    return;
+async function revokeGrant(capId, ctxId, btn) {
+  if (busy) return;
+  busy = true;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/operator/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ capability_id: capId, context_id: ctxId, reason: 'revoked in approval UI' })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      flash('Revocation failed: ' + (data.error || res.statusText), true);
+      return;
+    }
+    flash('Revoked capability ' + capId + ' (and all delegated children immediately).', false);
+    await refresh();
+  } finally {
+    busy = false;
+    if (btn) btn.disabled = false;
   }
-  flash('Revoked capability ' + capId + ' (and all delegated children immediately).', false);
-  refresh();
 }
 
 function buildPendingCard(p) {
@@ -893,7 +1034,7 @@ function buildPendingCard(p) {
       '<span><strong>' + esc(p.proposal_id) + '</strong></span>' +
       '<span>context: ' + esc(p.context_id) + '</span>' +
       (p.session_id ? '<span>session: ' + esc(p.session_id) + '</span>' : '') +
-      '<span class="countdown" data-id="' + esc(p.proposal_id) + '">expires in ' + esc(p.remaining_seconds) + 's</span>' +
+      '<span class="countdown">expires in ' + esc(p.remaining_seconds) + 's</span>' +
     '</div>' +
     '<p class="summary">' + esc(p.task_summary) + '</p>' +
     (badges ? '<div class="badges">' + badges + '</div>' : '') +
@@ -901,16 +1042,63 @@ function buildPendingCard(p) {
       '<div><label>Targets / CIDRs (editable)</label><input type="text" name="targets" value="' + esc((s.targets || []).join(', ')) + '"></div>' +
       '<div><label>TCP Ports (editable)</label><input type="text" name="ports" value="' + esc((s.ports || []).join(', ')) + '"></div>' +
       '<div><label>Lab Artifacts (editable)</label><input type="text" name="artifacts" value="' + esc((s.artifact_ids || []).join(', ')) + '"></div>' +
-      '<div><label>Grant TTL (seconds)</label><input type="number" name="ttl" min="10" max="3600" value="' + esc(s.ttl_seconds || 600) + '"></div>' +
-      '<div><label>Max Delegation Depth</label><input type="number" name="max_depth" min="0" max="3" value="' + esc(s.max_delegation_depth ?? 1) + '"></div>' +
-      '<div class="checkrow"><input type="checkbox" name="allow_delegation" ' + (s.allow_delegation ? 'checked' : '') + '> <span>Allow subagent delegation</span></div>' +
+      '<div><label>Grant TTL (seconds)</label><input type="number" name="ttl" min="10" max="' + esc(maxTTLSec) + '" value="' + esc(s.ttl_seconds || 600) + '"></div>' +
+      '<div><label>Max Delegation Depth</label><input type="number" name="max_depth" min="0" max="3" value="' + esc(s.max_delegation_depth ?? 1) + '"' + (s.allow_delegation ? '' : ' disabled') + '></div>' +
+      '<div class="checkrow"><input type="checkbox" name="allow_delegation" ' + (s.allow_delegation ? 'checked' : '') + '> <span>Allow subagent delegation (required for investigator)</span></div>' +
     '</div>' +
     '<div style="margin-bottom:12px"><label>Operator note / reason (optional)</label><input type="text" name="reason" placeholder="Optional note or denial reason"></div>' +
     '<div class="actions">' +
-      '<button class="btn-approve" onclick="decide(\'' + esc(p.proposal_id) + '\', true)">Approve &amp; Sign Biscuit</button>' +
-      '<button class="btn-deny" onclick="decide(\'' + esc(p.proposal_id) + '\', false)">Deny Request</button>' +
+      '<button class="btn-approve" data-action="approve" data-id="' + esc(p.proposal_id) + '">Approve &amp; Sign Biscuit</button>' +
+      '<button class="btn-deny" data-action="deny" data-id="' + esc(p.proposal_id) + '">Deny Request</button>' +
     '</div>';
+
+  const chk = div.querySelector('[name=allow_delegation]');
+  const depthInput = div.querySelector('[name=max_depth]');
+  chk.addEventListener('change', () => {
+    depthInput.disabled = !chk.checked;
+    if (!chk.checked) depthInput.value = '0';
+    else if (Number(depthInput.value) <= 0) depthInput.value = '1';
+  });
   return div;
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.preset) {
+    const p = PRESETS[btn.dataset.preset];
+    if (p) activatePreset(p.label, p.targets, p.ports, p.artifacts, p.ttl, btn);
+    return;
+  }
+  if (btn.id === 'btnCustomMission') {
+    try {
+      const targets = parseCSV(document.getElementById('cmTargets').value);
+      const ports = parsePortsStrict(document.getElementById('cmPorts').value);
+      const artifacts = parseCSV(document.getElementById('cmArtifacts').value);
+      const ttl = Number(document.getElementById('cmTTL').value || 900);
+      activatePreset('Custom Mission', targets, ports, artifacts, ttl, btn);
+    } catch (err) {
+      flash(err.message, true);
+    }
+    return;
+  }
+  if (btn.dataset.action === 'approve') {
+    decide(btn.dataset.id, true, btn);
+    return;
+  }
+  if (btn.dataset.action === 'deny') {
+    decide(btn.dataset.id, false, btn);
+    return;
+  }
+  if (btn.dataset.action === 'revoke') {
+    revokeGrant(btn.dataset.cap, btn.dataset.ctx || '', btn);
+  }
+});
+
+function formatMMSS(sec) {
+  const m = Math.floor((sec || 0) / 60);
+  const s = (sec || 0) % 60;
+  return m + 'm ' + s + 's';
 }
 
 async function refresh() {
@@ -920,6 +1108,7 @@ async function refresh() {
       fetch('/operator/activity')
     ]);
     if (res.status === 401 || actRes.status === 401) { window.location.href = '/login'; return; }
+    document.getElementById('offlineBanner').style.display = 'none';
     const data = await res.json();
     const actData = await actRes.json();
 
@@ -935,20 +1124,22 @@ async function refresh() {
     }
 
     const am = data.active_mission;
-    const ms = document.getElementById('missionStatus');
-    if (am && am.active) {
-      const sc = am.scope || {};
-      const mins = Math.floor((am.remaining_seconds || 0) / 60);
-      const secs = (am.remaining_seconds || 0) % 60;
-      ms.innerHTML =
-        '<span class="status st-approved" style="margin-right:8px">MISSION ACTIVE</span>' +
-        '<code>targets=' + esc((sc.targets || []).join(',')) +
-        ' ports=[' + esc((sc.ports || []).join(',')) + ']' +
-        (sc.artifact_ids && sc.artifact_ids.length ? ' artifacts=' + esc(sc.artifact_ids.join(',')) : '') +
-        '</code> &bull; Biscuit <code>' + esc(am.capability_id) + '</code> &bull; expires in <strong>' + mins + 'm ' + secs + 's</strong> ' +
-        '<button class="btn-revoke" style="margin-left:10px" onclick="revokeGrant(\'' + esc(am.capability_id) + '\', \'' + esc(am.context_id) + '\')">Revoke Mission</button>';
-    } else {
-      ms.innerHTML = '<span class="status st-expired" style="margin-right:8px">NO ACTIVE MISSION</span> Click a 1-click preset below (zero popups for 30m) or submit a prompt in OpenCode to trigger a step-up request.';
+    const amJSON = JSON.stringify(am || {});
+    if (amJSON !== lastMissionJSON) {
+      lastMissionJSON = amJSON;
+      const ms = document.getElementById('missionStatus');
+      if (am && am.active) {
+        const sc = am.scope || {};
+        ms.innerHTML =
+          '<span class="status st-approved" style="margin-right:8px">ACTIVE MISSION</span>' +
+          '<code>targets=' + esc((sc.targets || []).join(',')) +
+          ' ports=[' + esc((sc.ports || []).join(',')) + ']' +
+          (sc.artifact_ids && sc.artifact_ids.length ? ' artifacts=' + esc(sc.artifact_ids.join(',')) : '') +
+          '</code> &bull; Biscuit <code>' + esc(am.capability_id) + '</code> &bull; expires in <strong>' + esc(formatMMSS(am.remaining_seconds)) + '</strong> ' +
+          '<button class="btn-revoke" style="margin-left:10px" data-action="revoke" data-cap="' + esc(am.capability_id) + '" data-ctx="' + esc(am.context_id) + '">Revoke Mission</button>';
+      } else {
+        ms.innerHTML = '<span class="status st-expired" style="margin-right:8px">NO ACTIVE MISSION</span> Click a 1-click preset below (zero popups for 30m) or submit a prompt in OpenCode to trigger a step-up request.';
+      }
     }
 
     const pending = (data.proposals || []).filter(p => p.status === 'pending');
@@ -977,65 +1168,89 @@ async function refresh() {
       if (emptyEl) emptyEl.remove();
       for (const p of pending) {
         if (!renderedPending.has(p.proposal_id)) {
-          pList.prepend(buildPendingCard(p));
+          const card = buildPendingCard(p);
+          pList.prepend(card);
           renderedPending.add(p.proposal_id);
+          card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         } else {
-          const cd = pList.querySelector('.countdown[data-id="' + p.proposal_id + '"]');
+          const existing = document.getElementById('card-' + p.proposal_id);
+          const cd = existing ? existing.querySelector('.countdown') : null;
           if (cd) cd.textContent = 'expires in ' + p.remaining_seconds + 's';
         }
       }
     }
 
-    const actBody = document.getElementById('activityBody');
     const items = actData.items || [];
-    if (items.length === 0) {
-      actBody.innerHTML = '<tr><td colspan="5" class="empty">No gateway activity recorded yet.</td></tr>';
-    } else {
-      actBody.innerHTML = items.map(it => {
-        const decClass = it.decision === 'ALLOW' ? 'st-approved' : 'st-denied';
-        const bBadge = it.backend_status === 'EXECUTED'
-          ? '<span class="status st-approved">EXECUTED</span>'
-          : (it.backend_status === 'BLOCKED (0 ran)' ? '<span class="status st-denied">BLOCKED (0 ran)</span>' : '<span style="color:#64748b">—</span>');
-        return '<tr>' +
-          '<td><code>' + esc(it.time) + '</code></td>' +
-          '<td><span class="status ' + decClass + '">' + esc(it.decision) + '</span></td>' +
-          '<td><code>' + esc(it.summary) + '</code></td>' +
-          '<td>' + esc(it.plain_reason || it.category) + '</td>' +
-          '<td>' + bBadge + '</td>' +
-        '</tr>';
-      }).join('');
+    const actJSON = JSON.stringify(items);
+    if (actJSON !== lastActivityJSON) {
+      lastActivityJSON = actJSON;
+      const actBody = document.getElementById('activityBody');
+      if (items.length === 0) {
+        actBody.innerHTML = '<tr><td colspan="6" class="empty">No gateway activity recorded yet.</td></tr>';
+      } else {
+        actBody.innerHTML = items.map(it => {
+          const decClass = it.decision === 'ALLOW' ? 'st-approved' : 'st-denied';
+          const bBadge = it.backend_status === 'EXECUTED'
+            ? '<span class="status st-approved">EXECUTED</span>'
+            : (it.backend_status === 'BLOCKED (0 ran)' ? '<span class="status st-denied">BLOCKED (0 ran)</span>' : '<span style="color:#64748b">—</span>');
+          let authCol = '<span style="color:#64748b">—</span>';
+          if (it.capability_id) {
+            const dLabel = (it.delegation_depth === 0) ? 'Root (d=0)' : (it.delegation_depth > 0 ? 'Child (d=' + it.delegation_depth + ')' : 'Biscuit');
+            authCol = '<code style="font-size:11px">' + esc(dLabel) + '<br>' + esc(it.capability_id.slice(0, 8)) + '</code>';
+          }
+          return '<tr>' +
+            '<td><code>' + esc(it.time) + '</code></td>' +
+            '<td><span class="status ' + decClass + '">' + esc(it.decision) + '</span></td>' +
+            '<td><code>' + esc(it.summary) + '</code></td>' +
+            '<td>' + authCol + '</td>' +
+            '<td>' + esc(it.plain_reason || it.category) + '</td>' +
+            '<td>' + bBadge + '</td>' +
+          '</tr>';
+        }).join('');
+      }
     }
 
-    const tbody = document.getElementById('historyBody');
-    if (history.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty">No decisions recorded yet.</td></tr>';
-    } else {
-      tbody.innerHTML = history.map(p => {
-        const sc = p.approved_scope || p.proposed_scope || {};
-        const scopeText =
-          (sc.targets && sc.targets.length ? 'targets=' + sc.targets.join(',') + ' ' : '') +
-          (sc.ports && sc.ports.length ? 'ports=[' + sc.ports.join(',') + '] ' : '') +
-          (sc.artifact_ids && sc.artifact_ids.length ? 'artifacts=' + sc.artifact_ids.join(',') + ' ' : '') +
-          'ttl=' + (sc.ttl_seconds || 0) + 's';
-        const stClass = p.revoked ? 'st-revoked' : ('st-' + p.status);
-        const stLabel = p.revoked ? 'revoked' : p.status;
-        const canRevoke = p.capability_id && !p.revoked && (p.status === 'approved' || p.status === 'consumed');
-        return '<tr>' +
-          '<td><code>' + esc(p.proposal_id) + '</code><br><span style="color:#94a3b8;font-size:12px">' + esc(p.task_summary) + '</span></td>' +
-          '<td><span class="status ' + stClass + '">' + esc(stLabel) + '</span>' + (p.decision_reason ? '<div style="font-size:11px;color:#94a3b8;margin-top:4px">' + esc(p.decision_reason) + '</div>' : '') + '</td>' +
-          '<td><code>' + esc(scopeText) + '</code></td>' +
-          '<td><code>' + esc(p.capability_id || '—') + '</code></td>' +
-          '<td>' + (canRevoke ? '<button class="btn-revoke" onclick="revokeGrant(\'' + esc(p.capability_id) + '\', \'' + esc(p.context_id) + '\')">Revoke Now</button>' : '—') + '</td>' +
-        '</tr>';
-      }).join('');
+    const histJSON = JSON.stringify(history);
+    if (histJSON !== lastHistoryJSON) {
+      lastHistoryJSON = histJSON;
+      const tbody = document.getElementById('historyBody');
+      if (history.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="empty">No decisions recorded yet.</td></tr>';
+      } else {
+        tbody.innerHTML = history.map(p => {
+          const sc = p.approved_scope || p.proposed_scope || {};
+          const scopeText =
+            (sc.targets && sc.targets.length ? 'targets=' + sc.targets.join(',') + ' ' : '') +
+            (sc.ports && sc.ports.length ? 'ports=[' + sc.ports.join(',') + '] ' : '') +
+            (sc.artifact_ids && sc.artifact_ids.length ? 'artifacts=' + sc.artifact_ids.join(',') + ' ' : '') +
+            'ttl=' + (sc.ttl_seconds || 0) + 's';
+          let stClass = 'st-expired', stLabel = p.status;
+          if (p.revoked) { stClass = 'st-revoked'; stLabel = 'revoked'; }
+          else if (p.status === 'denied') { stClass = 'st-denied'; stLabel = 'denied'; }
+          else if (p.status === 'expired' || p.capability_expired) { stClass = 'st-expired'; stLabel = 'expired'; }
+          else if (p.is_active_mission) { stClass = 'st-approved'; stLabel = 'active mission (' + formatMMSS(p.capability_remaining_seconds) + ')'; }
+          else if (p.status === 'approved' || p.status === 'consumed') { stClass = 'st-pending'; stLabel = 'live (' + formatMMSS(p.capability_remaining_seconds) + ')'; }
+          const canRevoke = p.capability_id && !p.revoked && !p.capability_expired && (p.status === 'approved' || p.status === 'consumed');
+          return '<tr>' +
+            '<td><code>' + esc(p.proposal_id) + '</code><br><span style="color:#94a3b8;font-size:12px">' + esc(p.task_summary) + '</span></td>' +
+            '<td><span class="status ' + stClass + '">' + esc(stLabel) + '</span>' + (p.decision_reason ? '<div style="font-size:11px;color:#94a3b8;margin-top:4px">' + esc(p.decision_reason) + '</div>' : '') + '</td>' +
+            '<td><code>' + esc(scopeText) + '</code></td>' +
+            '<td><code>' + esc(p.capability_id || '—') + '</code></td>' +
+            '<td>' + (canRevoke ? '<button class="btn-revoke" data-action="revoke" data-cap="' + esc(p.capability_id) + '" data-ctx="' + esc(p.context_id) + '">Revoke Now</button>' : '—') + '</td>' +
+          '</tr>';
+        }).join('');
+      }
     }
   } catch (e) {
-    console.error(e);
+    document.getElementById('offlineBanner').style.display = 'block';
   }
 }
 
-refresh();
-setInterval(refresh, 1200);
+async function pollLoop() {
+  await refresh();
+  setTimeout(pollLoop, 1200);
+}
+pollLoop();
 </script>
 </body>
 </html>`))

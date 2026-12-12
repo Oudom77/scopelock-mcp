@@ -223,7 +223,7 @@ func Start(opts Options) (*Env, error) {
 			Artifacts:          []string{"auth-log-01", "web-access-01"},
 			MaxTTL:             30 * time.Minute,
 			MaxTTLString:       "30m",
-			MaxDelegationDepth: 2,
+			MaxDelegationDepth: approval.IntPtr(2),
 		}
 		e.Approval, err = approval.NewService(approval.ServiceConfig{
 			IssuerKey:  priv,

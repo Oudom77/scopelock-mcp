@@ -69,7 +69,7 @@ var (
 	}
 	taskCapabilityTool = &mcp.Tool{
 		Name:        "get_task_capability",
-		Description: "Return a reference to the capability the human administrator issued for the current lab task, together with its policy. Use it only as the parent for delegate_capability.",
+		Description: "Return a reference to the currently active human-approved mission capability (or static lab capability) together with its approved scope. Always call this FIRST before request_approval so tasks inside the active mission run without extra popups. Use result.capability (cap_...) ONLY as the parent for delegate_capability.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
 	}
 	delegateTool = &mcp.Tool{
@@ -90,7 +90,7 @@ var (
 	}
 	requestApprovalTool = &mcp.Tool{
 		Name:        "request_approval",
-		Description: "Propose a structured permission scope for a user task and wait for the human operator to review, optionally narrow, and approve or deny it in ScopeLock's trusted approval console. Use this whenever you need a fresh root capability for a task (or when no static task capability exists). Clearly separate explicit user requirements from AI-inferred permissions. Returns the human-approved scope and capability reference on approval, or decision:deny if rejected or timed out.",
+		Description: "Request Just-in-Time Step-Up human approval when no active mission exists (get_task_capability returned TASK_CAPABILITY_UNAVAILABLE) OR when the user's task requires targets, ports, or artifacts outside the active mission's approved_scope. Clearly separate explicit user requirements from AI-inferred permissions. Returns the human-approved scope and result.capability (cap_...) on approval, or decision:deny if rejected or timed out.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_summary"],"properties":{` +
 			`"task_summary":{"type":"string","maxLength":500,"description":"Concise plain-English summary of the user's task and why these permissions are requested."},` +
 			`"targets":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Requested lab IP addresses or CIDR ranges for scan_tcp, e.g. [\"192.168.56.110\"]. Requires ports."},` +
@@ -187,7 +187,7 @@ func (g *Gateway) withCallerContext(next http.Handler) http.Handler {
 
 // Handler returns the gateway's HTTP handler:
 //
-//	/orchestrator/mcp   get_task_capability, delegate_capability, inspect_capability (mandatory bearer auth)
+//	/orchestrator/mcp   get_task_capability, request_approval, delegate_capability, inspect_capability (mandatory bearer auth)
 //	/worker/mcp         scan_tcp, read_lab_artifact, inspect_capability (optional bearer auth + Biscuit/broker session)
 //	/healthz            liveness
 func (g *Gateway) Handler() http.Handler {
@@ -213,5 +213,26 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	return http.NewCrossOriginProtection().Handler(http.MaxBytesHandler(mux, 1<<20))
+	return withAllowedHostCheck(http.NewCrossOriginProtection().Handler(http.MaxBytesHandler(mux, 1<<20)))
+}
+
+// withAllowedHostCheck rejects unexpected HTTP Host headers to mitigate DNS
+// rebinding attacks against the local MCP gateway while permitting loopback
+// addresses and the Docker Compose internal "gateway" service hostname.
+func withAllowedHostCheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(strings.TrimSpace(r.Host))
+		if h, _, ok := strings.Cut(host, ":"); ok && !strings.HasPrefix(host, "[") {
+			host = h
+		} else if strings.HasPrefix(host, "[") {
+			if end := strings.Index(host, "]"); end > 0 {
+				host = host[1:end]
+			}
+		}
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "gateway" {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

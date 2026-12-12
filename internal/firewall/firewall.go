@@ -25,7 +25,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -75,6 +77,11 @@ type Config struct {
 // Gateway is the enforcement point.
 type Gateway struct {
 	cfg Config
+
+	missionMu     sync.Mutex
+	missionCapID  string
+	missionHandle string
+	missionExp    time.Time
 }
 
 // New validates the configuration and returns a Gateway.
@@ -206,18 +213,34 @@ func callerRateKey(ctx context.Context, endpoint string) string {
 		return endpoint + "|sess:" + authSess.session.ID
 	}
 	if host := callerHostFromContext(ctx); host != "" {
+		if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() {
+			return endpoint + "|host:loopback"
+		}
 		return endpoint + "|host:" + host
 	}
 	return endpoint + "|local"
 }
 
-// checkRevocation verifies all Biscuit block revocation IDs, session ID, and
-// context ID against the trusted revocation store (failing closed on error).
+// checkRevocation verifies all Biscuit block revocation IDs, the full caller
+// session ancestor chain (leaf -> parent -> root), and context ID against the
+// trusted revocation store (failing closed on error).
 func (g *Gateway) checkRevocation(ev *audit.Event, revIDs []string) bool {
 	if g.cfg.Revocation == nil {
 		return true
 	}
-	revoked, entry, err := g.cfg.Revocation.Check(revIDs, ev.SessionID, ev.ContextID)
+	var sessionChain []string
+	if ev.SessionID != "" {
+		if g.cfg.Broker != nil && g.cfg.Broker.Sessions != nil {
+			if chain, err := g.cfg.Broker.Sessions.SessionChain(ev.SessionID); err == nil {
+				sessionChain = chain
+			} else {
+				sessionChain = []string{ev.SessionID}
+			}
+		} else {
+			sessionChain = []string{ev.SessionID}
+		}
+	}
+	revoked, entry, err := g.cfg.Revocation.CheckChain(revIDs, sessionChain, ev.ContextID)
 	if err != nil {
 		deny(ev, audit.RevocationUnavailable, "revocation state is unavailable or corrupted; failing closed")
 		return false
@@ -232,6 +255,25 @@ func (g *Gateway) checkRevocation(ev *audit.Event, revIDs []string) bool {
 	}
 	ev.ChecksPassed = append(ev.ChecksPassed, "revocation_checked")
 	return true
+}
+
+func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt time.Time) (string, error) {
+	g.missionMu.Lock()
+	defer g.missionMu.Unlock()
+	now := g.cfg.Now()
+	if g.missionCapID == capID && g.missionHandle != "" && now.Before(g.missionExp) {
+		if _, _, err := g.cfg.Delegation.Store.Resolve(g.missionHandle); err == nil {
+			return g.missionHandle, nil
+		}
+	}
+	h, err := g.cfg.Delegation.Store.Put(tokenBytes, expiresAt)
+	if err != nil {
+		return "", err
+	}
+	g.missionCapID = capID
+	g.missionHandle = h
+	g.missionExp = expiresAt
+	return h, nil
 }
 
 // ---- protected tools -------------------------------------------------------
@@ -446,9 +488,30 @@ func viewScope(s policy.Scope) scopeView {
 // human-approved mission capability (dynamic mode) or static task capability.
 func (g *Gateway) GetTaskCapability(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
 	ev := g.newEvent(endpoint, "get_task_capability")
+	rateKey := callerRateKey(ctx, endpoint)
+	if !g.cfg.Limiter.Allow(rateKey) {
+		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
+		return g.finish(ev, nil)
+	}
 	if err := decodeStrict(raw, &noArgs{}); err != nil {
+		g.cfg.Limiter.RecordInvalid(rateKey)
 		deny(&ev, audit.ToolArgumentDenied, err.Error())
 		return g.finish(ev, nil)
+	}
+	authSess, hasSession := callerSessionFromContext(ctx)
+	if hasSession {
+		if authSess.err != nil {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			deny(&ev, audit.SessionDenied, "caller session authentication failed")
+			return g.finish(ev, nil)
+		}
+		if authSess.session.Role != policy.RoleOrchestrator {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			deny(&ev, audit.SessionDenied, "only orchestrator sessions may retrieve task capabilities")
+			return g.finish(ev, nil)
+		}
+		ev.SessionID = authSess.session.ID
+		ev.ContextID = authSess.session.ContextID
 	}
 	// Prefer an active human-approved mission from the trusted approval server
 	// so follow-up tasks inside the approved mission run with zero popups.
@@ -459,12 +522,38 @@ func (g *Gateway) GetTaskCapability(ctx context.Context, endpoint string, raw js
 				inf, inspErr := g.cfg.Verifier.Inspect(tokenBytes)
 				if inspErr == nil {
 					setCapability(&ev, inf)
+					if ev.ContextID == "" {
+						ev.ContextID = mission.ContextID
+					}
 					if !g.checkRevocation(&ev, inf.RevocationIDs) {
 						return g.finish(ev, nil)
 					}
-					handle, putErr := g.cfg.Delegation.Store.Put(tokenBytes, mission.ExpiresAt)
+					// In brokered session mode, bind server-side and never leak a bearer handle.
+					if hasSession && g.cfg.Broker != nil {
+						if mission.ContextID != "" && mission.ContextID != authSess.session.ContextID {
+							deny(&ev, audit.SessionDenied, "active mission belongs to a different authorization context")
+							return g.finish(ev, nil)
+						}
+						view, bindErr := g.cfg.Broker.BindRoot(authSess.session, tokenBytes, mission.ExpiresAt)
+						if bindErr != nil {
+							deny(&ev, audit.SessionDenied, bindErr.Error())
+							return g.finish(ev, nil)
+						}
+						ev.GrantID = view.GrantID
+						ev.Outcome = audit.Allow
+						ev.Category = audit.TaskCapabilityIssued
+						ev.ChecksPassed = append(ev.ChecksPassed, "human_approved_mission", "biscuit_signature_chain")
+						return g.finish(ev, map[string]any{
+							"grant_id":       view.GrantID,
+							"capability_id":  inf.ID,
+							"approved_scope": mission.ApprovedScope,
+							"expires_at":     mission.ExpiresAt.UTC().Format(time.RFC3339),
+							"policy":         inf.Dump,
+							"note":           "Active human-approved mission capability bound to your broker session (zero bearer credentials exposed).",
+						})
+					}
+					handle, putErr := g.cachedMissionHandle(inf.ID, tokenBytes, mission.ExpiresAt)
 					if putErr == nil {
-						ev.ContextID = mission.ContextID
 						ev.Outcome = audit.Allow
 						ev.Category = audit.TaskCapabilityIssued
 						ev.ChecksPassed = append(ev.ChecksPassed, "human_approved_mission", "biscuit_signature_chain")
@@ -615,6 +704,7 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 	}
 
 	if strings.TrimSpace(a.Capability) == "" {
+		g.cfg.Limiter.RecordInvalid(callerRateKey(ctx, endpoint))
 		deny(&ev, audit.InvalidCapability, "missing parent capability")
 		return g.finish(ev, nil)
 	}
@@ -641,6 +731,9 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 		if errors.Is(err, delegation.ErrBadRequest) {
 			deny(&ev, audit.ToolArgumentDenied, err.Error())
 		} else {
+			if auth.KindOf(err) == auth.KindInvalid {
+				g.cfg.Limiter.RecordInvalid(callerRateKey(ctx, endpoint))
+			}
 			denyAuth(&ev, err, audit.DelegationScopeViolation)
 		}
 		return g.finish(ev, nil)
@@ -668,21 +761,29 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 }
 
 // InspectCapability describes a capability without authorizing anything.
-func (g *Gateway) InspectCapability(_ context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
+func (g *Gateway) InspectCapability(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
 	ev := g.newEvent(endpoint, "inspect_capability")
+	rateKey := callerRateKey(ctx, endpoint)
+	if !g.cfg.Limiter.Allow(rateKey) {
+		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
+		return g.finish(ev, nil)
+	}
 	var a inspectArgs
 	if err := decodeStrict(raw, &a); err != nil {
+		g.cfg.Limiter.RecordInvalid(rateKey)
 		deny(&ev, audit.ToolArgumentDenied, err.Error())
 		return g.finish(ev, nil)
 	}
 	ev.Params = map[string]any{"capability": refKind(a.Capability)}
 	token, _, err := g.cfg.Delegation.Store.Resolve(a.Capability)
 	if err != nil {
+		g.cfg.Limiter.RecordInvalid(rateKey)
 		denyAuth(&ev, err, audit.InvalidCapability)
 		return g.finish(ev, nil)
 	}
 	inf, err := g.cfg.Verifier.Inspect(token)
 	if err != nil {
+		g.cfg.Limiter.RecordInvalid(rateKey)
 		denyAuth(&ev, err, audit.InvalidCapability)
 		return g.finish(ev, nil)
 	}

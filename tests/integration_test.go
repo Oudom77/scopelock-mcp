@@ -1473,3 +1473,125 @@ func TestMissionPresetZeroPopupStepUpAndSupersedeRevocation(t *testing.T) {
 		t.Fatalf("expected exactly 1 backend execution total, got %d", len(env.Mock.Records()))
 	}
 }
+
+func TestParentSessionCLIRevocationCascadesToChildWorkerAndAllowDelegationFalse(t *testing.T) {
+	clk := &clock{}
+	env, err := labenv.Start(labenv.Options{Now: clk.Now, EnableApproval: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+	ctx := context.Background()
+
+	// Part A: Parent session revoked via revocation.Store (as CLI `scopelock revoke --session` does)
+	// MUST immediately cascade to child worker sessions!
+	orchSess, orchTok, err := env.Sessions.CreateRoot("ctx_cascade", "opencode", 30*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootScope := labenv.DefaultRootScope(clk.Now())
+	rootScope.ContextID = "ctx_cascade"
+	rootBytes, err := auth.Issue(env.IssuerKey, labenv.Audience, rootScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootGrant, err := env.Broker.BindRoot(orchSess, rootBytes, rootScope.NotAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childScope := policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
+		Ports:    []uint16{80},
+		NotAfter: clk.Now().Add(5 * time.Minute),
+	}
+	delOut, err := env.Broker.Delegate(orchSess, rootGrant.GrantID, childScope, 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerClient, err := mcpclient.ConnectWithSession(ctx, env.WorkerURL, env.WorkerToken, delOut.WorkerAuthToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = workerClient.Close() })
+
+	// Before parent session revocation, child worker succeeds.
+	rOK, err := workerClient.Call(ctx, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}})
+	if err != nil || rOK.Decision != audit.Allow || !rOK.BackendExecuted {
+		t.Fatalf("expected child worker scan to succeed before parent session revoke: err=%v resp=%+v", err, rOK.Response)
+	}
+
+	// Revoke ONLY the parent orchestrator session ID in state/revoked.json (simulating CLI revoke).
+	if err := env.Revocation.RevokeSession(orchSess.ID, "parent session revoked via CLI"); err != nil {
+		t.Fatal(err)
+	}
+	rRev, err := workerClient.Call(ctx, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rRev.Decision != audit.Deny || rRev.Category != audit.CapabilityRevoked || rRev.BackendExecuted {
+		t.Fatalf("expected CAPABILITY_REVOKED on child worker when parent session revoked in store, got %+v", rRev.Response)
+	}
+	_ = orchTok
+
+	// Part B: Human approves with allow_delegation=false -> delegate_capability MUST be rejected!
+	orch, err := mcpclient.Connect(ctx, env.OrchestratorURL, env.OrchestratorToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = orch.Close() })
+
+	appCh := make(chan mcpclient.Reply, 1)
+	go func() {
+		res, _ := orch.Call(ctx, "request_approval", map[string]any{
+			"task_summary":     "Single non-delegable scan",
+			"targets":          []string{"192.168.56.110"},
+			"ports":            []int{80},
+			"ttl_seconds":      300,
+			"allow_delegation": false,
+		})
+		appCh <- res
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	var propID string
+	for time.Now().Before(deadline) {
+		for _, p := range env.Approval.List() {
+			if p.Status == approval.StatusPending {
+				propID = p.ID
+				break
+			}
+		}
+		if propID != "" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if propID == "" {
+		t.Fatal("timed out waiting for pending proposal")
+	}
+	decBody, _ := json.Marshal(map[string]any{"proposal_id": propID, "approve": true})
+	decReq, _ := http.NewRequest("POST", env.ApprovalURL+"/operator/decide", bytes.NewReader(decBody))
+	decReq.Header.Set("Content-Type", "application/json")
+	decReq.Header.Set("Authorization", "Bearer "+env.OperatorSecret)
+	decResp, err := http.DefaultClient.Do(decReq)
+	if err != nil || decResp.StatusCode != http.StatusOK {
+		t.Fatalf("operator decide failed: err=%v resp=%v", err, decResp)
+	}
+	decResp.Body.Close()
+
+	rApp := <-appCh
+	if rApp.Decision != audit.Allow {
+		t.Fatalf("expected approval granted, got %+v", rApp.Response)
+	}
+	nonDelegable := rApp.Field("capability")
+	rDelDenied, err := orch.Call(ctx, "delegate_capability", map[string]any{
+		"capability": nonDelegable,
+		"targets":    []string{"192.168.56.110"},
+		"ports":      []int{80},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rDelDenied.Decision != audit.Deny || rDelDenied.Category != audit.DelegationScopeViolation {
+		t.Fatalf("expected DELEGATION_SCOPE_VIOLATION when allow_delegation=false, got %+v", rDelDenied.Response)
+	}
+}

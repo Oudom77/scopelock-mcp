@@ -115,7 +115,11 @@ func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expires
 	if err != nil {
 		return GrantView{}, err
 	}
-	revoked, _, err := b.Revocation.Check(inf.RevocationIDs, orchSession.ID, orchSession.ContextID)
+	chain, err := b.Sessions.SessionChain(orchSession.ID)
+	if err != nil {
+		return GrantView{}, ErrUnauthorizedGrant
+	}
+	revoked, _, err := b.Revocation.CheckChain(inf.RevocationIDs, chain, orchSession.ContextID)
 	if err != nil {
 		return GrantView{}, err
 	}
@@ -301,7 +305,11 @@ func (b *Broker) ResolveForCaller(callerSession session.Session, grantID string)
 		g.view.ContextID != callerSession.ContextID {
 		return nil, GrantView{}, ErrUnauthorizedGrant
 	}
-	revoked, _, err := b.Revocation.Check(g.revocationIDs, callerSession.ID, callerSession.ContextID)
+	chain, err := b.Sessions.SessionChain(callerSession.ID)
+	if err != nil {
+		return nil, GrantView{}, ErrUnauthorizedGrant
+	}
+	revoked, _, err := b.Revocation.CheckChain(g.revocationIDs, chain, callerSession.ContextID)
 	if err != nil {
 		return nil, GrantView{}, err // fail closed on revocation store error
 	}
@@ -325,7 +333,14 @@ func (b *Broker) RevokeGrant(grantID, reason string) error {
 	if len(g.revocationIDs) > 0 {
 		leafID = g.revocationIDs[len(g.revocationIDs)-1]
 	}
-	return b.Revocation.RevokeCapability(leafID, reason)
+	if err := b.Revocation.RevokeCapability(leafID, reason); err != nil {
+		return err
+	}
+	if g.view.OwnerRole == policy.RoleWorker && g.view.OwnerSessionID != "" {
+		_, _ = b.Sessions.Revoke(g.view.OwnerSessionID, reason)
+		return b.Revocation.RevokeSession(g.view.OwnerSessionID, reason)
+	}
+	return nil
 }
 
 // PurgeExpired cleans up expired grant entries from broker memory.

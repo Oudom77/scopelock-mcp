@@ -97,6 +97,9 @@ func Decode(s string) ([]byte, error) {
 		return nil, &Error{Kind: KindInvalid, Detail: "capability is empty"}
 	}
 	trimmed := strings.TrimRight(s, "=")
+	if trimmed == "" {
+		return nil, &Error{Kind: KindInvalid, Detail: "capability is empty"}
+	}
 	if base64.RawURLEncoding.DecodedLen(len(trimmed)) > MaxTokenBytes {
 		return nil, &Error{Kind: KindInvalid, Detail: "capability is too large"}
 	}
@@ -221,6 +224,10 @@ func scopeChecks(s policy.Scope) (string, parser.ParametersMap) {
 	if s.AllowedRole != "" {
 		params["role"] = biscuit.String(s.AllowedRole)
 		src += "check if caller_role({role});\n"
+	}
+	if s.MaxDelegationDepth != nil {
+		params["max_depth"] = biscuit.Integer(*s.MaxDelegationDepth)
+		src += "check if delegation_depth($d), $d <= {max_depth};\n"
 	}
 	return src, params
 }
@@ -413,11 +420,14 @@ func shortID(b []byte) string {
 // checks plus the deny-by-default policy against req. A nil error is the only
 // outcome that permits the operation.
 func (v *Verifier) Authorize(token []byte, req policy.Request) (Info, error) {
+	if req.Now.IsZero() || req.Now.Unix() <= 0 {
+		return Info{}, &Error{Kind: KindInvalid, Detail: "request timestamp is required"}
+	}
 	b, err := unmarshal(token)
 	if err != nil {
 		return Info{}, err
 	}
-	inf, err := v.authorize(b, req)
+	inf, err := v.authorizeWithDepth(b, req, -1)
 	if err == nil {
 		return inf, nil
 	}
@@ -427,14 +437,14 @@ func (v *Verifier) Authorize(token []byte, req policy.Request) (Info, error) {
 		// not now failed only because it expired.
 		past := req
 		past.Now = time.Unix(0, 0)
-		if _, perr := v.authorize(b, past); perr == nil {
+		if _, perr := v.authorizeWithDepth(b, past, -1); perr == nil {
 			return inf, &Error{Kind: KindExpired, Detail: "capability has expired"}
 		}
 	}
 	return inf, err
 }
 
-func (v *Verifier) authorize(b *biscuit.Biscuit, req policy.Request) (Info, error) {
+func (v *Verifier) authorizeWithDepth(b *biscuit.Biscuit, req policy.Request, depthOverride int) (Info, error) {
 	// Authorizer() verifies the full signature chain against the issuer key.
 	a, err := safeAuthorizer(b, v.pub)
 	if err != nil {
@@ -443,12 +453,18 @@ func (v *Verifier) authorize(b *biscuit.Biscuit, req policy.Request) (Info, erro
 	inf := info(b)
 
 	// Ambient facts. Every one of these comes from the gateway: its clock,
-	// its configured audience, and the typed arguments it parsed itself.
+	// its configured audience, verified delegation depth, and the typed
+	// arguments it parsed itself.
 	add := func(name string, terms ...biscuit.Term) {
 		a.AddFact(biscuit.Fact{Predicate: biscuit.Predicate{Name: name, IDs: terms}})
 	}
+	depth := inf.Depth
+	if depthOverride >= 0 {
+		depth = depthOverride
+	}
 	add("time", biscuit.Date(req.Now))
 	add("audience", biscuit.String(v.audience))
+	add("delegation_depth", biscuit.Integer(depth))
 	add("operation", biscuit.String(req.Operation))
 	if req.ContextID != "" {
 		add("context", biscuit.String(req.ContextID))
@@ -539,16 +555,31 @@ func (v *Verifier) ValidateSubset(parent []byte, child policy.Scope, now time.Ti
 			CallerRole: child.AllowedRole,
 		})
 	}
+	parentBiscuit, err := unmarshal(parent)
+	if err != nil {
+		return Info{}, err
+	}
+	childDepth := info(parentBiscuit).Depth + 1
+	if childDepth >= MaxBlocks {
+		return info(parentBiscuit), &Error{Kind: KindScope, Detail: "delegation chain exceeds maximum allowed depth"}
+	}
 	var inf Info
 	for _, at := range []time.Time{now, child.NotAfter} {
 		for _, p := range probes {
 			p.Now = at
-			inf, err = v.Authorize(parent, p)
+			inf, err = v.authorizeWithDepth(parentBiscuit, p, childDepth)
 			if err == nil {
 				continue
 			}
-			if KindOf(err) == KindExpired && at.Equal(child.NotAfter) {
-				return inf, &Error{Kind: KindScope, Detail: "requested expiration exceeds the parent capability's expiration"}
+			if KindOf(err) == KindScope {
+				past := p
+				past.Now = time.Unix(0, 0)
+				if _, perr := v.authorizeWithDepth(parentBiscuit, past, childDepth); perr == nil {
+					if at.Equal(child.NotAfter) {
+						return inf, &Error{Kind: KindScope, Detail: "requested expiration exceeds the parent capability's expiration"}
+					}
+					return inf, &Error{Kind: KindExpired, Detail: "capability has expired"}
+				}
 			}
 			return inf, err
 		}

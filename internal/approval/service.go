@@ -222,12 +222,14 @@ func (s *Service) Submit(in ProposalInput) (Proposal, error) {
 	s.waiters[propID] = make(chan struct{})
 	s.pruneHistoryLocked()
 	err = s.saveLocked()
-	cb := s.onProposal
-	s.mu.Unlock()
-
 	if err != nil {
+		delete(s.proposals, propID)
+		delete(s.waiters, propID)
+		s.mu.Unlock()
 		return Proposal{}, err
 	}
+	cb := s.onProposal
+	s.mu.Unlock()
 	if cb != nil {
 		cb(prop)
 	}
@@ -353,6 +355,13 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 	prop.CapabilityID = info.ID
 	prop.CapabilityExpiresAt = &grantExp
 
+	prevProp := s.proposals[proposalID]
+	var prevActive *IssuedGrant
+	if s.activeMission != nil {
+		cp := *s.activeMission
+		prevActive = &cp
+	}
+
 	grantObj := IssuedGrant{
 		ProposalID:        proposalID,
 		ContextID:         prop.ContextID,
@@ -362,15 +371,26 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		Token:             auth.Encode(tokenBytes),
 		ExpiresAt:         grantExp,
 	}
+	// Promote legacy (non-session-bound) approved grants to activeMission so
+	// follow-up tasks inside the approved envelope run without popups. Never
+	// leak broker-session grants (prop.SessionID != "") into the global slot.
+	promoteActive := prop.SessionID == ""
+	if promoteActive && prevActive != nil && prevActive.CapabilityID != info.ID && s.revocation != nil {
+		if err := s.revocation.RevokeCapability(prevActive.CapabilityID, "superseded by new approved scope"); err != nil {
+			return Proposal{}, fmt.Errorf("approval: revoke superseded mission: %w", err)
+		}
+	}
+
 	s.proposals[proposalID] = prop
 	s.readyGrants[proposalID] = grantObj
-	// Promote approved grant to the current active mission so follow-up tasks
-	// inside the approved envelope run seamlessly without approval fatigue.
-	activeCopy := grantObj
-	s.activeMission = &activeCopy
+	if promoteActive {
+		activeCopy := grantObj
+		s.activeMission = &activeCopy
+	}
 	if err := s.saveLocked(); err != nil {
+		s.proposals[proposalID] = prevProp
 		delete(s.readyGrants, proposalID)
-		s.activeMission = nil
+		s.activeMission = prevActive
 		return Proposal{}, err
 	}
 	s.wakeLocked(proposalID)
@@ -385,7 +405,13 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 	if label == "" {
 		label = "Human-activated mission scope"
 	}
-	scope, err := NormalizeAndValidate(targets, ports, artifacts, ttlSeconds, true, 2, s.ceiling)
+	_, _, ceilMaxDepth, err := s.ceiling.parsed()
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, err
+	}
+	allowDel := ceilMaxDepth > 0
+	depth := min(2, ceilMaxDepth)
+	scope, err := NormalizeAndValidate(targets, ports, artifacts, ttlSeconds, allowDel, depth, s.ceiling)
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, err
 	}
@@ -425,6 +451,20 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 		return Proposal{}, IssuedGrant{}, err
 	}
 
+	// Security: if replacing an existing active mission (for example narrowing
+	// from Full Lab down to Single Host), immediately revoke the superseded
+	// mission's Biscuit BEFORE promoting the new one, failing closed on error.
+	var prevActive *IssuedGrant
+	if s.activeMission != nil {
+		cp := *s.activeMission
+		prevActive = &cp
+		if prevActive.CapabilityID != info.ID && s.revocation != nil {
+			if err := s.revocation.RevokeCapability(prevActive.CapabilityID, "superseded by new active mission"); err != nil {
+				return Proposal{}, IssuedGrant{}, fmt.Errorf("approval: revoke superseded mission: %w", err)
+			}
+		}
+	}
+
 	scopeCopy := scope
 	prop := Proposal{
 		ID:                  propID,
@@ -452,29 +492,20 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 		ExpiresAt:         grantExp,
 	}
 	s.proposals[propID] = prop
-	// Security: if replacing an existing active mission (for example narrowing
-	// from Full Lab down to Single Host), immediately revoke the superseded
-	// mission's Biscuit so broader old grants cannot linger until expiry.
-	var prevToRevoke *IssuedGrant
-	if s.activeMission != nil && s.activeMission.CapabilityID != info.ID {
-		prevCopy := *s.activeMission
-		prevToRevoke = &prevCopy
-	}
 	grantCopy := grant
 	s.activeMission = &grantCopy
 	s.pruneHistoryLocked()
 	if err := s.saveLocked(); err != nil {
-		s.activeMission = prevToRevoke
+		delete(s.proposals, propID)
+		s.activeMission = prevActive
 		return Proposal{}, IssuedGrant{}, err
-	}
-	if prevToRevoke != nil && s.revocation != nil {
-		_ = s.revocation.RevokeCapability(prevToRevoke.CapabilityID, "superseded by new active mission")
 	}
 	return prop, grant, nil
 }
 
 // ActiveMission returns the currently active human-approved mission grant, if
-// one exists and is neither expired nor revoked.
+// one exists and is neither expired nor revoked. Fails closed if the
+// revocation store is unavailable or corrupted.
 func (s *Service) ActiveMission() (IssuedGrant, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -485,7 +516,11 @@ func (s *Service) ActiveMission() (IssuedGrant, bool) {
 		s.activeMission = nil
 		return IssuedGrant{}, false
 	}
-	if s.IsRevoked(s.activeMission.CapabilityID, s.activeMission.ContextID) {
+	revoked, err := s.CheckRevoked(s.activeMission.CapabilityID, s.activeMission.ContextID)
+	if err != nil {
+		return IssuedGrant{}, false // fail closed on revocation store error
+	}
+	if revoked {
 		s.activeMission = nil
 		return IssuedGrant{}, false
 	}
@@ -644,17 +679,25 @@ func (s *Service) RevokeCapability(capID, contextID, reason string) error {
 	return nil
 }
 
-// IsRevoked reports whether a capability or context ID is revoked.
-func (s *Service) IsRevoked(capID, contextID string) bool {
+// CheckRevoked reports whether a capability or context ID is revoked,
+// propagating revocation store errors so callers can fail closed.
+func (s *Service) CheckRevoked(capID, contextID string) (bool, error) {
 	if s.revocation == nil {
-		return false
+		return false, nil
 	}
 	var ids []string
 	if capID != "" {
 		ids = []string{capID}
 	}
 	revoked, _, err := s.revocation.Check(ids, "", contextID)
-	return err == nil && revoked
+	return revoked, err
+}
+
+// IsRevoked reports whether a capability or context ID is revoked, failing
+// closed (returning true) if the revocation store is unavailable or corrupted.
+func (s *Service) IsRevoked(capID, contextID string) bool {
+	revoked, err := s.CheckRevoked(capID, contextID)
+	return err != nil || revoked
 }
 
 func (s *Service) expirePendingLocked(now time.Time) {

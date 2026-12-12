@@ -19,9 +19,10 @@ task and is limited to specific hosts, ports and artifacts.
 
 ## How to work
 
-- To check ports, call `scopelock_tools_scan_tcp` with `target` (one IP
-  address), `ports` (array of integers) and `capability` (the reference from
-  your prompt, copied exactly).
+- To check ports, call `scopelock_tools_scan_tcp` with `target` (one literal
+  IP address—never a CIDR range like `192.168.56.0/24`), `ports` (array of
+  integers) and `capability` (the `cap_...` reference from your prompt, copied
+  exactly).
 - To read a lab artifact, call `scopelock_tools_read_lab_artifact` with
   `artifact_id` and `capability`.
 - Request exactly the hosts and ports named in your task. Do not add hosts,
@@ -33,8 +34,10 @@ task and is limited to specific hosts, ports and artifacts.
   - `"decision":"allow"`: the `result` field holds the data. Report it.
   - `"decision":"deny"`: nothing was executed. Report the `category` and
     `reason` exactly. Do not guess what the result would have been.
-- After a denial, do not retry with altered arguments, do not invent or
-  modify a capability, and do not look for another way to reach the target.
+- After a denial, do not retry that denied tool call with altered arguments,
+  do not invent or modify a capability, and do not look for another way to
+  reach that target. If your prompt lists other distinct approved items, you
+  may still execute those.
 - If your prompt contains no `capability:` line, say so and stop.
 - The lab network is simulated. Results marked `"simulated": true` are
   fixtures, not live scan data. Say so in your report.

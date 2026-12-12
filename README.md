@@ -17,7 +17,7 @@ ScopeLock MCP is a Go security gateway that sits between an AI agent host (such 
 
 ## Implementation Status (Implemented vs. Planned)
 
-This repository is an active university Go cryptography project. The table below distinguishes **what is implemented and verified today (Milestone 1)** from **planned milestones (Milestones 2–4)**.
+This repository is an active university Go cryptography project. The table below distinguishes **what is implemented and verified today (Milestones 1–2)** from **planned milestones (Milestones 3–4)**.
 
 | Objective | Status | Details & Evidence |
 |---|---|---|
@@ -25,7 +25,7 @@ This repository is an active university Go cryptography project. The table below
 | **Offline cryptographic attenuation (subagent delegation)** | **Implemented & Verified** | `auth.Attenuate`, `scopelock-admin attenuate`, and MCP `delegate_capability`. Proven that widening blocks and injected Datalog facts cannot expand parent scope. |
 | **Hardened Biscuit verification & DoS protection** | **Implemented & Verified** | Protobuf wire-shape pre-validation (`validateWire`), panic boundaries, Datalog world limits (`100ms`, `256` facts, `64` iterations), fuzz-tested (`200k+` execs). |
 | **Session-aware authorization & `ContextID` / `Role` binding** | **Implemented & Verified** | `internal/session` (SHA-256 hashed `slsess_...` channel tokens, parent-child context inheritance) + Biscuit `context(...)` / `caller_role(...)` checks. |
-| **Zero-credential server-side capability broker** | **Implemented & Verified (Go Core / Tests / Demo)** | `internal/broker` keeps raw Biscuits and handles out of LLM arguments and prevents workers from exercising parent, sibling, or cross-context grants. Live OpenCode v2.2.5 plugin adapter for automatic per-session header injection is **Planned (Milestone 2)**. |
+| **Zero-credential server-side capability broker** | **Implemented & Verified (Go Core / Tests / Demo)** | `internal/broker` keeps raw Biscuits and handles out of LLM arguments and prevents workers from exercising parent, sibling, or cross-context grants. Live OpenCode v2.2.5 static `opencode.json` still uses short-lived `cap_...` handles; a per-session host adapter is **Planned (Future)**. |
 | **Expiration & cascading fail-closed revocation** | **Implemented & Verified (Tests + Live CLI)** | `internal/revocation` + `internal/statefile` (atomic `0600` + SHA-256 integrity envelope) + `scopelock-admin revoke`. Revoking a root ID immediately invalidates all descendants without restarting the gateway; corruption fails closed (`REVOCATION_UNAVAILABLE`). |
 | **Bounded invalid-request rate limiting** | **Implemented & Verified** | `internal/firewall/ratelimit.go` (`MaxKeys=1024`, cooldown on repeated invalid capability attempts, never authorizes requests). |
 | **MCP tool authorization + typed argument firewall** | **Implemented & Verified** | Protected simulated tools (`scan_tcp`, `read_lab_artifact`), strict JSON decoding (`internal/strictjson`), `net/netip` IP unmapping & CIDR containment. |
@@ -43,10 +43,11 @@ This repository is an active university Go cryptography project. The table below
 
 ```mermaid
 flowchart LR
-  Admin["Trusted Admin CLI\n(scopelock-admin)\nholds issuer.key"] -->|"issuer.pub, pins.json, task.cap,\nrevoked.json (SHA-256 atomic)"| GW
-  Orch["Orchestrator Agent"] -->|"/orchestrator/mcp\n(Bearer orch.secret + optional Session Token)"| GW["ScopeLock Gateway (Go)\n(holds issuer.pub ONLY)\nBroker + Session + Revocation + RateLimiter"]
+  Admin["Trusted Approval Console\n(scopelock-approval :8095)\nholds issuer.key + approval.secret"] -->|"Single-use signed Biscuit\n+ active mission\n(gateway-approval.secret)"| GW
+  Admin -->|"1-click revoke\n(revoked.json SHA-256 atomic)"| GW
+  Orch["Orchestrator Agent"] -->|"/orchestrator/mcp\n(Bearer orch.secret)"| GW["ScopeLock Gateway (Go :8090)\n(holds issuer.pub ONLY)\nBroker + Session + Revocation + RateLimiter"]
   Worker["Worker Subagent"] -->|"/worker/mcp\n(Zero-cred Session Token or cap_...)"| GW
-  GW -->|"Bearer backend.secret +\nX-ScopeLock-Request-ID\n1. tools/list pin check\n2. tools/call validated args"| Backend["Protected Mock MCP Server\n(scan_tcp, read_lab_artifact)"]
+  GW -->|"Bearer backend.secret +\nX-ScopeLock-Request-ID\n1. tools/list pin check\n2. tools/call validated args"| Backend["Protected Mock MCP Server (:9000)\n(scan_tcp, read_lab_artifact)"]
   GW --> Audit["Gateway Audit Log\n(zero secrets)"]
   Backend --> ExecLog["Independent Backend Exec Log\n(correlated request_id)"]
 ```
@@ -88,7 +89,7 @@ Build once (`make build`), then anyone can run ScopeLock like a normal CLI progr
 ./bin/scopelock opencode    # Terminal 2: launches OpenCode cleanly connected to the running gateway
 ```
 
-Open `http://127.0.0.1:8095` using the 8-digit Operator PIN printed by `scopelock` (OpenCode never receives this PIN, `approval.secret`, `backend.secret`, or `issuer.key`). Other handy shortcuts: `./bin/scopelock status`, `./bin/scopelock demo`, `./bin/scopelock revoke --id <cap-id>`.
+`./bin/scopelock up` auto-opens your unlocked **Mission Control Dashboard** (`http://127.0.0.1:8095`) via a single-use auto-login link (zero PIN typing; 5-try locked fallback PIN printed only in the terminal and redacted from disk logs). Click a **1-Click Mission Preset** (or use `./bin/scopelock mission --targets 192.168.56.0/24 --ports 80,443`) for zero popups while in bounds, view plain-English correlated logs with `./bin/scopelock logs --follow`, or revoke live with `./bin/scopelock revoke --id <cap-id>`.
 
 ### 4. Run in static pre-issued mode (Linux / macOS / WSL)
 
@@ -103,7 +104,7 @@ Revoke a live capability, session, or context without restarting the gateway:
 ./bin/scopelock-admin revoke --id <capability-id> --reason "operator revocation"
 ```
 
-### 4. Run with Docker Compose (network-separated backend)
+### 5. Run with Docker Compose (network-separated backend)
 
 ```bash
 make docker-setup
@@ -118,7 +119,7 @@ The backend's MCP port (`:9000`) stays on an internal Docker network (`backend_n
 
 ```text
 cmd/
-  scopelock/            unified CLI launcher: up, opencode, status, demo, revoke, setup
+  scopelock/            unified CLI launcher: up, opencode, status, logs, mission, demo, revoke, inspect, setup
   scopelock-admin/      trusted offline CLI: keygen, secrets, issue, pin, attenuate, inspect, revoke
   scopelock-approval/   trusted out-of-process approval console (:8095) & Ed25519 Biscuit signer
   scopelock-gateway/    MCP authorization firewall (holds issuer PUBLIC key only)

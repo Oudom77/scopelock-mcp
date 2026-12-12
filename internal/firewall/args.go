@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"scopelock-mcp/internal/strictjson"
 )
@@ -67,15 +68,26 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 	return nil
 }
 
-// sanitizeDecodeError keeps decode errors short and free of raw input.
+// sanitizeDecodeError keeps decode errors short and free of raw untrusted keys
+// or inputs (preventing accidental bearer-material leakage into audit logs).
 func sanitizeDecodeError(err error) string {
 	var typeErr *json.UnmarshalTypeError
 	if errors.As(err, &typeErr) {
-		return fmt.Sprintf("field %q has the wrong type (got JSON %s)", typeErr.Field, typeErr.Value)
+		return "a field has the wrong JSON type"
 	}
 	msg := err.Error()
-	if len(msg) > 160 {
-		msg = msg[:160]
+	switch {
+	case strings.Contains(msg, "duplicate JSON key"), strings.Contains(msg, "case-variant"):
+		return "duplicate or ambiguous JSON object key"
+	case strings.Contains(msg, "unknown field"):
+		return "unknown JSON field in tool arguments"
+	case strings.Contains(msg, "nesting depth"):
+		return "JSON nesting depth limit exceeded"
+	case strings.Contains(msg, "trailing"):
+		return "unexpected trailing data after JSON object"
+	case strings.Contains(msg, "UTF-8"):
+		return "invalid UTF-8 in JSON input"
+	default:
+		return "malformed JSON tool arguments"
 	}
-	return msg
 }

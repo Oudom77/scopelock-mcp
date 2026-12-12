@@ -33,7 +33,11 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"scopelock-mcp/internal/strictjson"
 )
+
+const maxCanonDepth = 64
 
 const domain = "scopelock-tool-contract-v1\n"
 
@@ -56,7 +60,7 @@ func Canonicalize(doc []byte) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	dec.UseNumber()
 	var out bytes.Buffer
-	if err := canonValue(dec, &out); err != nil {
+	if err := canonValue(dec, &out, 0); err != nil {
 		return nil, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -65,15 +69,18 @@ func Canonicalize(doc []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func canonValue(dec *json.Decoder, out *bytes.Buffer) error {
+func canonValue(dec *json.Decoder, out *bytes.Buffer, depth int) error {
+	if depth > maxCanonDepth {
+		return errors.New("canonicalize: JSON nesting exceeds depth limit")
+	}
 	tok, err := dec.Token()
 	if err != nil {
 		return fmt.Errorf("canonicalize: %w", err)
 	}
-	return canonToken(dec, tok, out)
+	return canonToken(dec, tok, out, depth)
 }
 
-func canonToken(dec *json.Decoder, tok json.Token, out *bytes.Buffer) error {
+func canonToken(dec *json.Decoder, tok json.Token, out *bytes.Buffer, depth int) error {
 	switch v := tok.(type) {
 	case json.Delim:
 		switch v {
@@ -98,7 +105,7 @@ func canonToken(dec *json.Decoder, tok json.Token, out *bytes.Buffer) error {
 				}
 				seen[key] = true
 				var val bytes.Buffer
-				if err := canonValue(dec, &val); err != nil {
+				if err := canonValue(dec, &val, depth+1); err != nil {
 					return err
 				}
 				members = append(members, member{key, val.Bytes()})
@@ -123,7 +130,7 @@ func canonToken(dec *json.Decoder, tok json.Token, out *bytes.Buffer) error {
 				if i > 0 {
 					out.WriteByte(',')
 				}
-				if err := canonValue(dec, out); err != nil {
+				if err := canonValue(dec, out, depth+1); err != nil {
 					return err
 				}
 			}
@@ -137,14 +144,19 @@ func canonToken(dec *json.Decoder, tok json.Token, out *bytes.Buffer) error {
 	case string:
 		writeString(out, v)
 	case json.Number:
-		f, err := strconv.ParseFloat(v.String(), 64)
-		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
-			return fmt.Errorf("canonicalize: unsupported number %q", v.String())
-		}
-		if f == math.Trunc(f) && math.Abs(f) < 1<<53 {
-			out.WriteString(strconv.FormatInt(int64(f), 10))
+		// Preserve exact 64-bit integer precision before falling back to float64.
+		if i64, err := strconv.ParseInt(v.String(), 10, 64); err == nil {
+			out.WriteString(strconv.FormatInt(i64, 10))
 		} else {
-			out.WriteString(strconv.FormatFloat(f, 'g', -1, 64))
+			f, err := strconv.ParseFloat(v.String(), 64)
+			if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+				return fmt.Errorf("canonicalize: unsupported number %q", v.String())
+			}
+			if f == math.Trunc(f) && math.Abs(f) < 1<<53 {
+				out.WriteString(strconv.FormatInt(int64(f), 10))
+			} else {
+				out.WriteString(strconv.FormatFloat(f, 'g', -1, 64))
+			}
 		}
 	case bool:
 		out.WriteString(strconv.FormatBool(v))
@@ -230,22 +242,38 @@ func NewPins(upstream string, tools []*mcp.Tool, now time.Time) (*Pins, error) {
 	return p, nil
 }
 
-// Load reads a pin file.
+// Load reads a pin file strictly (rejecting duplicate/unknown keys and invalid
+// fingerprint formats).
 func Load(path string) (*Pins, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var p Pins
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
+	if err := strictjson.Decode(raw, &p); err != nil {
 		return nil, fmt.Errorf("pin file %s: %w", path, err)
 	}
 	if len(p.Tools) == 0 {
 		return nil, fmt.Errorf("pin file %s approves no tools", path)
 	}
+	for name, pin := range p.Tools {
+		if !validFingerprint(pin.Fingerprint) {
+			return nil, fmt.Errorf("pin file %s: tool %q has invalid SHA-256 fingerprint", path, name)
+		}
+	}
 	return &p, nil
+}
+
+func validFingerprint(fp string) bool {
+	if len(fp) != len("sha256:")+64 || fp[:len("sha256:")] != "sha256:" {
+		return false
+	}
+	for _, c := range fp[len("sha256:"):] {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 // Save writes a pin file.

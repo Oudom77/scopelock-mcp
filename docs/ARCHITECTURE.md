@@ -4,14 +4,17 @@
 
 | Component | Binary / package | Holds | Responsibility |
 |---|---|---|---|
-| Administrator tooling | `cmd/scopelock-admin` | Issuer **private** key | Generate keys/secrets, sign root capabilities, pin upstream tool contracts, revoke capabilities/sessions/contexts |
-| Gateway | `cmd/scopelock-gateway`, `internal/firewall` | Issuer **public** key, pins, revocation & session stores, credential broker | Authenticate sessions, resolve brokered grants, verify Biscuits, enforce argument firewall, check revocations & pins, rate-limit invalid loops, forward, audit |
+| Unified CLI launcher | `cmd/scopelock` | Orchestration only (strips sensitive env vars for OpenCode) | Auto-bootstrap, supervise backend/approval/gateway, launch OpenCode `--standalone`, plain-English logs & CLI missions |
+| Administrator tooling | `cmd/scopelock-admin` | Issuer **private** key | Generate keys/secrets, sign static root capabilities, pin upstream tool contracts, revoke capabilities/sessions/contexts |
+| Trusted Approval Console | `cmd/scopelock-approval`, `internal/approval` | Issuer **private** key, `approval.secret`, `gateway-approval.secret`, ceiling policy | Deterministically validate proposals against ceiling, authenticate human operator (single-use magic URL or 5-try PIN/secret), sign Biscuits, serve 1-click Mission Presets & plain-English timeline |
+| Gateway | `cmd/scopelock-gateway`, `internal/firewall` | Issuer **public** key, pins, revocation & session stores, credential broker, `gateway-approval.secret` | Authenticate sessions, resolve brokered grants, reuse active mission, forward step-up proposals, verify Biscuits & depth, enforce argument firewall, check revocations & pins, rate-limit, forward, audit |
 | Protected backend | `cmd/mock-tool-server`, `internal/mocktool` | Fixtures & independent exec log | Execute simulated tools (`scan_tcp`, `read_lab_artifact`), record correlated `X-ScopeLock-Request-ID` execution evidence |
-| Agent host | OpenCode v2.2.5 | Agent prompts & MCP client config | Run orchestrator and investigator subagents |
+| Agent host | OpenCode v2.2.5 | Agent prompts & MCP client config (`SCOPELOCK_ORCH_TOKEN` only) | Run orchestrator and investigator subagents |
 
 ### Internal Packages
 
-- `internal/policy`: Typed domain model (`Scope`, `Request`, `RoleOrchestrator`, `RoleWorker`, `ContextID`), `net/netip` CIDR containment, port and artifact ID validation. No cryptography.
+- `internal/approval`: Deterministic proposal & ceiling validation, immutable canonical scope hashing, single-use anti-replay grant issuance, Active Mission promotion with auto-revocation of superseded missions, loopback-protected operator UI & magic auto-login, and correlated plain-English activity timeline (`activity.go`).
+- `internal/policy`: Typed domain model (`Scope`, `Request`, `RoleOrchestrator`, `RoleWorker`, `ContextID`, `MaxDelegationDepth`), `net/netip` CIDR containment (including safe IPv4-mapped IPv6 normalization), port and artifact ID validation. No cryptography.
 - `internal/auth`: The **only** package importing `biscuit-go/v2`. Ed25519 key management, Biscuit issuance (`context`, `caller_role`, scope, audience, expiration), offline attenuation, protobuf wire pre-validation, panic-safe verification, Datalog resource bounds, and `RevocationIds()` extraction.
 - `internal/statefile`: Crash-safe stdlib atomic JSON persistence (`0600` temp file + `fsync` + `rename`) wrapped in a SHA-256 integrity envelope. Fails closed (`ErrCorrupt`) on tampering or truncation.
 - `internal/revocation`: Trusted fail-closed revocation store keyed by full/short Biscuit revocation IDs, session IDs, and context IDs. Auto-reloads on file change so `scopelock-admin revoke` takes effect without restarting the gateway.
@@ -61,12 +64,12 @@ ScopeLock avoids this by cleanly separating two concepts:
 
 | Endpoint | Tools | Purpose |
 |---|---|---|
-| `/orchestrator/mcp` | `get_task_capability`, `delegate_capability`, `inspect_capability` | Capability management. Protected by mandatory bearer auth (`secrets/orch.secret`). |
-| `/worker/mcp` | `scan_tcp`, `read_lab_artifact`, `inspect_capability` | Protected tools. Cannot access the root task capability or mint delegations. |
+| `/orchestrator/mcp` | `get_task_capability`, `request_approval`, `delegate_capability`, `inspect_capability` | Active mission lookup, dynamic step-up proposals, offline attenuation, and inspection. Protected by mandatory bearer auth (`secrets/orch.secret`). |
+| `/worker/mcp` | `scan_tcp`, `read_lab_artifact`, `inspect_capability` | Protected tools. Cannot access the root task capability, request approval, or mint delegations. |
 
 ### Mode 1: Brokered Zero-Credential Mode (Recommended, Threat Model A)
 - A trusted runtime/adapter authenticates each agent session with `X-ScopeLock-Session-Token: slsess_...`.
-- `delegate_capability` (with `target_session_id`) attenuates the root Biscuit into a `worker`-role child stored server-side in `internal/broker` and returns only a non-secret metadata view (`grant_id`, `scope`, `expires_at`, `delegation_depth`) — **zero raw tokens or bearer handles enter model context**.
+- `delegate_capability` attenuates the root Biscuit into a `worker`-role child stored server-side in `internal/broker` (minting a fresh child `worker_session_id` internally) and returns only a non-secret metadata view (`grant_id`, `worker_session_id`, `scope`, `expires_at`, `delegation_depth`) — **zero raw tokens or bearer handles enter model context**.
 - The worker invokes `scan_tcp` / `read_lab_artifact` with **no `capability` argument at all** (and optional `grant_id`).
 
 ### Mode 2: Legacy Bearer Handle / Raw Token Mode (Current OpenCode v2.2.5 static config)
@@ -87,7 +90,7 @@ For every `scan_tcp` or `read_lab_artifact` call on `/worker/mcp`, `internal/fir
 6. **Fail-closed cascading revocation check:** Checks every `RevocationId` in the verified Biscuit chain (root + all attenuation blocks) plus `SessionID` and `ContextID` against `internal/revocation` (`CAPABILITY_REVOKED`, or `REVOCATION_UNAVAILABLE` if state is missing/corrupted).
 7. **Tool-contract pin check:** Opens an authenticated MCP session to the upstream backend, runs `tools/list`, canonicalizes and SHA-256 hashes the advertised definition, and compares with `state/contracts.pinned.json` (`TOOL_CONTRACT_MISMATCH` or `UPSTREAM_UNAVAILABLE`).
 8. **Validated dispatch with correlated Request ID:** Forwards only the Go-validated struct values (never raw JSON) along with `X-ScopeLock-Request-ID`.
-9. **Typed upstream output validation:** Validates returned `StructuredContent` against strict Go structs (`UPSTREAM_ERROR`).
+9. **Typed upstream output validation:** Validates returned `StructuredContent` against strict Go structs (`UPSTREAM_RESULT_DENIED`).
 10. **Zero-secret audit & reply:** Emits a structured JSONL event (reporting `AUDIT_UNAVAILABLE` if disk write fails) and returns the JSON decision envelope.
 
 ---
@@ -97,7 +100,7 @@ For every `scan_tcp` or `read_lab_artifact` call on `/worker/mcp`, `internal/fir
 The mock backend (`cmd/mock-tool-server`) independently logs every executed tool invocation (both in memory for `GET /status` and optionally to `--exec-log` JSONL):
 
 ```json
-{"time":"2026-12-09T17:00:01Z","request_id":"ef3704acdb61a375","tool":"scan_tcp","args":{"target":"192.168.56.110","ports":[80,443]},"outcome":"ok","variant":"approved"}
+{"time":"2026-12-09T17:00:01Z","request_id":"ef3704acdb61a375","tool":"scan_tcp","args":{"target":"192.168.56.110","ports":[80,443]},"outcome":"executed","variant":"approved"}
 ```
 
 This allows experiments and tests to prove independently of gateway logs that:

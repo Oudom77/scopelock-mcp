@@ -10,11 +10,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+
+	"scopelock-mcp/internal/strictjson"
 )
 
-const currentVersion = 1
+const (
+	currentVersion = 1
+	maxStateBytes  = 10 << 20 // 10 MiB bound against huge/corrupted state files
+)
 
 // ErrCorrupt indicates a persisted state file failed structural or SHA-256
 // integrity verification. Callers must fail closed.
@@ -82,6 +88,12 @@ func WriteAtomic(path string, payload any) error {
 		return fmt.Errorf("statefile: rename: %w", err)
 	}
 	cleanup = false
+	// Best-effort directory fsync so crash/power-loss right after revocation
+	// cannot roll back the directory entry.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 	return nil
 }
 
@@ -89,12 +101,30 @@ func WriteAtomic(path string, payload any) error {
 // decodes the payload into dst. Returns os.ErrNotExist if path does not exist,
 // and wraps ErrCorrupt if the file is unreadable, malformed, or checksum-invalid.
 func ReadVerified(path string, dst any) error {
-	raw, err := os.ReadFile(path)
+	fi, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%w: state path is not a regular file", ErrCorrupt)
+	}
+	if fi.Size() > maxStateBytes {
+		return fmt.Errorf("%w: state file exceeds size bound", ErrCorrupt)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxStateBytes+1))
+	if err != nil {
+		return fmt.Errorf("%w: read error", ErrCorrupt)
+	}
+	if len(raw) > maxStateBytes {
+		return fmt.Errorf("%w: state file exceeds size bound", ErrCorrupt)
+	}
 	var env envelope
-	if err := json.Unmarshal(raw, &env); err != nil {
+	if err := strictjson.Decode(raw, &env); err != nil {
 		return fmt.Errorf("%w: invalid envelope JSON", ErrCorrupt)
 	}
 	if env.Version != currentVersion || len(env.Payload) == 0 {

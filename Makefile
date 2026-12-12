@@ -52,11 +52,11 @@ secrets/backend.secret: | build
 
 setup: build secrets/issuer.key secrets/backend.secret
 	go mod download
-	@$(MOCK) --listen 127.0.0.1:9000 --control-listen "" --secret-file secrets/backend.secret & echo $$! > .mock.pid; sleep 1; \
-	  $(ADMIN) pin --upstream http://127.0.0.1:9000/mcp --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json; rc=$$?; \
+	@$(MOCK) --listen 127.0.0.1:19000 --control-listen "" --secret-file secrets/backend.secret & echo $$! > .mock.pid; sleep 1; \
+	  $(ADMIN) pin --upstream http://127.0.0.1:19000/mcp --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json; rc=$$?; \
 	  kill `cat .mock.pid`; rm -f .mock.pid; exit $$rc
 	$(ADMIN) issue --key secrets/issuer.key --policy configs/root-policy.json --out state/task.cap
-	@echo "setup complete. Next: make run"
+	@echo "setup complete. Next: make up  (or: ./bin/scopelock opencode)"
 
 issue: build
 	$(ADMIN) issue --key secrets/issuer.key --policy configs/root-policy.json --out state/task.cap
@@ -102,4 +102,4 @@ docker-down:
 	docker compose down
 
 clean:
-	rm -rf $(BIN) state audit.log .mock.pid
+	rm -rf $(BIN) state audit.log .mock.pid .approval.pid

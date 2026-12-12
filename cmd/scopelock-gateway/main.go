@@ -176,6 +176,19 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approv
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
+		ticker := time.NewTicker(2 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				credBroker.PurgeExpired(5 * time.Minute)
+				_, _ = sessReg.PurgeExpired(10 * time.Minute)
+			}
+		}
+	}()
+	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

@@ -41,6 +41,9 @@ type Scope struct {
 	NotAfter    time.Time      `json:"not_after"`
 	ContextID   string         `json:"context_id,omitempty"`
 	AllowedRole string         `json:"allowed_role,omitempty"`
+	// MaxDelegationDepth, when non-nil, cryptographically bounds the number of
+	// Biscuit attenuation blocks allowed (0 = no delegation permitted).
+	MaxDelegationDepth *int `json:"max_delegation_depth,omitempty"`
 }
 
 // GrantsScan reports whether the scope includes the scan_tcp operation.
@@ -69,6 +72,13 @@ func (s Scope) Normalize() (Scope, error) {
 		ContextID:   s.ContextID,
 		AllowedRole: s.AllowedRole,
 	}
+	if s.MaxDelegationDepth != nil {
+		if *s.MaxDelegationDepth < 0 || *s.MaxDelegationDepth > 7 {
+			return Scope{}, errors.New("scope: max_delegation_depth must be between 0 and 7")
+		}
+		d := *s.MaxDelegationDepth
+		out.MaxDelegationDepth = &d
+	}
 	if out.ContextID != "" && !ValidIdentifier(out.ContextID) {
 		return Scope{}, errors.New("scope: invalid context id")
 	}
@@ -85,15 +95,12 @@ func (s Scope) Normalize() (Scope, error) {
 		return Scope{}, fmt.Errorf("scope: at most %d entries per list", MaxScopeEntries)
 	}
 	for _, p := range s.Networks {
-		if !p.IsValid() {
-			return Scope{}, errors.New("scope: invalid network prefix")
+		norm, err := normalizePrefix(p)
+		if err != nil {
+			return Scope{}, err
 		}
-		if p.Addr().Zone() != "" {
-			return Scope{}, errors.New("scope: zoned addresses are not supported")
-		}
-		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()).Masked()
-		if !slices.Contains(out.Networks, p) {
-			out.Networks = append(out.Networks, p)
+		if !slices.Contains(out.Networks, norm) {
+			out.Networks = append(out.Networks, norm)
 		}
 	}
 	sort.Slice(out.Networks, func(i, j int) bool { return out.Networks[i].String() < out.Networks[j].String() })
@@ -202,13 +209,34 @@ func ArtifactRequest(id string, now time.Time) Request {
 // succeeds exactly when the request target lies inside 192.168.56.0/24.
 // The facts are derived by the gateway from the real tool argument; the
 // client never supplies them.
-func ContainingPrefixes(p netip.Prefix) []netip.Prefix {
+func normalizePrefix(p netip.Prefix) (netip.Prefix, error) {
 	if !p.IsValid() {
+		return netip.Prefix{}, errors.New("scope: invalid network prefix")
+	}
+	if p.Addr().Zone() != "" {
+		return netip.Prefix{}, errors.New("scope: zoned addresses are not supported")
+	}
+	if p.Addr().Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, errors.New("scope: IPv4-mapped IPv6 prefix length must be >= 96")
+		}
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	p = p.Masked()
+	if !p.IsValid() {
+		return netip.Prefix{}, errors.New("scope: invalid network prefix")
+	}
+	return p, nil
+}
+
+func ContainingPrefixes(p netip.Prefix) []netip.Prefix {
+	norm, err := normalizePrefix(p)
+	if err != nil {
 		return nil
 	}
-	addr := p.Addr().Unmap()
-	out := make([]netip.Prefix, 0, p.Bits()+1)
-	for bits := p.Bits(); bits >= 0; bits-- {
+	addr := norm.Addr()
+	out := make([]netip.Prefix, 0, norm.Bits()+1)
+	for bits := norm.Bits(); bits >= 0; bits-- {
 		out = append(out, netip.PrefixFrom(addr, bits).Masked())
 	}
 	return out
@@ -232,10 +260,11 @@ func ParseTarget(s string) (netip.Addr, error) {
 // route), returning the masked prefix.
 func ParseNetwork(s string) (netip.Prefix, error) {
 	if p, err := netip.ParsePrefix(s); err == nil {
-		if p.Addr().Zone() != "" {
-			return netip.Prefix{}, errors.New("network must not carry an IPv6 zone")
+		norm, nerr := normalizePrefix(p)
+		if nerr != nil {
+			return netip.Prefix{}, errors.New("network must be a valid non-zoned CIDR prefix or IP address")
 		}
-		return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()).Masked(), nil
+		return norm, nil
 	}
 	addr, err := ParseTarget(s)
 	if err != nil {

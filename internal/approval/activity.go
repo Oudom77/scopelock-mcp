@@ -125,9 +125,13 @@ func summarizeEvent(ev audit.Event) string {
 		parts := []string{"request_approval"}
 		if targets != "[]" {
 			parts = append(parts, "targets="+targets)
+		} else if tc, ok := ev.Params["target_count"].(float64); ok && tc > 0 {
+			parts = append(parts, fmt.Sprintf("targets=%d", int(tc)))
 		}
 		if ports != "[]" {
 			parts = append(parts, "ports="+ports)
+		} else if pc, ok := ev.Params["port_count"].(float64); ok && pc > 0 {
+			parts = append(parts, fmt.Sprintf("ports=%d", int(pc)))
 		}
 		if arts != "[]" {
 			parts = append(parts, "artifacts="+arts)
@@ -138,6 +142,9 @@ func summarizeEvent(ev audit.Event) string {
 		ports := formatAnySlice(ev.Params["ports"])
 		if targets != "[]" || ports != "[]" {
 			return fmt.Sprintf("delegate_capability targets=%s ports=%s", targets, ports)
+		}
+		if tc, ok := ev.Params["target_count"].(float64); ok && tc > 0 {
+			return fmt.Sprintf("delegate_capability (%d targets)", int(tc))
 		}
 		return "delegate_capability"
 	case "get_task_capability":
@@ -182,6 +189,28 @@ func simplifyReason(ev audit.Event) string {
 		return "Denied by human operator"
 	case audit.ApprovalCeilingDenied:
 		return "Exceeds administrator maximum policy ceiling"
+	case audit.ApprovalExpired:
+		return "Approval request timed out before human decision"
+	case audit.ApprovalUnavailable:
+		return "Trusted approval console unavailable"
+	case audit.DelegationScopeViolation:
+		if strings.Contains(ev.Reason, "delegation_depth") {
+			return "Delegation blocked (exceeds approved max delegation depth)"
+		}
+		if strings.Contains(ev.Reason, "expiration") {
+			return "Delegation TTL exceeds parent capability expiration"
+		}
+		return "Delegation exceeds parent capability scope (cannot widen)"
+	case audit.TaskCapabilityMissing:
+		return "No active mission capability yet (step-up approval needed)"
+	case audit.UpstreamUnavailable:
+		return "Protected backend unreachable (failed closed)"
+	case audit.UpstreamResultDenied:
+		return "Backend returned invalid structured output (blocked)"
+	case audit.RevocationUnavailable:
+		return "Revocation store missing or corrupted (failed closed)"
+	case audit.UnknownTool:
+		return "Tool not exposed on this MCP endpoint"
 	case audit.SessionDenied:
 		return "Session not entitled to this capability grant"
 	case audit.RateLimited:

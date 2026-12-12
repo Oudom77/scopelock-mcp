@@ -6,12 +6,12 @@ Scope: a controlled university research prototype running on a single machine (l
 
 ## Two Threat Models
 
-| Threat Model | Trusted | Untrusted | Status in Milestone 1 |
+| Threat Model | Trusted | Untrusted | Current Status (Milestones 1–2) |
 |---|---|---|---|
-| **Threat Model A** (Untrusted LLM / Model Behavior) | Human administrator, ScopeLock gateway, trusted session/credential broker, revocation store, OpenCode host runtime & integration adapter, OS | LLM reasoning, agent-generated prompts/tool arguments, model output, upstream MCP definitions & tool results | **Implemented & verified** in Go core, broker, session/revocation stores, and integration tests |
-| **Threat Model B** (Compromised Agent Runtime / Shared OS Account) | Human administrator (separate boundary), isolated gateway & backend (separate container/network/OS account) | Compromised OpenCode process, malicious host plugin, arbitrary processes sharing the same OS user | **Partially mitigated only** (Docker internal network + separate `issuer.key` boundary). **Not fully resisted** when OpenCode holds both agent sessions in one process or runs under the same OS user |
+| **Threat Model A** (Untrusted LLM / Model Behavior) | Human administrator, `scopelock-approval`, `scopelock-gateway`, trusted session/credential broker, revocation store, OpenCode host runtime & integration adapter, OS | LLM reasoning, agent-generated prompts/tool arguments, model output, upstream MCP definitions & tool results | **Implemented & verified** across Go core, dynamic approval console, broker, session/revocation stores, and integration tests |
+| **Threat Model B** (Compromised Agent Runtime / Shared OS Account) | Human administrator (separate boundary), isolated approval/gateway/backend (separate container/network/OS account) | Compromised OpenCode process, malicious host plugin, arbitrary processes sharing the same OS user | **Partially mitigated:** out-of-process `scopelock-approval` keeps `issuer.key` and operator credentials out of OpenCode's environment & process, and loopback `Host` validation + PIN lockout defend against browser DNS rebinding/brute-force. **Not fully resisted** when all processes run locally under the same OS user (which can read `secrets/` on disk). |
 
-> **Honest boundary statement:** Separate MCP endpoints (`/orchestrator/mcp` vs `/worker/mcp`) and bearer secrets inside the same OpenCode process do **not** provide security against Threat Model B. If the OpenCode process itself is compromised, it can read any environment variable or secret held inside that process. Strong Threat Model B enforcement requires separate OS identities/containers per agent and an out-of-process authenticated approval boundary (planned for Milestone 2).
+> **Honest boundary statement:** Separate MCP endpoints (`/orchestrator/mcp` vs `/worker/mcp`) inside one OpenCode process do **not** resist Threat Model B, and running `./bin/scopelock up` locally under the same OS account as OpenCode does not isolate files on disk from a compromised OpenCode process. Full Threat Model B enforcement requires separate OS identities/containers per component.
 
 ---
 
@@ -19,7 +19,8 @@ Scope: a controlled university research prototype running on a single machine (l
 
 | Asset | Why it matters |
 |---|---|
-| Issuer private key (`secrets/issuer.key`) | Whoever holds it can mint arbitrary root capabilities. Never mounted in the gateway or exposed to agents. |
+| Issuer private key (`secrets/issuer.key`) | Whoever holds it can mint arbitrary root capabilities. Held ONLY by `scopelock-admin` and `scopelock-approval`—never by `scopelock-gateway` or OpenCode. |
+| Operator & gateway approval secrets (`secrets/approval.secret`, `secrets/gateway-approval.secret`) | Separate the gateway (submit/wait only) from the human operator (approve/edit/revoke). Session PIN is invalidated after 5 failed attempts; magic auto-login links are single-use with a 2-minute TTL and are redacted from disk logs. |
 | Protected tool execution | Guarded operations (`scan_tcp`, `read_lab_artifact`) must not execute outside approved scope. |
 | Root (task) capability | Full orchestrator authority for an authorization context (`ContextID`). |
 | Delegated capabilities & session tokens | Attenuated worker grants and `slsess_...` channel tokens (stored hashed as SHA-256 in the session registry). |
@@ -56,6 +57,8 @@ Scope: a controlled university research prototype running on a single machine (l
 | G10 | Protected calls are forwarded only if the upstream definition matches the SHA-256 pin; upstream structured output is strictly validated before returning to the caller | `TestToolContractIntegrity`, `TestUpstreamUnreachableFailsClosed`, `internal/backend` tests |
 | G11 | Audit logs contain no raw tokens, `cap_...` handles, `slsess_...` session tokens, or raw rejected inputs; audit persistence failures are reported honestly (`AUDIT_UNAVAILABLE`) | `TestAuditLogContainsNoSecrets`, `internal/audit` |
 | G12 | The gateway never possesses `secrets/issuer.key` | By construction (`firewall.Config` accepts only `ed25519.PublicKey`) |
+| G13 | Dynamic proposals are deterministically validated against the administrator ceiling; human edits/narrowing and `MaxDelegationDepth` (`allow_delegation=false`) are cryptographically enforced in Biscuit Block 0 | `TestNormalizeAndValidateAndCeilingEnforcement`, `TestApprovalHumanNarrowingAntiReplayAndVerification`, `TestDynamicApprovalWorkflowHumanNarrowingDenialAndRevocation`, `TestDelegationDepthEnforcement` |
+| G14 | Approved grants are single-use (anti-replay), gateway credentials cannot call operator approval endpoints, PIN login locks out after 5 failures, and superseded missions are automatically revoked | `TestHTTPAuthPlaneSeparationAndOperatorLogin`, `TestMagicLoginSingleUseAndDirectMissionPreset`, `TestMissionPresetZeroPopupStepUpAndSupersedeRevocation` |
 
 ---
 

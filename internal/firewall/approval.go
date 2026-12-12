@@ -80,18 +80,26 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 	}
 
 	// Attach authenticated session/context identity if present (never from agent args).
+	rateKey := callerRateKey(ctx, endpoint)
 	authSess, hasSession := callerSessionFromContext(ctx)
 	if hasSession {
 		if authSess.err != nil {
+			g.cfg.Limiter.RecordInvalid(rateKey)
 			deny(&ev, audit.SessionDenied, "caller session authentication failed")
 			return g.finish(ev, nil)
 		}
 		if authSess.session.Role != policy.RoleOrchestrator {
+			g.cfg.Limiter.RecordInvalid(rateKey)
 			deny(&ev, audit.SessionDenied, "only orchestrator sessions may request root approval")
 			return g.finish(ev, nil)
 		}
 		ev.SessionID = authSess.session.ID
 		ev.ContextID = authSess.session.ContextID
+	}
+	// Fail closed on revoked caller sessions/contexts or corrupted revocation
+	// state BEFORE submitting a proposal or bothering the human operator.
+	if !g.checkRevocation(&ev, nil) {
+		return g.finish(ev, nil)
 	}
 
 	propIn := approval.ProposalInput{
@@ -115,8 +123,10 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 		if errors.As(err, &apiErr) {
 			switch apiErr.Code {
 			case "APPROVAL_CEILING_EXCEEDED":
+				g.cfg.Limiter.RecordInvalid(rateKey)
 				deny(&ev, audit.ApprovalCeilingDenied, apiErr.Message)
 			case "INVALID_PROPOSAL":
+				g.cfg.Limiter.RecordInvalid(rateKey)
 				deny(&ev, audit.ToolArgumentDenied, apiErr.Message)
 			default:
 				deny(&ev, audit.ApprovalUnavailable, apiErr.Message)

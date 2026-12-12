@@ -46,14 +46,15 @@ func LoadCeiling(path string) (*Ceiling, error) {
 	if c.MaxTTL <= 0 {
 		c.MaxTTL = DefaultMaxGrantTTL
 	}
-	if c.MaxDelegationDepth <= 0 {
-		c.MaxDelegationDepth = 2
-	}
-	if c.MaxDelegationDepth > MaxDelegationDepthCap {
-		c.MaxDelegationDepth = MaxDelegationDepthCap
+	if c.MaxDelegationDepth == nil {
+		c.MaxDelegationDepth = IntPtr(2)
+	} else if *c.MaxDelegationDepth < 0 {
+		return nil, errors.New("approval: ceiling max_delegation_depth must be >= 0")
+	} else if *c.MaxDelegationDepth > MaxDelegationDepthCap {
+		c.MaxDelegationDepth = IntPtr(MaxDelegationDepthCap)
 	}
 	// Validate ceiling syntax using parsePolicyScope.
-	if _, err := parsePolicyScope(c.Networks, c.Ports, c.Artifacts, "", "", time.Now().Add(c.MaxTTL)); err != nil {
+	if _, err := parsePolicyScope(c.Networks, c.Ports, c.Artifacts, "", "", c.MaxDelegationDepth, time.Now().Add(c.MaxTTL)); err != nil {
 		return nil, fmt.Errorf("approval: invalid ceiling scope: %w", err)
 	}
 	return &c, nil
@@ -69,26 +70,30 @@ func (c *Ceiling) parsed() (policy.Scope, time.Duration, int, error) {
 	if maxTTL <= 0 {
 		maxTTL = DefaultMaxGrantTTL
 	}
-	maxDepth := c.MaxDelegationDepth
-	if maxDepth <= 0 {
-		maxDepth = 2
+	maxDepth := 2
+	if c.MaxDelegationDepth != nil {
+		if *c.MaxDelegationDepth < 0 {
+			return policy.Scope{}, 0, 0, errors.New("approval: ceiling max_delegation_depth must be >= 0")
+		}
+		maxDepth = *c.MaxDelegationDepth
 	}
 	if maxDepth > MaxDelegationDepthCap {
 		maxDepth = MaxDelegationDepthCap
 	}
-	sc, err := parsePolicyScope(c.Networks, c.Ports, c.Artifacts, "", "", time.Now().Add(maxTTL))
+	sc, err := parsePolicyScope(c.Networks, c.Ports, c.Artifacts, "", "", &maxDepth, time.Now().Add(maxTTL))
 	if err != nil {
 		return policy.Scope{}, 0, 0, fmt.Errorf("approval: invalid ceiling: %w", err)
 	}
 	return sc, maxTTL, maxDepth, nil
 }
 
-func parsePolicyScope(targets []string, ports []int, artifacts []string, contextID, allowedRole string, expiresAt time.Time) (policy.Scope, error) {
+func parsePolicyScope(targets []string, ports []int, artifacts []string, contextID, allowedRole string, maxDepth *int, expiresAt time.Time) (policy.Scope, error) {
 	sc := policy.Scope{
-		Artifacts:   artifacts,
-		NotAfter:    expiresAt,
-		ContextID:   contextID,
-		AllowedRole: allowedRole,
+		Artifacts:          artifacts,
+		NotAfter:           expiresAt,
+		ContextID:          contextID,
+		AllowedRole:        allowedRole,
+		MaxDelegationDepth: maxDepth,
 	}
 	for _, t := range targets {
 		p, err := policy.ParseNetwork(t)
@@ -119,16 +124,18 @@ func NormalizeAndValidate(targets []string, ports []int, artifacts []string, ttl
 		return CanonicalScope{}, err
 	}
 
+	minSec := int64(MinGrantTTL / time.Second)
+	maxSec := int64(maxTTL / time.Second)
 	if ttlSeconds == 0 {
-		ttlSeconds = int(minDuration(10*time.Minute, maxTTL).Seconds())
+		ttlSeconds = int(minDuration(10*time.Minute, maxTTL) / time.Second)
+	}
+	if int64(ttlSeconds) < minSec {
+		return CanonicalScope{}, fmt.Errorf("%w: ttl_seconds must be at least %d", ErrInvalidProposal, minSec)
+	}
+	if int64(ttlSeconds) > maxSec {
+		return CanonicalScope{}, fmt.Errorf("%w: requested ttl %ds exceeds administrator maximum %ds", ErrExceedsCeiling, ttlSeconds, maxSec)
 	}
 	ttl := time.Duration(ttlSeconds) * time.Second
-	if ttl < MinGrantTTL {
-		return CanonicalScope{}, fmt.Errorf("%w: ttl_seconds must be at least %d", ErrInvalidProposal, int(MinGrantTTL.Seconds()))
-	}
-	if ttl > maxTTL {
-		return CanonicalScope{}, fmt.Errorf("%w: requested ttl %ds exceeds administrator maximum %ds", ErrExceedsCeiling, ttlSeconds, int(maxTTL.Seconds()))
-	}
 
 	if !allowDelegation {
 		maxDepth = 0
@@ -141,7 +148,7 @@ func NormalizeAndValidate(targets []string, ports []int, artifacts []string, ttl
 		}
 	}
 
-	parsed, err := parsePolicyScope(targets, ports, artifacts, "", "", time.Now().Add(ttl))
+	parsed, err := parsePolicyScope(targets, ports, artifacts, "", "", &maxDepth, time.Now().Add(ttl))
 	if err != nil {
 		return CanonicalScope{}, fmt.Errorf("%w: %v", ErrInvalidProposal, err)
 	}

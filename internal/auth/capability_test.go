@@ -639,3 +639,56 @@ func TestContextAndRoleBindingAcrossDelegationChain(t *testing.T) {
 		t.Fatalf("spoofed caller_role fact bypassed child role check: %v", err)
 	}
 }
+
+func TestDelegationDepthEnforcementAndZeroTimestampRejection(t *testing.T) {
+	f := newFixture(t)
+
+	// 1. MaxDelegationDepth = 0 (allow_delegation = false): root works, child MUST be rejected!
+	d0 := 0
+	s0 := rootScope(f.now)
+	s0.MaxDelegationDepth = &d0
+	root0, err := Issue(f.priv, testAudience, s0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := scan("192.168.56.110", f.now, 80)
+	if _, err := f.v.Authorize(root0, req); err != nil {
+		t.Fatalf("root with max_depth=0 should work directly: %v", err)
+	}
+	if _, err := f.v.ValidateSubset(root0, childScope(f.now), f.now); KindOf(err) != KindScope {
+		t.Fatalf("ValidateSubset must reject delegation on max_depth=0 root, got %v", err)
+	}
+	// Even offline attenuation MUST be rejected by Biscuit Datalog delegation_depth check!
+	offlineChild := mustAttenuate(t, root0, childScope(f.now))
+	if _, err := f.v.Authorize(offlineChild, req); KindOf(err) != KindScope {
+		t.Fatalf("offline child of max_depth=0 root MUST be rejected, got %v", err)
+	}
+
+	// 2. MaxDelegationDepth = 1: depth 1 works, depth 2 MUST be rejected!
+	d1 := 1
+	s1 := rootScope(f.now)
+	s1.MaxDelegationDepth = &d1
+	root1, err := Issue(f.priv, testAudience, s1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child1 := mustAttenuate(t, root1, childScope(f.now))
+	if _, err := f.v.Authorize(child1, req); err != nil {
+		t.Fatalf("depth 1 child should be allowed for max_depth=1: %v", err)
+	}
+	child2 := mustAttenuate(t, child1, childScope(f.now))
+	if _, err := f.v.Authorize(child2, req); KindOf(err) != KindScope {
+		t.Fatalf("depth 2 grandchild MUST be rejected for max_depth=1, got %v", err)
+	}
+
+	// 3. Zero timestamp MUST be rejected (never bypasses expiration checks!).
+	zeroReq := req
+	zeroReq.Now = time.Time{}
+	if _, err := f.v.Authorize(root1, zeroReq); KindOf(err) != KindInvalid {
+		t.Fatalf("expected KindInvalid on zero req.Now, got %v", err)
+	}
+	// 4. Padding-only base64 Decode("====") MUST return KindInvalid.
+	if _, err := Decode("===="); KindOf(err) != KindInvalid {
+		t.Fatalf("expected KindInvalid on padding-only Decode, got %v", err)
+	}
+}

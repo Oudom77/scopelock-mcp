@@ -51,8 +51,11 @@ type Ceiling struct {
 	Artifacts          []string      `json:"artifacts"`
 	MaxTTL             time.Duration `json:"-"`
 	MaxTTLString       string        `json:"ttl,omitempty"`
-	MaxDelegationDepth int           `json:"max_delegation_depth,omitempty"`
+	MaxDelegationDepth *int          `json:"max_delegation_depth,omitempty"`
 }
+
+// IntPtr returns a pointer to v (helper for Ceiling/Scope literals).
+func IntPtr(v int) *int { return &v }
 
 // CanonicalScope is the normalized, validated, immutable scope representation
 // used for both proposed and human-approved grants.
@@ -67,9 +70,13 @@ type CanonicalScope struct {
 }
 
 // ToPolicyScope converts a CanonicalScope into a policy.Scope suitable for
-// Biscuit issuance.
+// Biscuit issuance, cryptographically carrying the delegation depth bound.
 func (c CanonicalScope) ToPolicyScope(contextID, allowedRole string, expiresAt time.Time) (policy.Scope, error) {
-	return parsePolicyScope(c.Targets, c.Ports, c.ArtifactIDs, contextID, allowedRole, expiresAt)
+	depth := c.MaxDelegationDepth
+	if !c.AllowDelegation {
+		depth = 0
+	}
+	return parsePolicyScope(c.Targets, c.Ports, c.ArtifactIDs, contextID, allowedRole, &depth, expiresAt)
 }
 
 // ProposalInput is the untrusted structured proposal submitted by the

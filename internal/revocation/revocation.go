@@ -88,9 +88,6 @@ func (s *Store) reloadLocked() error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	if !s.modTime.IsZero() && fi.ModTime().Equal(s.modTime) && fi.Size() == s.size {
-		return nil
-	}
 	var loaded diskState
 	if err := statefile.ReadVerified(s.path, &loaded); err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -191,6 +188,17 @@ func (s *Store) RevokeContext(contextID, reason string) error {
 // revocation file is missing or corrupted, Check fails closed by returning
 // ErrUnavailable.
 func (s *Store) Check(revocationIDs []string, sessionID, contextID string) (revoked bool, entry Entry, err error) {
+	var sids []string
+	if sessionID != "" {
+		sids = []string{sessionID}
+	}
+	return s.CheckChain(revocationIDs, sids, contextID)
+}
+
+// CheckChain verifies that none of the Biscuit revocation IDs, none of the
+// session IDs in the caller's ancestor chain (leaf -> parent -> root), nor the
+// contextID have been revoked. Fails closed with ErrUnavailable on store error.
+func (s *Store) CheckChain(revocationIDs, sessionIDs []string, contextID string) (revoked bool, entry Entry, err error) {
 	if s == nil {
 		return false, Entry{}, ErrUnavailable
 	}
@@ -204,8 +212,11 @@ func (s *Store) Check(revocationIDs []string, sessionID, contextID string) (revo
 			return true, e, nil
 		}
 	}
-	if sessionID != "" {
-		if e, ok := s.state.Sessions[sessionID]; ok {
+	for _, sid := range sessionIDs {
+		if sid == "" {
+			continue
+		}
+		if e, ok := s.state.Sessions[sid]; ok {
 			return true, e, nil
 		}
 	}

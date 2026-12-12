@@ -276,6 +276,31 @@ func (r *Registry) Get(sessionID string) (Session, error) {
 	return s, r.activeChainLocked(s, r.now().UTC())
 }
 
+// SessionChain returns [sessionID, parentID, ..., rootID] for sessionID so
+// external revocation checks cascade from revoked parent sessions to children.
+func (r *Registry) SessionChain(sessionID string) ([]string, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	s, ok := r.sessions[sessionID]
+	if !ok {
+		return nil, ErrUnknownSession
+	}
+	chain := make([]string, 0, 4)
+	cur := s
+	for depth := 0; depth < 16; depth++ {
+		chain = append(chain, cur.ID)
+		if cur.ParentSessionID == "" {
+			return chain, nil
+		}
+		p, ok := r.sessions[cur.ParentSessionID]
+		if !ok {
+			return nil, ErrUnknownSession
+		}
+		cur = p
+	}
+	return nil, ErrUnknownSession
+}
+
 func (r *Registry) activeChainLocked(s Session, now time.Time) error {
 	cur := s
 	for depth := 0; depth < 16; depth++ {
