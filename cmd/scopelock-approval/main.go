@@ -51,17 +51,19 @@ func main() {
 	audience := flag.String("audience", env("SCOPELOCK_AUDIENCE", "scopelock-lab-gateway"), "Biscuit audience to issue capabilities for")
 	stateFile := flag.String("state", env("SCOPELOCK_APPROVAL_STATE", "state/proposals.json"), "atomic SHA-256-verified proposal log file")
 	revFile := flag.String("revocations", env("SCOPELOCK_REVOCATIONS_FILE", "state/revoked.json"), "shared fail-closed revocation store for one-click revoke")
+	auditLog := flag.String("audit-log", env("SCOPELOCK_AUDIT_LOG", "audit.log"), "gateway JSONL audit log for plain-English live activity timeline")
+	execLog := flag.String("exec-log", env("SCOPELOCK_EXEC_LOG", "state/backend-exec.jsonl"), "independent backend execution JSONL log for timeline correlation")
 	gatewaySecretFile := flag.String("gateway-secret-file", env("SCOPELOCK_GATEWAY_APPROVAL_SECRET_FILE", "secrets/gateway-approval.secret"), "bearer secret shared ONLY with scopelock-gateway")
 	operatorSecretFile := flag.String("operator-secret-file", env("SCOPELOCK_APPROVAL_SECRET_FILE", "secrets/approval.secret"), "out-of-band human operator approval secret")
-	openBrowser := flag.Bool("open-browser", false, "attempt to open the local approval URL automatically when a new proposal arrives")
+	openBrowser := flag.Bool("open-browser", false, "automatically open the one-time unlocked Mission Control dashboard in the browser")
 	flag.Parse()
 
-	if err := run(*listen, *keyFile, *ceilingFile, *audience, *stateFile, *revFile, *gatewaySecretFile, *operatorSecretFile, *openBrowser); err != nil {
+	if err := run(*listen, *keyFile, *ceilingFile, *audience, *stateFile, *revFile, *auditLog, *execLog, *gatewaySecretFile, *operatorSecretFile, *openBrowser); err != nil {
 		log.Fatalf("scopelock-approval: %v", err)
 	}
 }
 
-func run(listen, keyFile, ceilingFile, audience, statePath, revPath, gatewaySecretFile, operatorSecretFile string, openBrowser bool) error {
+func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile string, openBrowser bool) error {
 	priv, err := auth.LoadPrivateKey(keyFile)
 	if err != nil {
 		return fmt.Errorf("issuer private key: %w", err)
@@ -132,6 +134,8 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, gatewaySecr
 		GatewaySecret:  gwSecret,
 		OperatorSecret: opSecret,
 		OperatorPIN:    pin,
+		AuditLogPath:   auditLog,
+		ExecLogPath:    execLog,
 	})
 	if err != nil {
 		return err
@@ -153,9 +157,16 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, gatewaySecr
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}()
 
+	magicURL := srv.MagicLoginURL()
 	log.Printf("scopelock-approval listening on %s", baseURL)
-	log.Printf("  Operator PIN (this session only, NEVER give to OpenCode): %s", pin)
-	log.Printf("  Open in browser: %s", baseURL)
+	log.Printf("  One-Click Auto-Login URL (single-use, no PIN needed): %s", magicURL)
+	log.Printf("  Fallback Operator PIN (human only, NEVER give to OpenCode): %s", pin)
+	if openBrowser {
+		go func() {
+			time.Sleep(350 * time.Millisecond)
+			tryOpenBrowser(magicURL)
+		}()
+	}
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

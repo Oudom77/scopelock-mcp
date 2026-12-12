@@ -140,6 +140,44 @@ func (c *Client) WaitAndConsume(ctx context.Context, proposalID string) (WaitRes
 	return out, nil
 }
 
+// ActiveMissionResponse is returned by GET /api/v1/active-mission.
+type ActiveMissionResponse struct {
+	Active bool         `json:"active"`
+	Grant  *IssuedGrant `json:"grant,omitempty"`
+}
+
+// ActiveMission fetches the currently active human-approved mission Biscuit
+// from the trusted approval server, if one is active and not revoked/expired.
+func (c *Client) ActiveMission(ctx context.Context) (*IssuedGrant, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/v1/active-mission", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.GatewaySecret)
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, parseAPIError(resp.StatusCode, raw)
+	}
+	var out ActiveMissionResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("approval client: decode active mission: %w", err)
+	}
+	if !out.Active || out.Grant == nil {
+		return nil, nil
+	}
+	return out.Grant, nil
+}
+
 func parseAPIError(status int, raw []byte) error {
 	var ae apiErrorResponse
 	if err := json.Unmarshal(raw, &ae); err == nil && ae.Error != "" {

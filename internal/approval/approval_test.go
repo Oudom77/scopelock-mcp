@@ -346,3 +346,92 @@ func TestHTTPAuthPlaneSeparationAndOperatorLogin(t *testing.T) {
 		t.Fatalf("unexpected wait response: %+v", waitResp)
 	}
 }
+
+func TestMagicLoginSingleUseAndDirectMissionPreset(t *testing.T) {
+	_, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	rev, err := revocation.New(filepath.Join(dir, "revoked.json"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceConfig{
+		IssuerKey:  priv,
+		Audience:   "scopelock-lab-gateway",
+		Ceiling:    testCeiling(),
+		Revocation: rev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwSec := strings.Repeat("c", 64)
+	opSec := strings.Repeat("d", 64)
+	srv, err := NewHTTPServer(ServerConfig{
+		Service:        svc,
+		GatewaySecret:  gwSec,
+		OperatorSecret: opSec,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	magicPath := strings.TrimPrefix(srv.MagicLoginURL(), "http://127.0.0.1:8095")
+	noRedir := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	// 1. First visit to magic URL succeeds and issues HttpOnly SameSite=Strict cookie.
+	r1, err := noRedir.Get(ts.URL + magicPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1.Body.Close()
+	if r1.StatusCode != http.StatusSeeOther || r1.Header.Get("Location") != "/" || len(r1.Cookies()) == 0 {
+		t.Fatalf("expected magic login redirect to / with cookie, got status=%d loc=%q cookies=%d", r1.StatusCode, r1.Header.Get("Location"), len(r1.Cookies()))
+	}
+	cookie := r1.Cookies()[0]
+
+	// 2. Replaying the same magic URL MUST fail (single-use!).
+	r2, err := noRedir.Get(ts.URL + magicPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if r2.StatusCode != http.StatusSeeOther || !strings.HasPrefix(r2.Header.Get("Location"), "/login") {
+		t.Fatalf("expected magic link replay to redirect to /login, got status=%d loc=%q", r2.StatusCode, r2.Header.Get("Location"))
+	}
+
+	// 3. Operator activates a 1-click Mission Preset using cookie -> gateway fetches ActiveMission cleanly.
+	mBody := `{"label":"Web Triage","targets":["192.168.56.0/24"],"ports":[80,443],"ttl_seconds":600}`
+	mReq, _ := http.NewRequest("POST", ts.URL+"/operator/mission", strings.NewReader(mBody))
+	mReq.Header.Set("Content-Type", "application/json")
+	mReq.AddCookie(cookie)
+	mResp, err := http.DefaultClient.Do(mReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mResp.Body.Close()
+	if mResp.StatusCode != http.StatusOK {
+		t.Fatalf("mission preset activation returned %d, want 200", mResp.StatusCode)
+	}
+
+	client, err := NewClient(ts.URL, gwSec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := client.ActiveMission(context.Background())
+	if err != nil || active == nil || active.CapabilityID == "" {
+		t.Fatalf("expected active mission from gateway client, got err=%v active=%+v", err, active)
+	}
+
+	// 4. Revoking the mission clears ActiveMission immediately.
+	if err := svc.RevokeCapability(active.CapabilityID, active.ContextID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := client.ActiveMission(context.Background())
+	if err != nil || after != nil {
+		t.Fatalf("expected nil active mission after revoke, got err=%v active=%+v", err, after)
+	}
+}

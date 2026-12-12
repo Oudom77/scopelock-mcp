@@ -29,6 +29,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"scopelock-mcp/internal/approval"
 )
 
 const (
@@ -38,7 +40,10 @@ const (
 	defaultApprovalAddr = "127.0.0.1:8095"
 )
 
-var pinRegexp = regexp.MustCompile(`Operator PIN[^:]*:\s*([0-9]{6,12})`)
+var (
+	pinRegexp      = regexp.MustCompile(`Operator PIN[^:]*:\s*([0-9]{6,12})`)
+	magicURLRegexp = regexp.MustCompile(`Auto-Login URL[^:]*:\s*(http://\S+)`)
+)
 
 func main() {
 	if len(os.Args) < 2 {
@@ -55,6 +60,8 @@ func main() {
 		err = cmdOpenCode(args)
 	case "status":
 		err = cmdStatus()
+	case "logs":
+		err = cmdLogs(args)
 	case "demo":
 		err = runSibling("scopelock-demo", args)
 	case "revoke":
@@ -91,6 +98,10 @@ Usage:
 
   scopelock status
       Check health of the running backend, approval console, and gateway.
+
+  scopelock logs [-n 20]
+      Show the plain-English live activity timeline correlating gateway
+      decisions with independent backend execution records.
 
   scopelock demo
       Run the 18-step deterministic end-to-end security demonstration.
@@ -186,6 +197,7 @@ func ensureBootstrapped() error {
 type stack struct {
 	procs       []*exec.Cmd
 	operatorPIN string
+	magicURL    string
 	dynamicMode bool
 	logFiles    []*os.File
 }
@@ -302,6 +314,8 @@ func startStack(staticMode, openBrowser, quiet bool) (*stack, error) {
 			"--ceiling", "configs/root-policy.json",
 			"--state", "state/proposals.json",
 			"--revocations", "state/revoked.json",
+			"--audit-log", "audit.log",
+			"--exec-log", "state/backend-exec.jsonl",
 		}
 		if openBrowser {
 			appArgs = append(appArgs, "--open-browser")
@@ -312,6 +326,7 @@ func startStack(staticMode, openBrowser, quiet bool) (*stack, error) {
 		appCmd.Stderr = pw
 
 		pinCh := make(chan string, 1)
+		magicCh := make(chan string, 1)
 		go func() {
 			sc := bufio.NewScanner(pr)
 			for sc.Scan() {
@@ -325,6 +340,12 @@ func startStack(staticMode, openBrowser, quiet bool) (*stack, error) {
 						strings.Contains(line, "Review:") ||
 						strings.Contains(line, "========") {
 						fmt.Println(line)
+					}
+				}
+				if m := magicURLRegexp.FindStringSubmatch(line); len(m) == 2 {
+					select {
+					case magicCh <- m[1]:
+					default:
 					}
 				}
 				if m := pinRegexp.FindStringSubmatch(line); len(m) == 2 {
@@ -346,8 +367,12 @@ func startStack(staticMode, openBrowser, quiet bool) (*stack, error) {
 			return fail(fmt.Errorf("scopelock-approval did not become ready (see state/logs/scopelock-approval.log): %w", err))
 		}
 		select {
+		case st.magicURL = <-magicCh:
+		case <-time.After(1 * time.Second):
+		}
+		select {
 		case st.operatorPIN = <-pinCh:
-		case <-time.After(2 * time.Second):
+		case <-time.After(1 * time.Second):
 		}
 
 		gwArgs = append(gwArgs,
@@ -385,9 +410,14 @@ func printBanner(st *stack) {
 	fmt.Printf("  ScopeLock MCP is running — %s\n", mode)
 	fmt.Println("================================================================")
 	if st.dynamicMode {
-		fmt.Printf("  Approval Console : http://%s\n", defaultApprovalAddr)
+		if st.magicURL != "" {
+			fmt.Printf("  Mission Control  : %s\n", st.magicURL)
+			fmt.Println("                     (auto-opens unlocked — no PIN needed!)")
+		} else {
+			fmt.Printf("  Mission Control  : http://%s\n", defaultApprovalAddr)
+		}
 		if st.operatorPIN != "" {
-			fmt.Printf("  Operator PIN     : %s   (human only — NEVER give to AI)\n", st.operatorPIN)
+			fmt.Printf("  Fallback PIN     : %s   (human only — NEVER give to AI)\n", st.operatorPIN)
 		}
 	}
 	fmt.Printf("  MCP Gateway      : http://%s\n", defaultGatewayAddr)
@@ -444,9 +474,13 @@ func cmdOpenCode(args []string) error {
 			fmt.Println("\n[scopelock] Stopping managed ScopeLock services...")
 			managed.stop()
 		}()
-		fmt.Printf("\n  Approval Console : http://%s\n", defaultApprovalAddr)
+		if st.magicURL != "" {
+			fmt.Printf("\n  Mission Control  : %s  (opening unlocked — no PIN needed!)\n", st.magicURL)
+		} else {
+			fmt.Printf("\n  Mission Control  : http://%s\n", defaultApprovalAddr)
+		}
 		if st.operatorPIN != "" {
-			fmt.Printf("  Operator PIN     : %s   (unlock in browser before approving)\n\n", st.operatorPIN)
+			fmt.Printf("  Fallback PIN     : %s\n\n", st.operatorPIN)
 		}
 	}
 
@@ -527,6 +561,34 @@ func cmdStatus() error {
 		fmt.Printf("  %-22s UP   (http://%s/mcp, auth-protected)\n", "Protected Backend", defaultBackendAddr)
 	} else {
 		fmt.Printf("  %-22s DOWN (http://%s/mcp)\n", "Protected Backend", defaultBackendAddr)
+	}
+	return nil
+}
+
+func cmdLogs(args []string) error {
+	fs := flag.NewFlagSet("logs", flag.ExitOnError)
+	n := fs.Int("n", 15, "number of recent events to show")
+	auditPath := fs.String("audit-log", "audit.log", "gateway audit log path")
+	execPath := fs.String("exec-log", "state/backend-exec.jsonl", "independent backend execution log path")
+	_ = fs.Parse(args)
+
+	items := approval.LoadCorrelatedActivity(*auditPath, *execPath, *n)
+	if len(items) == 0 {
+		fmt.Println("No ScopeLock activity recorded yet.")
+		return nil
+	}
+	fmt.Printf("%-10s %-7s %-44s %-16s %s\n", "TIME", "RESULT", "ACTION", "BACKEND", "PLAIN-ENGLISH REASON")
+	fmt.Println(strings.Repeat("-", 112))
+	for _, it := range items {
+		badge := "ALLOW"
+		if it.Decision != "ALLOW" {
+			badge = "DENY "
+		}
+		summary := it.Summary
+		if len(summary) > 43 {
+			summary = summary[:40] + "..."
+		}
+		fmt.Printf("%-10s %-7s %-44s %-16s %s\n", it.Time, badge, summary, it.BackendStatus, it.PlainReason)
 	}
 	return nil
 }

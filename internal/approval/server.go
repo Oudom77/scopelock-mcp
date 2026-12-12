@@ -39,6 +39,11 @@ type ServerConfig struct {
 	// OperatorPIN is an optional shorter out-of-band passcode printed only in
 	// the approval terminal so a human can sign in conveniently.
 	OperatorPIN string
+	// AuditLogPath and ExecLogPath optionally point to the gateway audit log
+	// and independent backend execution log so the Mission Control dashboard
+	// renders a live plain-English correlated activity timeline.
+	AuditLogPath string
+	ExecLogPath  string
 }
 
 // HTTPServer exposes the gateway proposal API and the human operator approval UI.
@@ -48,9 +53,12 @@ type HTTPServer struct {
 	gatewaySecret  string
 	operatorSecret string
 	operatorPIN    string
+	auditLogPath   string
+	execLogPath    string
 
-	mu       sync.Mutex
-	sessions map[string]time.Time
+	mu         sync.Mutex
+	sessions   map[string]time.Time
+	magicToken string
 }
 
 // NewHTTPServer validates cfg and constructs the approval HTTP server.
@@ -69,14 +77,34 @@ func NewHTTPServer(cfg ServerConfig) (*HTTPServer, error) {
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:8095"
 	}
+	var mb [32]byte
+	if _, err := rand.Read(mb[:]); err != nil {
+		return nil, err
+	}
 	return &HTTPServer{
 		svc:            cfg.Service,
 		baseURL:        baseURL,
 		gatewaySecret:  strings.TrimSpace(cfg.GatewaySecret),
 		operatorSecret: strings.TrimSpace(cfg.OperatorSecret),
 		operatorPIN:    strings.TrimSpace(cfg.OperatorPIN),
+		auditLogPath:   strings.TrimSpace(cfg.AuditLogPath),
+		execLogPath:    strings.TrimSpace(cfg.ExecLogPath),
 		sessions:       map[string]time.Time{},
+		magicToken:     hex.EncodeToString(mb[:]),
 	}, nil
+}
+
+// MagicLoginURL returns a single-use out-of-band auto-login URL that opens
+// the unlocked Mission Control dashboard without requiring manual PIN entry.
+// The token is consumed immediately on first use and stripped via redirect.
+func (s *HTTPServer) MagicLoginURL() string {
+	s.mu.Lock()
+	tok := s.magicToken
+	s.mu.Unlock()
+	if tok == "" {
+		return s.baseURL + "/"
+	}
+	return s.baseURL + "/auth?token=" + tok
 }
 
 // Handler returns the http.Handler with strict CSRF/origin protection,
@@ -90,11 +118,13 @@ func (s *HTTPServer) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 
-	// Gateway-only API (submit & wait/consume). Cannot approve or revoke.
+	// Gateway-only API (submit, wait/consume, active mission). Cannot approve or revoke.
 	mux.Handle("POST /api/v1/proposals", s.requireGateway(http.HandlerFunc(s.handleSubmit)))
 	mux.Handle("POST /api/v1/proposals/{id}/wait", s.requireGateway(http.HandlerFunc(s.handleWait)))
+	mux.Handle("GET /api/v1/active-mission", s.requireGateway(http.HandlerFunc(s.handleActiveMission)))
 
-	// Human operator login & UI.
+	// Human operator login, one-time magic auto-login, & Mission Control UI.
+	mux.HandleFunc("GET /auth", s.handleMagicAuth)
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("POST /login", s.handleLoginSubmit)
 	mux.HandleFunc("POST /logout", s.handleLogout)
@@ -102,6 +132,8 @@ func (s *HTTPServer) Handler() http.Handler {
 
 	// Human operator JSON endpoints (authenticated via session cookie OR Bearer OperatorSecret).
 	mux.Handle("GET /operator/proposals", s.requireOperator(http.HandlerFunc(s.handleOperatorList)))
+	mux.Handle("GET /operator/activity", s.requireOperator(http.HandlerFunc(s.handleOperatorActivity)))
+	mux.Handle("POST /operator/mission", s.requireOperator(http.HandlerFunc(s.handleOperatorMission)))
 	mux.Handle("POST /operator/decide", s.requireOperator(http.HandlerFunc(s.handleOperatorDecide)))
 	mux.Handle("POST /operator/revoke", s.requireOperator(http.HandlerFunc(s.handleOperatorRevoke)))
 
@@ -256,15 +288,78 @@ func (s *HTTPServer) handleWait(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *HTTPServer) handleActiveMission(w http.ResponseWriter, r *http.Request) {
+	grant, ok := s.svc.ActiveMission()
+	if !ok {
+		writeJSON(w, http.StatusOK, ActiveMissionResponse{Active: false})
+		return
+	}
+	writeJSON(w, http.StatusOK, ActiveMissionResponse{Active: true, Grant: &grant})
+}
+
+func (s *HTTPServer) handleMagicAuth(w http.ResponseWriter, r *http.Request) {
+	tok := strings.TrimSpace(r.URL.Query().Get("token"))
+	if tok == "" {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	s.mu.Lock()
+	valid := s.magicToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.magicToken)) == 1
+	if valid {
+		// Single-use: consume immediately so browser history / replay cannot reuse it.
+		s.magicToken = ""
+	}
+	s.mu.Unlock()
+	if !valid {
+		http.Redirect(w, r, "/login?err=magic+link+already+used+or+invalid", http.StatusSeeOther)
+		return
+	}
+	if err := s.setOperatorSessionCookie(w); err != nil {
+		http.Error(w, "session error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *HTTPServer) setOperatorSessionCookie(w http.ResponseWriter) error {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	sid := hex.EncodeToString(b[:])
+	s.mu.Lock()
+	s.sessions[sid] = time.Now().Add(8 * time.Hour)
+	s.mu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     operatorCookieName,
+		Value:    sid,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   8 * 3600,
+	})
+	return nil
+}
+
+type operatorMissionView struct {
+	Active           bool           `json:"active"`
+	CapabilityID     string         `json:"capability_id,omitempty"`
+	ContextID        string         `json:"context_id,omitempty"`
+	Scope            CanonicalScope `json:"scope,omitempty"`
+	RemainingSeconds int            `json:"remaining_seconds,omitempty"`
+}
+
+type operatorListResponse struct {
+	Ceiling       *Ceiling               `json:"ceiling,omitempty"`
+	ActiveMission operatorMissionView    `json:"active_mission"`
+	Proposals     []operatorProposalView `json:"proposals"`
+}
+
 type operatorProposalView struct {
 	Proposal
 	Revoked          bool `json:"revoked"`
 	RemainingSeconds int  `json:"remaining_seconds"`
-}
-
-type operatorListResponse struct {
-	Ceiling   *Ceiling               `json:"ceiling,omitempty"`
-	Proposals []operatorProposalView `json:"proposals"`
 }
 
 func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) {
@@ -284,10 +379,61 @@ func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) 
 			RemainingSeconds: rem,
 		})
 	}
+	var mv operatorMissionView
+	if am, ok := s.svc.ActiveMission(); ok {
+		rem := int(am.ExpiresAt.Sub(now).Seconds())
+		if rem < 0 {
+			rem = 0
+		}
+		mv = operatorMissionView{
+			Active:           true,
+			CapabilityID:     am.CapabilityID,
+			ContextID:        am.ContextID,
+			Scope:            am.ApprovedScope,
+			RemainingSeconds: rem,
+		}
+	}
 	writeJSON(w, http.StatusOK, operatorListResponse{
-		Ceiling:   s.svc.Ceiling(),
-		Proposals: views,
+		Ceiling:       s.svc.Ceiling(),
+		ActiveMission: mv,
+		Proposals:     views,
 	})
+}
+
+func (s *HTTPServer) handleOperatorActivity(w http.ResponseWriter, r *http.Request) {
+	items := LoadCorrelatedActivity(s.auditLogPath, s.execLogPath, 25)
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+type missionRequest struct {
+	Label       string   `json:"label,omitempty"`
+	Targets     []string `json:"targets,omitempty"`
+	Ports       []int    `json:"ports,omitempty"`
+	ArtifactIDs []string `json:"artifact_ids,omitempty"`
+	TTLSeconds  int      `json:"ttl_seconds,omitempty"`
+}
+
+func (s *HTTPServer) handleOperatorMission(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", "failed to read body")
+		return
+	}
+	var req missionRequest
+	if err := strictjson.Decode(body, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+		return
+	}
+	prop, _, err := s.svc.IssueDirectMission(req.Label, req.Targets, req.Ports, req.ArtifactIDs, req.TTLSeconds)
+	if err != nil {
+		if errors.Is(err, ErrExceedsCeiling) {
+			writeJSONError(w, http.StatusForbidden, "APPROVAL_CEILING_EXCEEDED", err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusBadRequest, "INVALID_MISSION", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, prop)
 }
 
 type decideRequest struct {
@@ -398,24 +544,10 @@ func (s *HTTPServer) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?err=invalid+operator+credential", http.StatusSeeOther)
 		return
 	}
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	if err := s.setOperatorSessionCookie(w); err != nil {
 		http.Error(w, "session error", http.StatusInternalServerError)
 		return
 	}
-	sid := hex.EncodeToString(b[:])
-	s.mu.Lock()
-	s.sessions[sid] = time.Now().Add(8 * time.Hour)
-	s.mu.Unlock()
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     operatorCookieName,
-		Value:    sid,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   8 * 3600,
-	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -596,8 +728,36 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
   <div id="ceilingBox" class="ceiling">Loading administrator policy ceiling...</div>
   <div id="flash" class="msg"></div>
 
-  <div class="section-title">Pending Permission Proposals (<span id="pendingCount">0</span>)</div>
-  <div id="pendingList"><div class="empty">No pending permission proposals. Submit a prompt in OpenCode to trigger one automatically.</div></div>
+  <div class="section-title">Active Mission Scope (Zero Popups While In Bounds)</div>
+  <div class="card" id="missionCard">
+    <div id="missionStatus" style="margin-bottom:12px;font-size:14px;color:#cbd5e1">No active mission yet — click a 1-click preset below or submit a prompt in OpenCode.</div>
+    <div class="actions">
+      <button class="btn-approve" onclick="activatePreset('Web Triage (30m)', ['192.168.56.0/24'], [80, 443], ['web-access-01'], 1800)">1-Click: Web Triage (.0/24 :80,443 &bull; 30m)</button>
+      <button class="btn-approve" style="background:#0284c7" onclick="activatePreset('Full Lab Mission (30m)', ['192.168.56.0/24'], [22, 80, 443, 8080], ['auth-log-01', 'web-access-01'], 1800)">1-Click: Full Lab (.0/24 + logs &bull; 30m)</button>
+      <button class="btn-approve" style="background:#4f46e5" onclick="activatePreset('Single Host Web (10m)', ['192.168.56.110'], [80, 443], [], 600)">1-Click: Single Host .110 (:80,443 &bull; 10m)</button>
+    </div>
+  </div>
+
+  <div class="section-title">Pending Step-Up Permission Proposals (<span id="pendingCount">0</span>)</div>
+  <div id="pendingList"><div class="empty">No pending step-up proposals. While your active mission covers a task, OpenCode runs with zero interruptions.</div></div>
+
+  <div class="section-title">Live Activity Timeline (Plain English + Backend Proof)</div>
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Decision</th>
+          <th>Action</th>
+          <th>Plain-English Reason</th>
+          <th>Backend Proof</th>
+        </tr>
+      </thead>
+      <tbody id="activityBody">
+        <tr><td colspan="5" class="empty">No gateway activity recorded yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
 
   <div class="section-title">Recent Decisions &amp; Live Revocation</div>
   <div class="card">
@@ -639,6 +799,21 @@ function parsePorts(str) {
   return parseCSV(str).map(x => Number(x)).filter(n => Number.isInteger(n));
 }
 
+async function activatePreset(label, targets, ports, artifacts, ttl) {
+  const res = await fetch('/operator/mission', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label, targets, ports, artifact_ids: artifacts, ttl_seconds: ttl })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    flash('Mission activation failed: ' + (data.error || res.statusText), true);
+    return;
+  }
+  flash('Active Mission armed: ' + label + ' (Biscuit ' + (data.capability_id || '') + '). OpenCode can now run inside this scope with zero popups!', false);
+  refresh();
+}
+
 async function decide(id, approve) {
   const card = document.getElementById('card-' + id);
   const payload = { proposal_id: id, approve: approve };
@@ -664,7 +839,7 @@ async function decide(id, approve) {
     flash('Decision failed: ' + (data.error || res.statusText), true);
     return;
   }
-  flash(approve ? ('Approved & signed Biscuit ' + (data.capability_id || '') + ' for ' + id) : ('Denied proposal ' + id), false);
+  flash(approve ? ('Approved & signed Biscuit ' + (data.capability_id || '') + ' (now your active mission)') : ('Denied proposal ' + id), false);
   renderedPending.delete(id);
   refresh();
 }
@@ -722,9 +897,13 @@ function buildPendingCard(p) {
 
 async function refresh() {
   try {
-    const res = await fetch('/operator/proposals');
-    if (res.status === 401) { window.location.href = '/login'; return; }
+    const [res, actRes] = await Promise.all([
+      fetch('/operator/proposals'),
+      fetch('/operator/activity')
+    ]);
+    if (res.status === 401 || actRes.status === 401) { window.location.href = '/login'; return; }
     const data = await res.json();
+    const actData = await actRes.json();
 
     const c = data.ceiling;
     if (c) {
@@ -735,6 +914,23 @@ async function refresh() {
         '</code> &bull; max_ttl=<code>' + esc(c.ttl || '30m') + '</code>';
     } else {
       document.getElementById('ceilingBox').textContent = 'No static ceiling file configured (operator reviews all valid scopes directly).';
+    }
+
+    const am = data.active_mission;
+    const ms = document.getElementById('missionStatus');
+    if (am && am.active) {
+      const sc = am.scope || {};
+      const mins = Math.floor((am.remaining_seconds || 0) / 60);
+      const secs = (am.remaining_seconds || 0) % 60;
+      ms.innerHTML =
+        '<span class="status st-approved" style="margin-right:8px">MISSION ACTIVE</span>' +
+        '<code>targets=' + esc((sc.targets || []).join(',')) +
+        ' ports=[' + esc((sc.ports || []).join(',')) + ']' +
+        (sc.artifact_ids && sc.artifact_ids.length ? ' artifacts=' + esc(sc.artifact_ids.join(',')) : '') +
+        '</code> &bull; Biscuit <code>' + esc(am.capability_id) + '</code> &bull; expires in <strong>' + mins + 'm ' + secs + 's</strong> ' +
+        '<button class="btn-revoke" style="margin-left:10px" onclick="revokeGrant(\'' + esc(am.capability_id) + '\', \'' + esc(am.context_id) + '\')">Revoke Mission</button>';
+    } else {
+      ms.innerHTML = '<span class="status st-expired" style="margin-right:8px">NO ACTIVE MISSION</span> Click a 1-click preset below (zero popups for 30m) or submit a prompt in OpenCode to trigger a step-up request.';
     }
 
     const pending = (data.proposals || []).filter(p => p.status === 'pending');
@@ -753,7 +949,7 @@ async function refresh() {
     }
     if (pending.length === 0) {
       if (!pList.querySelector('.empty')) {
-        pList.innerHTML = '<div class="empty">No pending permission proposals. Submit a prompt in OpenCode to trigger one automatically.</div>';
+        pList.innerHTML = '<div class="empty">No pending step-up proposals. While your active mission covers a task, OpenCode runs with zero interruptions.</div>';
       }
     } else {
       const emptyEl = pList.querySelector('.empty');
@@ -767,6 +963,26 @@ async function refresh() {
           if (cd) cd.textContent = 'expires in ' + p.remaining_seconds + 's';
         }
       }
+    }
+
+    const actBody = document.getElementById('activityBody');
+    const items = actData.items || [];
+    if (items.length === 0) {
+      actBody.innerHTML = '<tr><td colspan="5" class="empty">No gateway activity recorded yet.</td></tr>';
+    } else {
+      actBody.innerHTML = items.map(it => {
+        const decClass = it.decision === 'ALLOW' ? 'st-approved' : 'st-denied';
+        const bBadge = it.backend_status === 'EXECUTED'
+          ? '<span class="status st-approved">EXECUTED</span>'
+          : (it.backend_status === 'BLOCKED (0 ran)' ? '<span class="status st-denied">BLOCKED (0 ran)</span>' : '<span style="color:#64748b">—</span>');
+        return '<tr>' +
+          '<td><code>' + esc(it.time) + '</code></td>' +
+          '<td><span class="status ' + decClass + '">' + esc(it.decision) + '</span></td>' +
+          '<td><code>' + esc(it.summary) + '</code></td>' +
+          '<td>' + esc(it.plain_reason || it.category) + '</td>' +
+          '<td>' + bBadge + '</td>' +
+        '</tr>';
+      }).join('');
     }
 
     const tbody = document.getElementById('historyBody');

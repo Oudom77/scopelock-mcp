@@ -442,13 +442,44 @@ func viewScope(s policy.Scope) scopeView {
 	return v
 }
 
-// GetTaskCapability hands the orchestrator a reference to the administrator-
-// issued root capability for the current task.
-func (g *Gateway) GetTaskCapability(_ context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
+// GetTaskCapability hands the orchestrator a reference to the currently active
+// human-approved mission capability (dynamic mode) or static task capability.
+func (g *Gateway) GetTaskCapability(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
 	ev := g.newEvent(endpoint, "get_task_capability")
 	if err := decodeStrict(raw, &noArgs{}); err != nil {
 		deny(&ev, audit.ToolArgumentDenied, err.Error())
 		return g.finish(ev, nil)
+	}
+	// Prefer an active human-approved mission from the trusted approval server
+	// so follow-up tasks inside the approved mission run with zero popups.
+	if g.cfg.ApprovalClient != nil {
+		if mission, err := g.cfg.ApprovalClient.ActiveMission(ctx); err == nil && mission != nil && mission.Token != "" {
+			tokenBytes, decErr := auth.Decode(mission.Token)
+			if decErr == nil {
+				inf, inspErr := g.cfg.Verifier.Inspect(tokenBytes)
+				if inspErr == nil {
+					setCapability(&ev, inf)
+					if !g.checkRevocation(&ev, inf.RevocationIDs) {
+						return g.finish(ev, nil)
+					}
+					handle, putErr := g.cfg.Delegation.Store.Put(tokenBytes, mission.ExpiresAt)
+					if putErr == nil {
+						ev.ContextID = mission.ContextID
+						ev.Outcome = audit.Allow
+						ev.Category = audit.TaskCapabilityIssued
+						ev.ChecksPassed = append(ev.ChecksPassed, "human_approved_mission", "biscuit_signature_chain")
+						return g.finish(ev, map[string]any{
+							"capability":     handle,
+							"capability_id":  inf.ID,
+							"approved_scope": mission.ApprovedScope,
+							"expires_at":     mission.ExpiresAt.UTC().Format(time.RFC3339),
+							"policy":         inf.Dump,
+							"note":           "Active human-approved mission capability. Delegate ONLY within approved_scope; call request_approval ONLY if the task requires stepping outside this scope.",
+						})
+					}
+				}
+			}
+		}
 	}
 	handle, inf, err := g.cfg.Delegation.TaskCapability()
 	setCapability(&ev, inf)
@@ -456,7 +487,11 @@ func (g *Gateway) GetTaskCapability(_ context.Context, endpoint string, raw json
 		if auth.KindOf(err) != 0 {
 			denyAuth(&ev, err, audit.InvalidCapability)
 		} else {
-			deny(&ev, audit.TaskCapabilityMissing, err.Error())
+			msg := err.Error()
+			if g.cfg.ApprovalClient != nil {
+				msg = "no active mission capability yet; call request_approval to propose a scope for human approval"
+			}
+			deny(&ev, audit.TaskCapabilityMissing, msg)
 		}
 		return g.finish(ev, nil)
 	}

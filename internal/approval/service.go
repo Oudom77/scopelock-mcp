@@ -59,9 +59,10 @@ type Service struct {
 	revocation  *revocation.Store
 	now         func() time.Time
 	onProposal  func(Proposal)
-	proposals   map[string]Proposal
-	waiters     map[string]chan struct{}
-	readyGrants map[string]IssuedGrant
+	proposals     map[string]Proposal
+	waiters       map[string]chan struct{}
+	readyGrants   map[string]IssuedGrant
+	activeMission *IssuedGrant
 }
 
 // NewService constructs a trusted approval Service.
@@ -352,8 +353,7 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 	prop.CapabilityID = info.ID
 	prop.CapabilityExpiresAt = &grantExp
 
-	s.proposals[proposalID] = prop
-	s.readyGrants[proposalID] = IssuedGrant{
+	grantObj := IssuedGrant{
 		ProposalID:        proposalID,
 		ContextID:         prop.ContextID,
 		CapabilityID:      info.ID,
@@ -362,12 +362,123 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		Token:             auth.Encode(tokenBytes),
 		ExpiresAt:         grantExp,
 	}
+	s.proposals[proposalID] = prop
+	s.readyGrants[proposalID] = grantObj
+	// Promote approved grant to the current active mission so follow-up tasks
+	// inside the approved envelope run seamlessly without approval fatigue.
+	activeCopy := grantObj
+	s.activeMission = &activeCopy
 	if err := s.saveLocked(); err != nil {
 		delete(s.readyGrants, proposalID)
+		s.activeMission = nil
 		return Proposal{}, err
 	}
 	s.wakeLocked(proposalID)
 	return prop, nil
+}
+
+// IssueDirectMission lets the authenticated human operator activate a scoped
+// mission Biscuit directly (e.g., via a 1-click Mission Preset in the console)
+// without waiting for an agent proposal first.
+func (s *Service) IssueDirectMission(label string, targets []string, ports []int, artifacts []string, ttlSeconds int) (Proposal, IssuedGrant, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = "Human-activated mission scope"
+	}
+	scope, err := NormalizeAndValidate(targets, ports, artifacts, ttlSeconds, true, 2, s.ceiling)
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, err
+	}
+	scopeHash, err := HashCanonicalScope(scope)
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, err
+	}
+	propID, err := randomID("mission_")
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, err
+	}
+	ctxID, err := randomID("ctx_")
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now().UTC()
+	grantExp := now.Add(time.Duration(scope.TTLSeconds) * time.Second)
+	polScope, err := scope.ToPolicyScope("", "", grantExp)
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, err
+	}
+	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, polScope)
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, fmt.Errorf("approval: issue mission biscuit: %w", err)
+	}
+	pub := s.issuerKey.Public().(ed25519.PublicKey)
+	verifier, err := auth.NewVerifier(pub, s.audience)
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, err
+	}
+	info, err := verifier.Inspect(tokenBytes)
+	if err != nil {
+		return Proposal{}, IssuedGrant{}, err
+	}
+
+	scopeCopy := scope
+	prop := Proposal{
+		ID:                  propID,
+		Status:              StatusConsumed,
+		CreatedAt:           now,
+		ExpiresAt:           grantExp,
+		DecidedAt:           &now,
+		ConsumedAt:          &now,
+		DecisionReason:      "activated directly via mission preset",
+		TaskSummary:         label,
+		ContextID:           ctxID,
+		ProposedScope:       scope,
+		ApprovedScope:       &scopeCopy,
+		ApprovedScopeHash:   scopeHash,
+		CapabilityID:        info.ID,
+		CapabilityExpiresAt: &grantExp,
+	}
+	grant := IssuedGrant{
+		ProposalID:        propID,
+		ContextID:         ctxID,
+		CapabilityID:      info.ID,
+		ApprovedScope:     scope,
+		ApprovedScopeHash: scopeHash,
+		Token:             auth.Encode(tokenBytes),
+		ExpiresAt:         grantExp,
+	}
+	s.proposals[propID] = prop
+	grantCopy := grant
+	s.activeMission = &grantCopy
+	s.pruneHistoryLocked()
+	if err := s.saveLocked(); err != nil {
+		s.activeMission = nil
+		return Proposal{}, IssuedGrant{}, err
+	}
+	return prop, grant, nil
+}
+
+// ActiveMission returns the currently active human-approved mission grant, if
+// one exists and is neither expired nor revoked.
+func (s *Service) ActiveMission() (IssuedGrant, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeMission == nil {
+		return IssuedGrant{}, false
+	}
+	if !s.now().UTC().Before(s.activeMission.ExpiresAt) {
+		s.activeMission = nil
+		return IssuedGrant{}, false
+	}
+	if s.IsRevoked(s.activeMission.CapabilityID, s.activeMission.ContextID) {
+		s.activeMission = nil
+		return IssuedGrant{}, false
+	}
+	return *s.activeMission, true
 }
 
 // Consume retrieves the minted Biscuit grant for an approved proposal exactly
@@ -512,6 +623,13 @@ func (s *Service) RevokeCapability(capID, contextID, reason string) error {
 			return err
 		}
 	}
+	s.mu.Lock()
+	if s.activeMission != nil &&
+		((capID != "" && s.activeMission.CapabilityID == capID) ||
+			(contextID != "" && s.activeMission.ContextID == contextID)) {
+		s.activeMission = nil
+	}
+	s.mu.Unlock()
 	return nil
 }
 
