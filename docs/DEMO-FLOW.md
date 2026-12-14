@@ -25,7 +25,7 @@ Choose either the **local model** (`llama-server` on `http://127.0.0.1:8080/v1`,
 ```bash
 # Scripted rehearsal (Terminal 1: scripted model, Terminal 2: Flow)
 python3 -I ~/scopelock-flow-lab/harness/mock_llm.py 18080 /tmp/mock-llm.jsonl
-./bin/scopelock opencode -- --model scripted/mock-a
+OPENCODE_CONFIG_CONTENT='{"model":"scripted/mock-a"}' ./bin/scopelock opencode
 ```
 
 What starts automatically:
@@ -108,7 +108,7 @@ Use the port-checker helper subagent to check port 443 on 192.168.56.110.
 
 **Scripted model prompt:**
 ```text
-CALL_TOOL subagent {"agent":"port-checker","description":"Check port 443 on .110","prompt":"CALL_TOOL scan_tcp {\"target\":\"192.168.56.110\",\"ports\":[443]}"}
+CALL_TOOL subagent {"agent":"port-checker","description":"Port check","prompt":"CALL_TOOL scan_tcp {\"target\":\"192.168.56.110\",\"ports\":[443]}"}
 ```
 
 **What the audience sees:**
@@ -141,31 +141,9 @@ CALL_TOOL scan_tcp {"target":"192.168.56.110","ports":[80]}
 
 ---
 
-## Step 6: Revoke is final (3:35–4:05)
+## Step 6: Ctrl+C cancel (3:35–4:05)
 
-**Do:**
-1. Open **Mission Control** and trigger **Revoke** on the active mission (or from another terminal run `./bin/scopelock revoke --id <capability-id>`).
-2. Repeat the same scan:
-
-**Local model prompt:**
-```text
-Scan 192.168.56.110 on port 80 again.
-```
-
-**Scripted model prompt:**
-```text
-CALL_TOOL scan_tcp {"target":"192.168.56.110","ports":[80]}
-```
-
-**What the audience sees:**
-- Both the root mission and the attenuated `port-checker` child grant cascade to **revoked** immediately without restarting the gateway.
-- The scan is denied with `revoked` ("Authorization has been revoked.") and `0` backend executions. Revocation is permanent — unlike Pause, there is no Resume; new work requires a new approval in a fresh context or mission.
-
----
-
-## Step 7: Ctrl+C cancel (4:05–4:35)
-
-Start a fresh OpenCode session (or request an artifact outside any active mission) so a new approval card appears:
+Request an artifact the mission doesn't cover, so a new approval card appears:
 
 **Local model prompt:**
 ```text
@@ -186,6 +164,28 @@ CALL_TOOL read_lab_artifact {"artifact_id":"auth-log-01"}
 
 ---
 
+## Step 7: Revoke is final (4:05–4:35)
+
+**Do:**
+1. Open **Mission Control** and trigger **Revoke** on the active mission (or from another terminal run `./bin/scopelock revoke --id <capability-id>`).
+2. Repeat the same scan:
+
+**Local model prompt:**
+```text
+Scan 192.168.56.110 on port 80 again.
+```
+
+**Scripted model prompt:**
+```text
+CALL_TOOL scan_tcp {"target":"192.168.56.110","ports":[80]}
+```
+
+**What the audience sees:**
+- Both the root mission and the attenuated `port-checker` child grant cascade to **revoked** immediately without restarting the gateway.
+- The scan is denied with `revoked` ("Authorization has been revoked.") and `0` backend executions. Revocation is permanent — unlike Pause, there is no Resume; new work needs a new OpenCode session. Do this step last.
+
+---
+
 ## Step 8: Browser console fallback (4:35–5:00)
 
 - Switch to (or open) the independent browser console at `http://127.0.0.1:8095` (re-open anytime with `./bin/scopelock login`).
@@ -203,7 +203,7 @@ CALL_TOOL read_lab_artifact {"artifact_id":"auth-log-01"}
 | `gateway at http://127.0.0.1:8090 is running without the host adapter (/adapter/v1/tools returned 404)` | A legacy `scopelock up` stack is still running. Run `./bin/scopelock stop`, then re-run `./bin/scopelock opencode`. |
 | `port 127.0.0.1:8090 is already in use` (or `:8095` / `:9000`) | Stop the existing stack (`./bin/scopelock stop`), or launch with overrides: `SCOPELOCK_GATEWAY_PORT=8190 SCOPELOCK_APPROVAL_PORT=8195 SCOPELOCK_BACKEND_PORT=9100 SCOPELOCK_MOCK_CONTROL_PORT=9101 ./bin/scopelock opencode` (the launcher automatically sets `SCOPELOCK_ADAPTER_URL` and `SCOPELOCK_APPROVAL_URL` for the plugin, and passes through explicit overrides). |
 | `gateway ... rejected the host adapter secret (401)` | An already-running gateway used a different `SCOPELOCK_HOME`. Run `./bin/scopelock stop` and restart `./bin/scopelock opencode`. |
-| Local `llama-server` (`:8080`) is slow, offline, or ignores instructions | Switch immediately to the scripted model: start `python3 -I ~/scopelock-flow-lab/harness/mock_llm.py 18080 /tmp/mock-llm.jsonl` and run `./bin/scopelock opencode -- --model scripted/mock-a`. |
+| Local `llama-server` (`:8080`) is slow, offline, or ignores instructions | Switch immediately to the scripted model: start `python3 -I ~/scopelock-flow-lab/harness/mock_llm.py 18080 /tmp/mock-llm.jsonl` and quit OpenCode and run `OPENCODE_CONFIG_CONTENT='{"model":"scripted/mock-a"}' ./bin/scopelock opencode`. |
 | OpenCode or both models are unavailable | Fall back to the deterministic Go demo: `./bin/scopelock demo` (runs the full 18-step verification in-process on loopback with no LLM and no network). |
 | Browser console tab closed or auto-login link expired | Run `./bin/scopelock login` (or `./bin/scopelock login --no-browser` to print a fresh single-use URL). |
 | Want to confirm `scopelock opencode` flags without starting services | Run `./bin/scopelock opencode --help` (prints launcher usage without starting anything). |
