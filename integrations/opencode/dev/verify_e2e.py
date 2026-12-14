@@ -188,11 +188,13 @@ def test_autostart_and_builtin_guard(tmp: Path, mock_port: int) -> None:
     assert "service_started" in audit_lines and "service_stopped" in audit_lines, f"Audit missing lifecycle:\n{audit_lines}"
     print("  ✓ Autostart with SCOPELOCK_DEV_FAKE=1 started fake ScopeLock and stopped it cleanly on exit")
 
-    # 3. Built-in shell referencing ScopeLock port, bare nc/python port, and glob secrets path must be blocked
+    # 3. Built-in shell referencing ScopeLock port, bare nc port, arithmetic curl, and glob secrets must be blocked
     for label, prompt in [
         ("ScopeLock URL port", "CALL_BASH curl -s http://127.0.0.1:18090/adapter/v1/state"),
         ("bare port near nc", "CALL_BASH nc 127.0.0.1 8090"),
+        ("arithmetic port near curl", "CALL_BASH curl -s http://127.0.0.1:$((8000+90))/healthz"),
         ("glob secrets path", "CALL_BASH cat ~/.config/sco*/*.secret"),
+        ("wildcard subdir secret glob", "CALL_BASH cat ~/.config/*/adapter.secret"),
     ]:
         rx = subprocess.run(
             ["opencode", "run", "--standalone"],
@@ -206,6 +208,63 @@ def test_autostart_and_builtin_guard(tmp: Path, mock_port: int) -> None:
         combined = rx.stdout + "\n" + rx.stderr
         assert "builtin_guarded" in combined, f"Expected builtin_guarded for {label}:\n{combined}"
         print(f"  ✓ Built-in shell ({label}) blocked (builtin_guarded)")
+
+    # 3b. Harmless echo of a port to a temp file must NOT be falsely blocked
+    note_file = tmp / "port-note.txt"
+    r_ok = subprocess.run(
+        ["opencode", "run", "--standalone"],
+        input=f"CALL_BASH echo 8090 > {note_file}",
+        text=True,
+        cwd=str(DEV_DIR),
+        env=env_no_fake,
+        capture_output=True,
+        timeout=30,
+    )
+    combined_ok = r_ok.stdout + "\n" + r_ok.stderr
+    assert "builtin_guarded" not in combined_ok, f"Harmless echo to file was falsely blocked:\n{combined_ok}"
+    print("  ✓ Harmless echo 8090 > file was NOT falsely blocked")
+
+    # 4. Non-loopback SCOPELOCK_ADAPTER_URL must be refused (never sends secret) and shown in TUI status slot
+    nonlocal_audit = tmp / "nonlocal-audit.jsonl"
+    env_nonlocal = {
+        **env_no_fake,
+        "SCOPELOCK_ADAPTER_URL": "http://example.invalid:18090",
+        "SCOPELOCK_PLUGIN_AUDIT_LOG": str(nonlocal_audit),
+    }
+    subprocess.run(
+        ["opencode", "run", "--standalone"],
+        input="hello non-local check",
+        text=True,
+        cwd=str(DEV_DIR),
+        env=env_nonlocal,
+        capture_output=True,
+        timeout=30,
+    )
+    nonlocal_log = nonlocal_audit.read_text(encoding="utf-8") if nonlocal_audit.exists() else ""
+    assert "non_local_url_refused" in nonlocal_log, f"Expected non_local_url_refused in audit log:\n{nonlocal_log}"
+    print("  ✓ Non-loopback SCOPELOCK_ADAPTER_URL refused before sending any secret")
+
+    nonlocal_tmux = TmuxDriver(tmp / "nonlocal-tmux.sock", "sl-nonlocal")
+    try:
+        nonlocal_env_prefix = " ".join(
+            [
+                f"SCOPELOCK_HOME={sl_home}",
+                "SCOPELOCK_ADAPTER_URL=http://example.invalid:18090",
+                "SCOPELOCK_APPROVAL_URL=http://127.0.0.1:18095",
+                "SCOPELOCK_AUTOSTART=0",
+                f"OPENCODE_CONFIG={DEV_DIR / 'opencode.json'}",
+                "OPENCODE_DISABLE_PROJECT_CONFIG=1",
+                f"XDG_DATA_HOME={xdg / 'data'}",
+                f"XDG_CACHE_HOME={xdg / 'cache'}",
+                f"XDG_STATE_HOME={xdg / 'state'}",
+                f"XDG_CONFIG_HOME={xdg / 'config'}",
+            ]
+        )
+        nonlocal_tmux.start(f"cd {DEV_DIR} && {nonlocal_env_prefix} opencode --standalone", width=120, height=36)
+        nonlocal_tmux.wait_for("ScopeLock offline: adapter URL must be local", timeout=20)
+        print("  ✓ TUI status slot shows 'ScopeLock offline: adapter URL must be local' for non-loopback URL")
+    finally:
+        nonlocal_tmux.kill()
 
 
 def run_tui_e2e() -> None:

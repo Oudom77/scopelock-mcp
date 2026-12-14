@@ -27,7 +27,10 @@ import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -37,6 +40,42 @@ DEV_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DEV_DIR.parent.parent.parent
 MOCK_LLM = Path.home() / "scopelock-flow-lab" / "harness" / "mock_llm.py"
 SESSION_NAME = "real-gw"
+REQUIRED_PORTS = (8090, 8095, 9000, 9001, 18080)
+
+
+def port_in_use(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.25)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def busy_ports(ports: tuple[int, ...] = REQUIRED_PORTS) -> list[int]:
+    return [p for p in ports if port_in_use(p)]
+
+
+def descendant_pids(root_pid: int) -> list[int]:
+    """Collect root_pid and all its descendant PIDs via /proc (Linux) or pgrep."""
+    seen: list[int] = []
+    queue = [root_pid]
+    while queue:
+        pid = queue.pop(0)
+        if pid in seen or pid <= 1:
+            continue
+        seen.append(pid)
+        res = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True)
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if line.isdigit():
+                queue.append(int(line))
+    return seen
+
+
+def kill_pids(pids: list[int], sig: int) -> None:
+    for pid in reversed(pids):
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
 
 
 def wait_http(url: str, timeout: float = 10.0) -> None:
@@ -61,6 +100,11 @@ class Tmux:
 
     def start(self, cmd: str, w: int = 124, h: int = 40) -> None:
         self.run("new-session", "-d", "-s", SESSION_NAME, "-x", str(w), "-y", str(h), cmd)
+
+    def pane_pid(self) -> int | None:
+        out = self.run("list-panes", "-t", SESSION_NAME, "-F", "#{pane_pid}", check=False).strip()
+        first = out.splitlines()[0].strip() if out else ""
+        return int(first) if first.isdigit() else None
 
     def capture(self) -> str:
         return self.run("capture-pane", "-t", SESSION_NAME, "-p")
@@ -104,6 +148,16 @@ def main() -> None:
     if not MOCK_LLM.exists():
         raise FileNotFoundError(f"mock_llm.py not found at {MOCK_LLM}")
 
+    already_busy = busy_ports()
+    if already_busy:
+        ports_str = ", ".join(str(p) for p in already_busy)
+        sys.stderr.write(
+            f"ERROR: Required ports already in use on 127.0.0.1: {ports_str}\n"
+            f"Stop whatever is listening on {ports_str} before running verify_real_gateway.py.\n"
+        )
+        sys.exit(1)
+    print(f"✓ Required ports free ({', '.join(map(str, REQUIRED_PORTS))})")
+
     tmp = Path(tempfile.mkdtemp(prefix="flowplug-real-"))
     bin_dir = tmp / "bin"
     noop_bin = tmp / "noop-bin"
@@ -143,6 +197,8 @@ def main() -> None:
 
     tmux = Tmux(label=f"flowplug-real-{os.getpid()}")
     p_mock: subprocess.Popen | None = None
+    started_root_pids: list[int] = []
+    started_tree_pids: list[int] = []
 
     try:
         print("Building Go binaries into temp dir...")
@@ -176,6 +232,9 @@ def main() -> None:
             ]
         )
         tmux.start(f"cd {REPO_ROOT} && {env_prefix} {bin_dir / 'scopelock'} opencode")
+        pane_pid = tmux.pane_pid()
+        if pane_pid is not None:
+            started_root_pids.append(pane_pid)
 
         # 1. Wait for ScopeLock status slot
         tmux.wait_for("ScopeLock", timeout=35)
@@ -322,7 +381,23 @@ def main() -> None:
         assert not leaks, f"LEAK DETECTED IN REAL GATEWAY MODEL LOG: {leaks}"
         print("✓ ZERO secrets, tokens, session IDs, grant IDs, or proposal IDs reached the model!")
 
+        # Snapshot all descendant PIDs of processes we started before tearing down
+        for root_pid in started_root_pids:
+            for pid in descendant_pids(root_pid):
+                if pid not in started_tree_pids:
+                    started_tree_pids.append(pid)
+        if p_mock is not None and p_mock.pid not in started_tree_pids:
+            started_tree_pids.append(p_mock.pid)
+
     finally:
+        # Snapshot descendants again in case we failed early
+        for root_pid in started_root_pids:
+            for pid in descendant_pids(root_pid):
+                if pid not in started_tree_pids:
+                    started_tree_pids.append(pid)
+        if p_mock is not None and p_mock.pid not in started_tree_pids:
+            started_tree_pids.append(p_mock.pid)
+
         # Cleanly exit OpenCode so `scopelock opencode` tears down its managed Go stack
         tmux.send_key("C-d")
         time.sleep(1.0)
@@ -333,13 +408,36 @@ def main() -> None:
                 p_mock.wait(timeout=5)
             except Exception:
                 p_mock.kill()
+
+        # Verify all required ports are free; kill ONLY processes we started if any linger
+        deadline = time.time() + 5.0
+        still_busy = busy_ports()
+        while still_busy and time.time() < deadline:
+            time.sleep(0.25)
+            still_busy = busy_ports()
+        if still_busy and started_tree_pids:
+            kill_pids(started_tree_pids, signal.SIGTERM)
+            time.sleep(1.0)
+            still_busy = busy_ports()
+            if still_busy:
+                kill_pids(started_tree_pids, signal.SIGKILL)
+                time.sleep(0.5)
+                still_busy = busy_ports()
+
         # Always restore repo-root opencode.json
         subprocess.run(["git", "checkout", "--", "opencode.json"], cwd=str(REPO_ROOT), check=False)
         if root_cfg.exists() and root_cfg.read_text(encoding="utf-8") != orig_cfg_text:
             root_cfg.write_text(orig_cfg_text, encoding="utf-8")
         # Delete temporary build dir and all logs
         shutil.rmtree(tmp, ignore_errors=True)
-        print("\n✓ Restored root opencode.json, stopped all started processes, and removed temp dir.")
+        if still_busy:
+            raise RuntimeError(
+                f"Ports still busy after teardown: {', '.join(map(str, still_busy))}"
+            )
+        print(
+            f"\n✓ Restored root opencode.json, verified ports free ({', '.join(map(str, REQUIRED_PORTS))}), "
+            "stopped all started processes, and removed temp dir."
+        )
 
 
 if __name__ == "__main__":

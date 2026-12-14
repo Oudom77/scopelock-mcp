@@ -43,7 +43,7 @@ Native OpenCode (`v2.2.5+`) server and TUI plugin for **ScopeLock Flow** (`docs/
   - **Session Tree** with helper/sub-agent sessions nested under their parent, including automatically narrowed (attenuated) helper scopes.
   - **Activity Timeline** in plain language streamed live from `/adapter/v1/events`.
   - One-key controls: **`p`** pause/resume, **`r`** revoke (cascades to all helper grants), **`d`** toggle technical details.
-- **Structured Denials & Fallback**: declined, paused, revoked, or out-of-ceiling calls return a concise structured message to the model (what was denied, what is allowed, and human status) — never tokens, session IDs, grant IDs, or Datalog. If native approvals are disabled (`SCOPELOCK_NATIVE_APPROVALS=0`) or OpenCode runs headless (`opencode run`), the browser approval console (`http://127.0.0.1:8095`) continues to work as the fallback while the plugin waits.
+- **Structured Denials, Abort & Fallback**: declined, paused, revoked, or out-of-ceiling calls return a concise structured message to the model (what was denied, what is allowed, and human status) — never tokens, session IDs, grant IDs, or Datalog. Pressing `Ctrl+C` while waiting on a Mission Card dismisses the card, interrupts the waiting tool call, and calls `POST /adapter/v1/proposals/{id}/cancel` (cancel-on-abort requires the gateway's cancel endpoint, currently on branch `flow-wiring` and merging soon; without it the proposal remains pending on the gateway until it expires). If native approvals are disabled (`SCOPELOCK_NATIVE_APPROVALS=0`) or OpenCode runs headless (`opencode run`), the browser approval console (`http://127.0.0.1:8095`) continues to work as the fallback while the plugin waits.
 
 ## Threat Model A vs. Threat Model B
 

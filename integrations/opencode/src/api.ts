@@ -38,6 +38,7 @@ async function parseError(resp: Response): Promise<string> {
 }
 
 export async function fetchAdapterState(cfg: ScopeLockPluginConfig): Promise<ApiResult<AdapterStateResponse>> {
+  if (cfg.urlError) return { ok: false, error: cfg.urlError }
   try {
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/state`, {
       headers: adapterHeaders(cfg),
@@ -55,6 +56,7 @@ export async function fetchProposal(
   cfg: ScopeLockPluginConfig,
   proposalId: string,
 ): Promise<ApiResult<ProposalView>> {
+  if (cfg.urlError) return { ok: false, error: cfg.urlError }
   try {
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/proposals/${encodeURIComponent(proposalId)}`, {
       headers: adapterHeaders(cfg),
@@ -71,6 +73,7 @@ export async function fetchEventHistory(
   cfg: ScopeLockPluginConfig,
   limit = 200,
 ): Promise<ApiResult<TimelineEvent[]>> {
+  if (cfg.urlError) return { ok: false, error: cfg.urlError }
   try {
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/events?history=${limit}`, {
       headers: { ...adapterHeaders(cfg), Accept: "application/json" },
@@ -107,6 +110,7 @@ export async function decideProposal(
   cfg: ScopeLockPluginConfig,
   payload: DecisionPayload,
 ): Promise<ApiResult<ProposalView>> {
+  if (cfg.urlError) return { ok: false, error: cfg.urlError }
   try {
     const resp = await fetch(`${cfg.approvalUrl}/operator/decide`, {
       method: "POST",
@@ -122,6 +126,7 @@ export async function decideProposal(
 }
 
 export async function pauseContext(cfg: ScopeLockPluginConfig, contextId: string): Promise<ApiResult<{ ok: boolean }>> {
+  if (cfg.urlError) return { ok: false, error: cfg.urlError }
   try {
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/pause`, {
       method: "POST",
@@ -140,6 +145,7 @@ export async function resumeContext(
   cfg: ScopeLockPluginConfig,
   contextId: string,
 ): Promise<ApiResult<{ ok: boolean }>> {
+  if (cfg.urlError) return { ok: false, error: cfg.urlError }
   try {
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/resume`, {
       method: "POST",
@@ -158,6 +164,7 @@ export async function revokeMission(
   cfg: ScopeLockPluginConfig,
   params: { context_id?: string; capability_id?: string; reason?: string },
 ): Promise<ApiResult<{ revoked: boolean }>> {
+  if (cfg.urlError) return { ok: false, error: cfg.urlError }
   try {
     const resp = await fetch(`${cfg.approvalUrl}/operator/revoke`, {
       method: "POST",
@@ -180,6 +187,7 @@ export async function streamAdapterEvents(
   signal: AbortSignal,
   onEvent: (ev: TimelineEvent) => void,
 ): Promise<void> {
+  if (cfg.urlError) return
   while (!signal.aborted) {
     try {
       const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/events`, {

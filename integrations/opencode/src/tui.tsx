@@ -28,6 +28,8 @@ export default Plugin.define({
     let stopped = false
     let activeDialogKind: "none" | "card" | "control" = "none"
     let activeProposalId: string | null = null
+    let pendingToast: { title: string; message: string; variant: "info" | "success" | "warning" | "error" } | null =
+      null
     const dismissedProposalIds = new Set<string>()
     const sseAbort = new AbortController()
 
@@ -64,11 +66,34 @@ export default Plugin.define({
     const activeMissionState = createMemo(() => getContextMissionState(activeContext()))
 
     function showToast(opts: { title: string; message: string; variant: "info" | "success" | "warning" | "error" }) {
-      // Suppress toasts while any Mission Card or Mission Control dialog is open so they never overlap
-      if (activeDialogKind !== "none") return
+      // Never suppress error toasts; defer non-error toasts while any dialog is open so they never overlap
+      if (activeDialogKind !== "none" && opts.variant !== "error") {
+        pendingToast = opts
+        return
+      }
       try {
         ctx.ui.toast.show(opts)
       } catch {}
+    }
+
+    function flushPendingToast() {
+      if (stopped || activeDialogKind !== "none" || !pendingToast) return
+      const toast = pendingToast
+      pendingToast = null
+      try {
+        ctx.ui.toast.show(toast)
+      } catch {}
+    }
+
+    function describeContextState(contextId: string): string {
+      const c = contexts().find((x) => x.context_id === contextId)
+      if (!c) return connected() ? "unknown" : "offline"
+      const ms = getContextMissionState(c)
+      if (ms.isRevoked) return "REVOKED"
+      if (c.paused) return "PAUSED"
+      if (ms.activeRootGrant) return "ACTIVE"
+      if (c.pending.length > 0) return "PENDING"
+      return "NO MISSION"
     }
 
     function openMissionCard(proposal: ProposalView) {
@@ -98,18 +123,19 @@ export default Plugin.define({
               try {
                 ctx.ui.dialog.clear()
               } catch {}
-              // Only show a toast when approving (suppress declined toast so it never overlaps a follow-up dialog)
+              // Defer the approval toast until after state refreshes so it never overlaps a follow-up card
               if (payload.approve) {
-                showToast({
+                pendingToast = {
                   title: "ScopeLock",
                   message:
                     proposal.kind === "expand"
                       ? "Mission expanded (new grant issued)"
                       : "Mission approved",
                   variant: "success",
-                })
+                }
               }
-              void refreshState()
+              await refreshState()
+              flushPendingToast()
               return null
             }}
             onInterrupt={() => {
@@ -132,6 +158,7 @@ export default Plugin.define({
           if (wasSame) {
             activeDialogKind = "none"
             activeProposalId = null
+            flushPendingToast()
           }
           // If dismissed unexpectedly without deciding (e.g. external Esc/Ctrl+C), interrupt the turn
           if (!decided && wasSame && !stopped) {
@@ -171,19 +198,25 @@ export default Plugin.define({
             keymap={ctx.keymap}
             onPause={async (contextId: string) => {
               const r = await pauseContext(cfg, contextId)
+              await refreshState()
               if (r.ok) {
-                await refreshState()
-              } else {
-                showToast({ title: "ScopeLock", message: r.error || "Pause failed", variant: "error" })
+                return { ok: true, message: "Mission paused." }
               }
+              const stateLabel = describeContextState(contextId)
+              const msg = `Pause failed: ${r.error || "request failed"}. Mission is still ${stateLabel}.`
+              showToast({ title: "ScopeLock", message: msg, variant: "error" })
+              return { ok: false, message: msg }
             }}
             onResume={async (contextId: string) => {
               const r = await resumeContext(cfg, contextId)
+              await refreshState()
               if (r.ok) {
-                await refreshState()
-              } else {
-                showToast({ title: "ScopeLock", message: r.error || "Resume failed", variant: "error" })
+                return { ok: true, message: "Mission resumed." }
               }
+              const stateLabel = describeContextState(contextId)
+              const msg = `Resume failed: ${r.error || "request failed"}. Mission is still ${stateLabel}.`
+              showToast({ title: "ScopeLock", message: msg, variant: "error" })
+              return { ok: false, message: msg }
             }}
             onRevoke={async (contextId: string, capabilityId?: string) => {
               const r = await revokeMission(cfg, {
@@ -191,11 +224,14 @@ export default Plugin.define({
                 ...(capabilityId ? { capability_id: capabilityId } : {}),
                 reason: "Revoked via OpenCode Mission Control",
               })
+              await refreshState()
               if (r.ok) {
-                await refreshState()
-              } else {
-                showToast({ title: "ScopeLock", message: r.error || "Revoke failed", variant: "error" })
+                return { ok: true, message: "Mission revoked." }
               }
+              const stateLabel = describeContextState(contextId)
+              const msg = `Revoke failed: ${r.error || "request failed"}. Mission is still ${stateLabel}.`
+              showToast({ title: "ScopeLock", message: msg, variant: "error" })
+              return { ok: false, message: msg }
             }}
             onReviewPending={(proposal: ProposalView) => {
               dismissedProposalIds.delete(proposal.proposal_id)
@@ -206,12 +242,14 @@ export default Plugin.define({
               try {
                 ctx.ui.dialog.clear()
               } catch {}
+              flushPendingToast()
             }}
           />
         ),
         () => {
           if (activeDialogKind === "control") {
             activeDialogKind = "none"
+            flushPendingToast()
           }
         },
       )
@@ -255,13 +293,21 @@ export default Plugin.define({
       if (!cfg.nativeApprovals || activeDialogKind !== "none") return
 
       const sid = currentHostSessionId()
-      if (!sid) return
+      if (!sid) {
+        flushPendingToast()
+        return
+      }
       const matchingCtx = findContextForSession(list, sid)
-      if (!matchingCtx || matchingCtx.pending.length === 0) return
+      if (!matchingCtx || matchingCtx.pending.length === 0) {
+        flushPendingToast()
+        return
+      }
 
       const nextProposal = matchingCtx.pending.find((p) => !dismissedProposalIds.has(p.proposal_id))
       if (nextProposal) {
         openMissionCard(nextProposal)
+      } else {
+        flushPendingToast()
       }
     }
 
@@ -324,6 +370,12 @@ export default Plugin.define({
       const error = t?.text?.feedback?.error?.base ?? "#f85149"
 
       if (!connected()) {
+        if (cfg.urlError) {
+          return { text: `🛡 ScopeLock offline: ${cfg.urlError}`, color: error }
+        }
+        if (cfg.autostart && cfg.startCommand.length === 0) {
+          return { text: "🛡 ScopeLock offline: autostart needs SCOPELOCK_START_CMD", color: error }
+        }
         return { text: "🛡 ScopeLock · offline", color: error }
       }
       const c = activeContext()

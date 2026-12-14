@@ -42,6 +42,7 @@ const BUILTIN_TOOLS = new Set([
 const SECRET_GLOB_PATTERNS = [
   /\.config\/[^\s"'`]*sco[\*\?\[]/i,
   /\.config\/s[\*\?\[]/i,
+  /\.config\/[^/\s"'`]*\*[^/\s"'`]*\/[^\s"'`]*secret/i,
   /\.config\/[^\s"'`]*\*[^\s"'`]*secret/i,
   /\.config\/[^\s"'`]*\*\.secret/i,
   /scopelock\/[^\s"'`]*[\*\?\[]/i,
@@ -162,28 +163,45 @@ export function checkBuiltinToolGuard(
     /\/dev\/(?:tcp|udp)\b|\b(?:socket|nc|ncat|netcat|socat|telnet|curl|wget|python3?|perl|ruby|node|bun|urllib|http\.client|requests)\b/i.test(
       joined,
     )
+  const hasShellNetTool = /\/dev\/(?:tcp|udp)\b|\b(?:curl|wget|nc|ncat|netcat|socat|telnet)\b/i.test(joined)
 
-  for (const port of ports) {
-    // Match :PORT (URL/host:port), /dev/tcp/.../PORT, localhost PORT, 127.0.0.1 PORT, -p PORT, --port PORT
-    const explicitRe = new RegExp(
-      `(?::|\\/dev\\/(?:tcp|udp)\\/[^\\s/]+\\/|localhost\\s+|127\\.0\\.0\\.1\\s+|\\[::1\\]:?|-p\\s+|--port[=\\s]+)${port}(?:\\b|[^0-9])`,
-      "i",
-    )
-    if (explicitRe.test(joined)) {
-      return {
-        blocked: true,
-        category: "control_port",
-        detail: "Direct network access to ScopeLock service ports is blocked.",
-      }
+  // Block shell arithmetic obfuscation (e.g. `curl 127.0.0.1:$((8000+90))`) next to net tools
+  if (hasShellNetTool && /\$\(\([^)]+\)\)/.test(joined)) {
+    return {
+      blocked: true,
+      category: "control_port",
+      detail: "Arithmetic port expressions with network tools are blocked.",
     }
-    // Also block bare port numbers (e.g. `nc 127.0.0.1 8090`, `python3 -c "...socket...8090..."`)
-    if (hasNetTool) {
-      const bareRe = new RegExp(`(?:^|[^0-9])${port}(?:$|[^0-9])`)
-      if (bareRe.test(joined)) {
+  }
+
+  // Don't flag a harmless `echo`/`printf` writing text to a file when no network tool or command chaining is used
+  const isSimpleEchoToFile =
+    !hasNetTool &&
+    /^\s*(?:echo|printf)\b[^|;&`$]*>{1,2}\s*\S+\s*$/i.test(joined.trim())
+
+  if (!isSimpleEchoToFile) {
+    for (const port of ports) {
+      // Match :PORT (URL/host:port), /dev/tcp/.../PORT, localhost PORT, 127.0.0.1 PORT, -p PORT, --port PORT
+      const explicitRe = new RegExp(
+        `(?::|\\/dev\\/(?:tcp|udp)\\/[^\\s/]+\\/|localhost\\s+|127\\.0\\.0\\.1\\s+|\\[::1\\]:?|-p\\s+|--port[=\\s]+)${port}(?:\\b|[^0-9])`,
+        "i",
+      )
+      if (explicitRe.test(joined)) {
         return {
           blocked: true,
           category: "control_port",
           detail: "Direct network access to ScopeLock service ports is blocked.",
+        }
+      }
+      // Also block bare port numbers next to network/scripting tools
+      if (hasNetTool) {
+        const bareRe = new RegExp(`(?:^|[^0-9])${port}(?:$|[^0-9])`)
+        if (bareRe.test(joined)) {
+          return {
+            blocked: true,
+            category: "control_port",
+            detail: "Direct network access to ScopeLock service ports is blocked.",
+          }
         }
       }
     }

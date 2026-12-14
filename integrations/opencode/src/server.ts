@@ -1,8 +1,8 @@
 import { Plugin } from "@opencode/plugin"
 import { appendFileSync } from "node:fs"
 import { spawn, type ChildProcess } from "node:child_process"
-import { loadConfig, readAdapterSecret } from "./config.ts"
-import { formatModelDenial, redactIdentifiers } from "./format.ts"
+import { loadConfig, readAdapterSecret, readHostUISecret } from "./config.ts"
+import { formatModelDenial, redactToolResult } from "./format.ts"
 import { checkBuiltinToolGuard } from "./guard.ts"
 import type {
   AdapterCallResponse,
@@ -67,6 +67,10 @@ async function ensureServiceStarted(
   cfg: ScopeLockPluginConfig,
   audit: (entry: Record<string, unknown>) => void,
 ): Promise<ChildProcess | undefined> {
+  if (cfg.urlError) {
+    audit({ kind: "non_local_url_refused", detail: cfg.urlError })
+    return undefined
+  }
   if (await isAdapterReachable(cfg)) {
     audit({ kind: "service_found", adapter_url: cfg.adapterUrl })
     return undefined
@@ -173,6 +177,8 @@ export default Plugin.define({
       const list: string[] = []
       const adapterSecret = readAdapterSecret(cfg.home)
       if (adapterSecret) list.push(adapterSecret)
+      const hostUISecret = readHostUISecret(cfg.home)
+      if (hostUISecret) list.push(hostUISecret)
       if (sessionToken) list.push(sessionToken)
       return list
     }
@@ -193,6 +199,10 @@ export default Plugin.define({
       path: string,
       init?: RequestInit & { sessionToken?: string },
     ): Promise<Response> {
+      if (cfg.urlError) {
+        audit({ kind: "non_local_url_refused", path, detail: cfg.urlError })
+        throw new Error(cfg.urlError)
+      }
       const extra: Record<string, string> = {}
       if (init?.sessionToken) {
         extra["X-ScopeLock-Session-Token"] = init.sessionToken
@@ -495,7 +505,7 @@ export default Plugin.define({
               await ctx.storage.remove(storageKey)
             } catch {}
             const rawText = formatMcpResultContent(result.result)
-            const safeText = redactIdentifiers(rawText, secrets)
+            const safeText = redactToolResult(rawText, secrets)
             if (result.result?.isError === true) {
               audit({ kind: "tool_result_error", tool: toolName, host_session_id: hostSessionId })
               throw new Error(safeText || "Protected tool returned an error.")
@@ -515,12 +525,10 @@ export default Plugin.define({
                 })
               } catch {}
             }
-            // Floor delay (~500ms) if a long-poll returns early, to avoid tight spin loops
-            if (waitS > 0) {
-              const elapsed = Date.now() - iterStart
-              if (elapsed < POLL_FLOOR_MS) {
-                await abortableSleep(POLL_FLOOR_MS - elapsed, signal)
-              }
+            // Unconditional 500ms floor delay (including wait_s=0 or missing proposal_id) to prevent tight spin loops
+            const elapsed = Date.now() - iterStart
+            if (elapsed < POLL_FLOOR_MS) {
+              await abortableSleep(POLL_FLOOR_MS - elapsed, signal)
             }
             continue
           }

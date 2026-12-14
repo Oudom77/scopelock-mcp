@@ -1,6 +1,11 @@
 import type { AllowedSummary, ContextState, GrantView, ProposalView, ScopeDiff, ScopeFields } from "./types.ts"
 
 const ID_PATTERN = /\b(?:ctx|cap|grant|slsess|prop|sess)_[a-zA-Z0-9_-]+\b/g
+const LONG_HEX_PATTERN = /\b[0-9a-fA-F]{32,}\b/g
+const LONG_B64_MIXED_PATTERN =
+  /(?<![A-Za-z0-9+/=_-])(?=[A-Za-z0-9+/_-]*[0-9])(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9+/=_-])/g
+const LONG_B64_SYMBOL_PATTERN =
+  /(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{31,}[+/=][A-Za-z0-9+/=_-]*(?![A-Za-z0-9+/=_-])/g
 
 /**
  * Strip single-host CIDR suffixes (/32 for IPv4, /128 for IPv6) for
@@ -32,6 +37,18 @@ export function redactIdentifiers(text: string, extraSecrets?: string[]): string
     }
   }
   out = out.replace(ID_PATTERN, "[redacted]")
+  return out
+}
+
+/**
+ * Redact identifiers, known secrets (adapter/host-ui/session), and long
+ * hex or base64/base64url token-like runs (>= 32 chars) from tool result text.
+ */
+export function redactToolResult(text: string, extraSecrets?: string[]): string {
+  let out = redactIdentifiers(text, extraSecrets)
+  out = out.replace(LONG_HEX_PATTERN, "[redacted]")
+  out = out.replace(LONG_B64_SYMBOL_PATTERN, "[redacted]")
+  out = out.replace(LONG_B64_MIXED_PATTERN, "[redacted]")
   return out
 }
 
@@ -175,7 +192,9 @@ export function getContextMissionState(ctx?: ContextState | null): {
   const rootSess = ctx.sessions.find((s) => s.session_id === ctx.root_session)
   const isRevoked =
     rootSess?.status === "revoked" ||
-    (!activeRootGrant && latestRootGrant?.status === "revoked")
+    (!activeRootGrant &&
+      latestRootGrant?.status === "revoked" &&
+      latestRootGrant?.revoked_reason !== "superseded")
   const isExpired = !activeRootGrant && !isRevoked && latestRootGrant?.status === "expired"
   return { activeRootGrant, latestRootGrant, isRevoked, isExpired }
 }

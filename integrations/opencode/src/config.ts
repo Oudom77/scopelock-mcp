@@ -7,6 +7,19 @@ import type { ScopeLockPluginConfig } from "./types.ts"
 const SRC_DIR = dirname(fileURLToPath(import.meta.url))
 const DEV_FAKE_SCRIPT = resolve(SRC_DIR, "../dev/fake_scopelock.py")
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"])
+
+export function isLoopbackUrl(urlStr: string): boolean {
+  try {
+    const u = new URL(urlStr)
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false
+    if (u.username || u.password) return false
+    return LOOPBACK_HOSTS.has(u.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
 function parsePort(urlStr: string, fallback: number): number {
   try {
     const u = new URL(urlStr)
@@ -55,6 +68,11 @@ export function loadConfig(options?: Record<string, unknown>): ScopeLockPluginCo
     process.env.SCOPELOCK_APPROVAL_URL?.trim() ||
     "http://127.0.0.1:8095"
   ).replace(/\/+$/, "")
+
+  let urlError: string | null = null
+  if (!isLoopbackUrl(adapterUrl) || !isLoopbackUrl(approvalUrl)) {
+    urlError = "adapter URL must be local"
+  }
 
   const adapterPort = parsePort(adapterUrl, 8090)
   const approvalPort = parsePort(approvalUrl, 8095)
@@ -115,6 +133,7 @@ export function loadConfig(options?: Record<string, unknown>): ScopeLockPluginCo
     startCommand,
     auditLogPath,
     maxWaitMs: maxWaitSeconds * 1000,
+    urlError,
   }
 }
 

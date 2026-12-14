@@ -12,6 +12,11 @@ import type { ContextState, GrantView, ProposalView, SessionView, TimelineEvent 
 const BOLD = 1
 const DIM = 2
 
+export interface ActionFeedback {
+  ok: boolean
+  message: string
+}
+
 export interface MissionControlProps {
   contexts: () => ContextState[]
   events: () => TimelineEvent[]
@@ -19,9 +24,9 @@ export interface MissionControlProps {
   connected: () => boolean
   theme: any
   keymap: any
-  onPause: (contextId: string) => Promise<void>
-  onResume: (contextId: string) => Promise<void>
-  onRevoke: (contextId: string, capabilityId?: string) => Promise<void>
+  onPause: (contextId: string) => Promise<ActionFeedback>
+  onResume: (contextId: string) => Promise<ActionFeedback>
+  onRevoke: (contextId: string, capabilityId?: string) => Promise<ActionFeedback>
   onReviewPending: (proposal: ProposalView) => void
   onClose: () => void
 }
@@ -129,6 +134,7 @@ export function MissionControl(props: MissionControlProps) {
   const [confirmRevoke, setConfirmRevoke] = createSignal(false)
   const [scrollOffset, setScrollOffset] = createSignal(0)
   const [actionBusy, setActionBusy] = createSignal(false)
+  const [feedback, setFeedback] = createSignal<ActionFeedback | null>(null)
   const [nowTick, setNowTick] = createSignal(Date.now())
 
   onMount(() => {
@@ -223,13 +229,13 @@ export function MissionControl(props: MissionControlProps) {
   async function togglePause() {
     const ctx = selectedContext()
     if (!ctx || actionBusy() || missionState().isRevoked) return
+    setFeedback(null)
     setActionBusy(true)
     try {
-      if (ctx.paused) {
-        await props.onResume(ctx.context_id)
-      } else {
-        await props.onPause(ctx.context_id)
-      }
+      const res = ctx.paused
+        ? await props.onResume(ctx.context_id)
+        : await props.onPause(ctx.context_id)
+      setFeedback(res)
     } finally {
       setActionBusy(false)
     }
@@ -239,9 +245,11 @@ export function MissionControl(props: MissionControlProps) {
     const ctx = selectedContext()
     if (!ctx || actionBusy() || missionState().isRevoked) return
     setConfirmRevoke(false)
+    setFeedback(null)
     setActionBusy(true)
     try {
-      await props.onRevoke(ctx.context_id, activeRootGrant()?.capability_id)
+      const res = await props.onRevoke(ctx.context_id, activeRootGrant()?.capability_id)
+      setFeedback(res)
     } finally {
       setActionBusy(false)
     }
@@ -311,6 +319,7 @@ export function MissionControl(props: MissionControlProps) {
       if (count > 1) {
         setSelectedIdx((i) => (i + 1) % count)
         setScrollOffset(0)
+        setFeedback(null)
       }
       return
     }
@@ -319,6 +328,7 @@ export function MissionControl(props: MissionControlProps) {
       if (count > 1) {
         setSelectedIdx((i) => (i - 1 + count) % count)
         setScrollOffset(0)
+        setFeedback(null)
       }
       return
     }
@@ -442,6 +452,14 @@ export function MissionControl(props: MissionControlProps) {
                 <text fg={colors().warning} attributes={BOLD}>
                   {`Pending request: ${ctx().pending[0].summary}`}
                 </text>
+              </Show>
+
+              <Show when={feedback()}>
+                {(fb) => (
+                  <text fg={fb().ok ? colors().success : colors().error} attributes={BOLD}>
+                    {fb().ok ? `✓ ${fb().message}` : `✗ ${fb().message}`}
+                  </text>
+                )}
               </Show>
 
               <Show when={showDetails()}>

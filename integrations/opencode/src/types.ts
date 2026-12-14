@@ -164,4 +164,5 @@ export interface ScopeLockPluginConfig {
   startCommand: string[]
   auditLogPath: string
   maxWaitMs: number
+  urlError: string | null
 }
