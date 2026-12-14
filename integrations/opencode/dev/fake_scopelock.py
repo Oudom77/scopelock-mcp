@@ -58,7 +58,11 @@ ARTIFACTS: dict[str, str] = {
         '192.168.56.10 - - [12/Jan/2026:03:16:40 +0000] "GET / HTTP/1.1" 200 612\n'
     ),
     "config-snapshot-01": (
-        "service: lab-web\nlisten_ports: [80, 443, 8080]\ntls_min_version: 1.3\n"
+        "service: lab-web\n"
+        "path: /srv/lab/artifacts/web-access-01-config/index.html\n"
+        "digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n"
+        "leaked_hex: deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567\n"
+        "leaked_b64: AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz-9876\n"
     ),
 }
 

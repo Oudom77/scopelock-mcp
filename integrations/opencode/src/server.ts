@@ -209,6 +209,7 @@ export default Plugin.define({
       }
       return fetch(`${cfg.adapterUrl}${path}`, {
         ...init,
+        redirect: "error",
         headers: {
           ...adapterHeaders(extra),
           ...(init?.headers as Record<string, string> | undefined),

@@ -42,6 +42,7 @@ export async function fetchAdapterState(cfg: ScopeLockPluginConfig): Promise<Api
   try {
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/state`, {
       headers: adapterHeaders(cfg),
+      redirect: "error",
       signal: AbortSignal.timeout(2000),
     })
     if (!resp.ok) return { ok: false, status: resp.status, error: await parseError(resp) }
@@ -60,6 +61,7 @@ export async function fetchProposal(
   try {
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/proposals/${encodeURIComponent(proposalId)}`, {
       headers: adapterHeaders(cfg),
+      redirect: "error",
       signal: AbortSignal.timeout(2000),
     })
     if (!resp.ok) return { ok: false, status: resp.status, error: await parseError(resp) }
@@ -77,6 +79,7 @@ export async function fetchEventHistory(
   try {
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/events?history=${limit}`, {
       headers: { ...adapterHeaders(cfg), Accept: "application/json" },
+      redirect: "error",
       signal: AbortSignal.timeout(2500),
     })
     if (!resp.ok) return { ok: false, status: resp.status, error: await parseError(resp) }
@@ -115,6 +118,7 @@ export async function decideProposal(
     const resp = await fetch(`${cfg.approvalUrl}/operator/decide`, {
       method: "POST",
       headers: hostUIHeaders(cfg),
+      redirect: "error",
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(5000),
     })
@@ -131,6 +135,7 @@ export async function pauseContext(cfg: ScopeLockPluginConfig, contextId: string
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/pause`, {
       method: "POST",
       headers: adapterHeaders(cfg),
+      redirect: "error",
       body: JSON.stringify({ context_id: contextId }),
       signal: AbortSignal.timeout(3000),
     })
@@ -150,6 +155,7 @@ export async function resumeContext(
     const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/resume`, {
       method: "POST",
       headers: adapterHeaders(cfg),
+      redirect: "error",
       body: JSON.stringify({ context_id: contextId }),
       signal: AbortSignal.timeout(3000),
     })
@@ -169,6 +175,7 @@ export async function revokeMission(
     const resp = await fetch(`${cfg.approvalUrl}/operator/revoke`, {
       method: "POST",
       headers: hostUIHeaders(cfg),
+      redirect: "error",
       body: JSON.stringify(params),
       signal: AbortSignal.timeout(3000),
     })
@@ -192,6 +199,7 @@ export async function streamAdapterEvents(
     try {
       const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/events`, {
         headers: { ...adapterHeaders(cfg), Accept: "text/event-stream" },
+        redirect: "error",
         signal,
       })
       if (!resp.ok || !resp.body) {

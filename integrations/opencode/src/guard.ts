@@ -40,11 +40,12 @@ const BUILTIN_TOOLS = new Set([
 
 // Glob/wildcard patterns that could reach ScopeLock secrets under ~/.config
 const SECRET_GLOB_PATTERNS = [
-  /\.config\/[^\s"'`]*sco[\*\?\[]/i,
+  /\.config\/[^\s"'`]*sco[^\s"'`]*[\*\?\[]/i,
   /\.config\/s[\*\?\[]/i,
-  /\.config\/[^/\s"'`]*\*[^/\s"'`]*\/[^\s"'`]*secret/i,
+  /\.config\/[^/\s"'`]*[\*\?\[]+[^/\s"'`]*\/[^\s"'`]*(?:secret|\.sec)/i,
+  /\.config\/[^\s"'`]*\/(?:adapter|host-ui|approval|gateway|scopelock)\.s[\*\?\[]/i,
   /\.config\/[^\s"'`]*\*[^\s"'`]*secret/i,
-  /\.config\/[^\s"'`]*\*\.secret/i,
+  /\.config\/[^\s"'`]*\*\.sec/i,
   /scopelock\/[^\s"'`]*[\*\?\[]/i,
   /(?:^|[\s/"'`])\*\.secret(?:\b|$|[\s"'`])/i,
   /\*adapter\*secret/i,

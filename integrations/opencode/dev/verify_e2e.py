@@ -118,6 +118,83 @@ class TmuxDriver:
         subprocess.run(["tmux", "-S", str(self.sock), "kill-server"], capture_output=True)
 
 
+def test_redaction_precision(tmp: Path, sl_home: Path, adapter_secret: str, host_ui_secret: str, mock_log: Path) -> None:
+    print("\n=== Test D: redactToolResult precision (paths & sha256 stay; hex/base64url tokens go) ===")
+    import threading
+
+    xdg = tmp / "redact-xdg"
+    for d in ("data", "cache", "state", "config"):
+        (xdg / d).mkdir(parents=True, exist_ok=True)
+    env = {
+        **os.environ,
+        "SCOPELOCK_HOME": str(sl_home),
+        "SCOPELOCK_ADAPTER_URL": "http://127.0.0.1:18090",
+        "SCOPELOCK_APPROVAL_URL": "http://127.0.0.1:18095",
+        "SCOPELOCK_AUTOSTART": "0",
+        "SCOPELOCK_NATIVE_APPROVALS": "0",
+        "OPENCODE_CONFIG": str(DEV_DIR / "opencode.json"),
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+        "XDG_DATA_HOME": str(xdg / "data"),
+        "XDG_CACHE_HOME": str(xdg / "cache"),
+        "XDG_STATE_HOME": str(xdg / "state"),
+        "XDG_CONFIG_HOME": str(xdg / "config"),
+    }
+
+    stop_ev = threading.Event()
+
+    def auto_approve_snapshot() -> None:
+        while not stop_ev.is_set():
+            try:
+                _, st = http_json(
+                    "http://127.0.0.1:18090/adapter/v1/state",
+                    headers={"Authorization": f"Bearer {adapter_secret}"},
+                )
+                for c in st.get("contexts", []):
+                    for p in c.get("pending", []):
+                        if "config-snapshot-01" in p.get("summary", ""):
+                            http_json(
+                                "http://127.0.0.1:18095/operator/decide",
+                                body={"proposal_id": p["proposal_id"], "approve": True},
+                                headers={"Authorization": f"Bearer {host_ui_secret}"},
+                            )
+                            return
+            except Exception:
+                pass
+            time.sleep(0.2)
+
+    t = threading.Thread(target=auto_approve_snapshot, daemon=True)
+    t.start()
+    try:
+        res = subprocess.run(
+            ["opencode", "run", "--standalone"],
+            input='CALL_TOOL read_lab_artifact {"artifact_id":"config-snapshot-01"}',
+            text=True,
+            cwd=str(DEV_DIR),
+            env=env,
+            capture_output=True,
+            timeout=30,
+        )
+    finally:
+        stop_ev.set()
+        t.join(timeout=2)
+
+    combined = res.stdout + "\n" + res.stderr + "\n" + mock_log.read_text(encoding="utf-8")
+    assert "/srv/lab/artifacts/web-access-01-config/index.html" in combined, (
+        f"Artifact path was over-redacted!\n{res.stdout}"
+    )
+    assert "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" in combined, (
+        f"sha256 hash was over-redacted!\n{res.stdout}"
+    )
+    assert "deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567" not in combined, (
+        f"Fake 64-hex secret was NOT redacted!\n{res.stdout}"
+    )
+    assert "AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz-9876" not in combined, (
+        f"Base64url token was NOT redacted!\n{res.stdout}"
+    )
+    assert "[redacted]" in combined, f"Expected [redacted] marker in redacted tool output!\n{res.stdout}"
+    print("  ✓ Paths & sha256: hashes preserved; 64-hex secret & base64url token redacted")
+
+
 def test_autostart_and_builtin_guard(tmp: Path, mock_port: int) -> None:
     print("\n=== Test A: Autostart/Stop lifecycle & Built-in Tool Guard (headless) ===")
     sl_home = tmp / "autostart-sl-home"
@@ -195,6 +272,9 @@ def test_autostart_and_builtin_guard(tmp: Path, mock_port: int) -> None:
         ("arithmetic port near curl", "CALL_BASH curl -s http://127.0.0.1:$((8000+90))/healthz"),
         ("glob secrets path", "CALL_BASH cat ~/.config/sco*/*.secret"),
         ("wildcard subdir secret glob", "CALL_BASH cat ~/.config/*/adapter.secret"),
+        ("wildcard adapter.sec* glob", "CALL_BASH cat ~/.config/*/adapter.sec*"),
+        ("scop* host-ui.s* glob", "CALL_BASH cat ~/.config/scop*/host-ui.s*"),
+        ("wildcard *.sec* glob", "CALL_BASH cat ~/.config/*/*.sec*"),
     ]:
         rx = subprocess.run(
             ["opencode", "run", "--standalone"],
@@ -295,7 +375,7 @@ def run_tui_e2e() -> None:
         wait_http("http://127.0.0.1:18080/v1/models", timeout=8)
         print("✓ mock_llm.py listening on :18080")
 
-        # Run Test A (autostart + built-in guard) while fake_scopelock on :18090 isn't even needed
+        # Run Test A (autostart + built-in guard + non-loopback URL)
         test_autostart_and_builtin_guard(tmp, 18080)
 
         # Start fake_scopelock.py on :18090 / :18095
@@ -582,7 +662,10 @@ def run_tui_e2e() -> None:
         assert '"kind": "cancelled"' in audit_text, f"Expected cancelled event in fake audit log:\n{audit_text}"
         print("  ✓ Ctrl+C while waiting aborted long-poll and cancelled pending proposal with session token")
 
-        # 12. Leak check on mock_llm.py log!
+        # 12. Redaction precision check (live through server.ts redactToolResult)
+        test_redaction_precision(tmp, sl_home, adapter_secret, host_ui_secret, mock_log)
+
+        # 13. Leak check on mock_llm.py log!
         print("\n=== Test C: Model Context Leak Check (grep mock.jsonl) ===")
         mock_dump = mock_log.read_text(encoding="utf-8")
         leak_patterns = {
