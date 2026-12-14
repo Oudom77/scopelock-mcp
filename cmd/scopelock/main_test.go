@@ -53,18 +53,33 @@ func TestFilteredEnvForOpenCodeStripsSensitiveSecrets(t *testing.T) {
 		}
 	}
 	slices.Sort(scopelockVars)
-	wantVars := []string{"SCOPELOCK_APPROVAL_URL", "SCOPELOCK_GATEWAY_URL", "SCOPELOCK_HOME"}
+	wantVars := []string{"SCOPELOCK_ADAPTER_URL", "SCOPELOCK_APPROVAL_URL", "SCOPELOCK_HOME"}
 	if !slices.Equal(scopelockVars, wantVars) {
 		t.Fatalf("unexpected SCOPELOCK_* vars for OpenCode: got %v, want %v", scopelockVars, wantVars)
 	}
 	for _, want := range []string{
 		"PATH=/usr/bin",
 		"SCOPELOCK_HOME=" + home,
-		"SCOPELOCK_GATEWAY_URL=http://127.0.0.1:8090",
+		"SCOPELOCK_ADAPTER_URL=http://127.0.0.1:8090",
 		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8095",
 	} {
 		if !slices.Contains(got, want) {
 			t.Fatalf("expected %q in env, got %v", want, got)
+		}
+	}
+
+	// Explicit non-secret SCOPELOCK_ADAPTER_URL and SCOPELOCK_APPROVAL_URL overrides pass through.
+	overridden := filteredEnvForOpenCode(append(base,
+		"SCOPELOCK_ADAPTER_URL=http://127.0.0.1:8190",
+		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8195",
+	), home, addrs)
+	for _, want := range []string{
+		"SCOPELOCK_HOME=" + home,
+		"SCOPELOCK_ADAPTER_URL=http://127.0.0.1:8190",
+		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8195",
+	} {
+		if !slices.Contains(overridden, want) {
+			t.Fatalf("expected override %q in env, got %v", want, overridden)
 		}
 	}
 	for _, kv := range got {
@@ -819,7 +834,7 @@ func TestOpenCodeLaunchEnvContainsNoSecretsAndRejectsLegacyGateway(t *testing.T)
 	}
 	for _, want := range []string{
 		"SCOPELOCK_HOME=" + home,
-		"SCOPELOCK_GATEWAY_URL=http://" + flowAddr,
+		"SCOPELOCK_ADAPTER_URL=http://" + flowAddr,
 		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8095",
 	} {
 		if !strings.Contains(envText, want) {

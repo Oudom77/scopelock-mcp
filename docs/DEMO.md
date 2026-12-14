@@ -201,7 +201,7 @@ CALL_TOOL read_lab_artifact {"artifact_id":"auth-log-01"}
 | Symptom | Fix |
 |---|---|
 | `gateway at http://127.0.0.1:8090 is running without the host adapter (/adapter/v1/tools returned 404)` | A legacy `scopelock up` stack is still running. Run `./bin/scopelock stop`, then re-run `./bin/scopelock opencode`. |
-| `port 127.0.0.1:8090 is already in use` (or `:8095` / `:9000`) | Stop the existing stack (`./bin/scopelock stop`), or launch with overrides: `SCOPELOCK_GATEWAY_PORT=8190 SCOPELOCK_APPROVAL_PORT=8195 SCOPELOCK_BACKEND_PORT=9100 SCOPELOCK_MOCK_CONTROL_PORT=9101 ./bin/scopelock opencode`. |
+| `port 127.0.0.1:8090 is already in use` (or `:8095` / `:9000`) | Stop the existing stack (`./bin/scopelock stop`), or launch with overrides: `SCOPELOCK_GATEWAY_PORT=8190 SCOPELOCK_APPROVAL_PORT=8195 SCOPELOCK_BACKEND_PORT=9100 SCOPELOCK_MOCK_CONTROL_PORT=9101 ./bin/scopelock opencode` (the launcher automatically sets `SCOPELOCK_ADAPTER_URL` and `SCOPELOCK_APPROVAL_URL` for the plugin, and passes through explicit overrides). |
 | `gateway ... rejected the host adapter secret (401)` | An already-running gateway used a different `SCOPELOCK_HOME`. Run `./bin/scopelock stop` and restart `./bin/scopelock opencode`. |
 | Local `llama-server` (`:8080`) is slow, offline, or ignores instructions | Switch immediately to the scripted model: start `python3 -I ~/scopelock-flow-lab/harness/mock_llm.py 18080 /tmp/mock-llm.jsonl` and run `./bin/scopelock opencode -- --model scripted/mock-a`. |
 | OpenCode or both models are unavailable | Fall back to the deterministic Go demo: `./bin/scopelock demo` (runs the full 18-step verification in-process on loopback with no LLM and no network). |
