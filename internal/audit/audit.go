@@ -31,6 +31,8 @@ const (
 	TaskCapabilityIssued     = "TASK_CAPABILITY_PROVIDED"
 	TaskCapabilityMissing    = "TASK_CAPABILITY_UNAVAILABLE"
 	CapabilityInspected      = "CAPABILITY_INSPECTED"
+	ApprovalPending          = "APPROVAL_PENDING"
+	MissionPaused            = "MISSION_PAUSED"
 	ApprovalGranted          = "APPROVAL_GRANTED"
 	ApprovalDenied           = "APPROVAL_DENIED"
 	ApprovalExpired          = "APPROVAL_EXPIRED"
@@ -55,6 +57,7 @@ type Contract struct {
 
 // Event is one authorization decision.
 type Event struct {
+	Principal string    `json:"principal,omitempty"`
 	Time      time.Time `json:"time"`
 	RequestID string    `json:"request_id"`
 	Endpoint  string    `json:"endpoint"`

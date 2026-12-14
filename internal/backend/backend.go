@@ -114,10 +114,16 @@ type Client struct {
 // New returns an authenticated client with bounded timeouts, disabled
 // redirects, and response-size limits.
 func New(endpoint, secret string, timeout time.Duration) *Client {
+	return NewWithTransport(endpoint, secret, timeout, http.DefaultTransport.(*http.Transport))
+}
+
+// NewWithTransport keeps the authenticated, request-correlating transport
+// wrapper when using a custom dialer (including in-memory HTTP tests).
+func NewWithTransport(endpoint, secret string, timeout time.Duration, transport *http.Transport) *Client {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	base := http.DefaultTransport.(*http.Transport).Clone()
+	base := transport.Clone()
 	base.ResponseHeaderTimeout = min(timeout, 3*time.Second)
 	base.DisableKeepAlives = true
 	hc := &http.Client{

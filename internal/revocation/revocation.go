@@ -129,18 +129,7 @@ func (s *Store) RevokeCapability(id, reason string) error {
 	if len(id) < 16 {
 		return errors.New("revocation: capability id must be at least 16 hex characters")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadLocked(); err != nil {
-		return err
-	}
-	s.state.Capabilities[id] = Entry{
-		ID:        id,
-		Kind:      "capability",
-		Reason:    reason,
-		RevokedAt: s.now().UTC(),
-	}
-	return s.persistLocked()
+	return s.revoke("capability", id, reason)
 }
 
 // RevokeSession marks a session ID as revoked.
@@ -149,18 +138,7 @@ func (s *Store) RevokeSession(sessionID, reason string) error {
 	if sessionID == "" {
 		return errors.New("revocation: session id is required")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadLocked(); err != nil {
-		return err
-	}
-	s.state.Sessions[sessionID] = Entry{
-		ID:        sessionID,
-		Kind:      "session",
-		Reason:    reason,
-		RevokedAt: s.now().UTC(),
-	}
-	return s.persistLocked()
+	return s.revoke("session", sessionID, reason)
 }
 
 // RevokeContext revokes an entire root authorization context (task tree).
@@ -169,16 +147,34 @@ func (s *Store) RevokeContext(contextID, reason string) error {
 	if contextID == "" {
 		return errors.New("revocation: context id is required")
 	}
+	return s.revoke("context", contextID, reason)
+}
+
+// The gateway can supersede a mission while the approval service or CLI
+// revokes another one. Serialize the entire read-modify-rename across stores.
+func (s *Store) revoke(kind, id, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.reloadLocked(); err != nil {
-		return err
+	if s.path != "" {
+		unlock, err := lockUpdates(s.path)
+		if err != nil {
+			return fmt.Errorf("%w: lock updates: %v", ErrUnavailable, err)
+		}
+		defer unlock()
+		if err := s.reloadLocked(); err != nil {
+			return err
+		}
 	}
-	s.state.Contexts[contextID] = Entry{
-		ID:        contextID,
-		Kind:      "context",
-		Reason:    reason,
-		RevokedAt: s.now().UTC(),
+	entry := Entry{ID: id, Kind: kind, Reason: reason, RevokedAt: s.now().UTC()}
+	switch kind {
+	case "capability":
+		s.state.Capabilities[id] = entry
+	case "session":
+		s.state.Sessions[id] = entry
+	case "context":
+		s.state.Contexts[id] = entry
+	default:
+		return errors.New("revocation: invalid entry kind")
 	}
 	return s.persistLocked()
 }

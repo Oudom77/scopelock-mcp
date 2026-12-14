@@ -178,6 +178,10 @@ func (g *Gateway) withCallerContext(next http.Handler) http.Handler {
 				as.err = session.ErrUnknownSession
 			} else {
 				as.session, as.err = g.cfg.Broker.Sessions.Authenticate(tok)
+				// Host tokens cannot bypass adapter controls via the MCP listener.
+				if strings.HasPrefix(as.session.ExternalRef, session.HostRefPrefix) {
+					as = authenticatedSession{err: session.ErrUnknownSession}
+				}
 			}
 			ctx = context.WithValue(ctx, callerSessionCtxKey{}, as)
 		}
@@ -190,7 +194,11 @@ func (g *Gateway) withCallerContext(next http.Handler) http.Handler {
 //	/orchestrator/mcp   get_task_capability, request_approval, delegate_capability, inspect_capability (mandatory bearer auth)
 //	/worker/mcp         scan_tcp, read_lab_artifact, inspect_capability (optional bearer auth + Biscuit/broker session)
 //	/healthz            liveness
-func (g *Gateway) Handler() http.Handler {
+func (g *Gateway) Handler() http.Handler { return g.HandlerWithAdapter(nil) }
+
+// HandlerWithAdapter keeps the optional host API under the same request
+// size, host and cross-origin protections as the MCP endpoints.
+func (g *Gateway) HandlerWithAdapter(adapter http.Handler) http.Handler {
 	opts := &mcp.StreamableHTTPOptions{
 		Stateless:                    true,
 		JSONResponse:                 true,
@@ -208,6 +216,9 @@ func (g *Gateway) Handler() http.Handler {
 	}
 
 	mux := http.NewServeMux()
+	if adapter != nil {
+		mux.Handle("/adapter/v1/", adapter)
+	}
 	mux.Handle(PathOrchestrator, orchHandler)
 	mux.Handle(PathWorker, workerHandler)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
