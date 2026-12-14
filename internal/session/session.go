@@ -28,6 +28,12 @@ import (
 	"scopelock-mcp/internal/statefile"
 )
 
+// HostRefPrefix reserves sessions for the host API, including its pause checks.
+const HostRefPrefix = "opencode:"
+
+// MaxChainLength includes the root and the leaf.
+const MaxChainLength = 16
+
 // Lifecycle states for a session.
 const (
 	StatusActive  = "active"
@@ -241,6 +247,34 @@ func (r *Registry) CreateChild(parentID, externalRef string, ttl time.Duration) 
 	return s, authTok, nil
 }
 
+// RotateToken replaces a live session's channel credential without changing
+// its identity, ancestry, or lifetime. Publish the new index only after saving.
+func (r *Registry) RotateToken(id string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	old, ok := r.sessions[id]
+	if !ok {
+		return "", ErrUnknownSession
+	}
+	if err := r.activeChainLocked(old, r.now().UTC()); err != nil {
+		return "", err
+	}
+	token, err := randomID("slsess_", 24)
+	if err != nil {
+		return "", err
+	}
+	next := old
+	next.AuthTokenHash = hashToken(token)
+	r.sessions[id] = next
+	if err := r.persistLocked(); err != nil {
+		r.sessions[id] = old
+		return "", err
+	}
+	delete(r.byHash, old.AuthTokenHash)
+	r.byHash[next.AuthTokenHash] = id
+	return token, nil
+}
+
 // Authenticate validates an opaque session channel token and verifies the
 // session (and all ancestors) are active and unexpired.
 func (r *Registry) Authenticate(authToken string) (Session, error) {
@@ -287,7 +321,7 @@ func (r *Registry) SessionChain(sessionID string) ([]string, error) {
 	}
 	chain := make([]string, 0, 4)
 	cur := s
-	for depth := 0; depth < 16; depth++ {
+	for depth := 0; depth < MaxChainLength; depth++ {
 		chain = append(chain, cur.ID)
 		if cur.ParentSessionID == "" {
 			return chain, nil
@@ -303,7 +337,7 @@ func (r *Registry) SessionChain(sessionID string) ([]string, error) {
 
 func (r *Registry) activeChainLocked(s Session, now time.Time) error {
 	cur := s
-	for depth := 0; depth < 16; depth++ {
+	for depth := 0; depth < MaxChainLength; depth++ {
 		if err := cur.Active(now); err != nil {
 			return err
 		}

@@ -594,3 +594,21 @@ func TestOpenCodeURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHostFlags(t *testing.T) {
+	home := t.TempDir()
+	for _, tc := range []struct {
+		name, dir         string
+		gateway, approval []string
+	}{
+		{"up", "", []string{"--implicit-worker-grant"}, nil},
+		{"opencode", home, []string{"--host-adapter"}, []string{"--host-ui-secret", filepath.Join(home, "host-ui.secret")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway, approval := hostFlags(tc.dir)
+			if !slices.Equal(gateway, tc.gateway) || !slices.Equal(approval, tc.approval) {
+				t.Fatalf("gateway=%v approval=%v", gateway, approval)
+			}
+		})
+	}
+}

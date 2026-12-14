@@ -5,8 +5,10 @@
 // Security boundary:
 //   - Only the trusted approval/issuer process holds secrets/issuer.key and the
 //     out-of-band human approval credential (secrets/approval.secret).
-//   - Neither OpenCode nor scopelock-gateway can approve proposals or mint
-//     root capabilities.
+//   - The gateway cannot approve or sign. With native approvals enabled,
+//     the trusted host UI can approve proposals using a distinct credential.
+//     This requires a trusted runtime and does not protect against an attacker
+//     running as the same OS user.
 //   - Proposals are validated deterministically in Go against an administrator-
 //     defined maximum ceiling before being presented to the human.
 //   - On approval, the canonical approved scope is frozen, hashed with SHA-256,
@@ -30,16 +32,16 @@ const (
 
 // Limits on proposal metadata and timeouts.
 const (
-	DefaultProposalTTL     = 2 * time.Minute
-	MaxProposalTTL         = 10 * time.Minute
-	DefaultMaxGrantTTL     = 30 * time.Minute
-	MinGrantTTL            = 10 * time.Second
-	MaxSummaryLen          = 500
-	MaxNoteItems           = 16
-	MaxNoteItemLen         = 200
-	MaxDelegationDepthCap  = 3
-	MaxPendingProposals    = 128
-	MaxStoredProposals     = 512
+	DefaultProposalTTL    = 2 * time.Minute
+	MaxProposalTTL        = 10 * time.Minute
+	DefaultMaxGrantTTL    = 30 * time.Minute
+	MinGrantTTL           = 10 * time.Second
+	MaxSummaryLen         = 500
+	MaxNoteItems          = 16
+	MaxNoteItemLen        = 200
+	MaxDelegationDepthCap = 3
+	MaxPendingProposals   = 128
+	MaxStoredProposals    = 512
 )
 
 // Ceiling defines the administrator's hard upper bound on what any dynamic

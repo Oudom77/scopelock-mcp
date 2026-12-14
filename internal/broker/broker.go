@@ -104,12 +104,16 @@ func newGrantID() (string, error) {
 
 // BindRoot verifies a root Biscuit capability and binds it to an authenticated
 // orchestrator session inside the broker. Raw token bytes remain server-side.
-func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expiresAt time.Time) (GrantView, error) {
-	if orchSession.Role != policy.RoleOrchestrator {
+func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expiresAt time.Time, approved ...policy.Scope) (GrantView, error) {
+	if orchSession.Role != policy.RoleOrchestrator || len(approved) > 1 {
 		return GrantView{}, fmt.Errorf("%w: root grants may only bind to orchestrator sessions", ErrUnauthorizedGrant)
 	}
-	if _, err := b.Sessions.Get(orchSession.ID); err != nil {
+	registered, err := b.Sessions.Get(orchSession.ID)
+	if err != nil {
 		return GrantView{}, err
+	}
+	if registered.ContextID != orchSession.ContextID || registered.Role != orchSession.Role {
+		return GrantView{}, ErrUnauthorizedGrant
 	}
 	inf, err := b.Verifier.Inspect(rootToken)
 	if err != nil {
@@ -140,6 +144,11 @@ func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expires
 		DelegationDepth:  inf.Depth,
 		ExpiresAt:        expiresAt,
 	}
+	// Optional trusted approval metadata is for display and scope planning.
+	// Only the signed Biscuit authorizes execution.
+	if len(approved) == 1 {
+		view.Scope = approved[0]
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.grants[gid] = storedGrant{
@@ -160,16 +169,33 @@ type DelegationOutput struct {
 	WorkerAuthToken string
 }
 
-// Delegate attenuates an orchestrator-owned grant offline into a narrower
-// worker-bound child Biscuit, creates a dedicated authenticated worker session
+// Delegate attenuates a session-owned grant offline into a narrower
+// worker-bound child Biscuit, uses a registered direct child or creates a worker session
 // inheriting the parent's ContextID, and stores the child Biscuit strictly
 // inside the broker.
-func (b *Broker) Delegate(orchSession session.Session, parentGrantID string, scope policy.Scope, ttl time.Duration) (DelegationOutput, error) {
-	if orchSession.Role != policy.RoleOrchestrator {
+// Only trusted host code can specify a registered child. The ordinary
+// delegation API remains orchestrator-only.
+func (b *Broker) Delegate(parent session.Session, parentGrantID string, scope policy.Scope, ttl time.Duration, childID ...string) (DelegationOutput, error) {
+	if len(childID) == 0 && parent.Role != policy.RoleOrchestrator {
 		return DelegationOutput{}, fmt.Errorf("%w: only orchestrator sessions may delegate", ErrUnauthorizedGrant)
 	}
-	if _, err := b.Sessions.Get(orchSession.ID); err != nil {
+	registered, err := b.Sessions.Get(parent.ID)
+	if err != nil {
 		return DelegationOutput{}, err
+	}
+	if registered.ContextID != parent.ContextID || registered.Role != parent.Role || len(childID) > 1 {
+		return DelegationOutput{}, ErrUnauthorizedGrant
+	}
+	var workerSess session.Session
+	var workerAuthTok string
+	if len(childID) == 1 {
+		workerSess, err = b.Sessions.Get(childID[0])
+		if err != nil {
+			return DelegationOutput{}, err
+		}
+		if workerSess.ParentSessionID != parent.ID || workerSess.ContextID != parent.ContextID || workerSess.Role != policy.RoleWorker {
+			return DelegationOutput{}, ErrUnauthorizedGrant
+		}
 	}
 	now := b.Now().UTC()
 	if ttl <= 0 {
@@ -182,15 +208,22 @@ func (b *Broker) Delegate(orchSession session.Session, parentGrantID string, sco
 		}
 	}
 
-	parentToken, parentView, err := b.ResolveForCaller(orchSession, parentGrantID)
+	parentToken, parentView, err := b.ResolveForCaller(parent, parentGrantID)
 	if err != nil {
 		return DelegationOutput{}, err
 	}
 
 	// Inherit the stable root ContextID and restrict the child block to worker role.
-	scope.ContextID = orchSession.ContextID
+	scope.ContextID = parent.ContextID
 	scope.AllowedRole = policy.RoleWorker
 	scope.NotAfter = now.Add(ttl)
+	if len(childID) == 1 {
+		for _, limit := range []time.Time{parentView.ExpiresAt, workerSess.ExpiresAt} {
+			if !limit.IsZero() && limit.Before(scope.NotAfter) {
+				scope.NotAfter = limit
+			}
+		}
+	}
 	scope, err = scope.Normalize()
 	if err != nil {
 		return DelegationOutput{}, err
@@ -208,9 +241,11 @@ func (b *Broker) Delegate(orchSession session.Session, parentGrantID string, sco
 		return DelegationOutput{}, err
 	}
 
-	workerSess, workerAuthTok, err := b.Sessions.CreateChild(orchSession.ID, "", ttl)
-	if err != nil {
-		return DelegationOutput{}, err
+	if len(childID) == 0 {
+		workerSess, workerAuthTok, err = b.Sessions.CreateChild(parent.ID, "", ttl)
+		if err != nil {
+			return DelegationOutput{}, err
+		}
 	}
 	gid, err := newGrantID()
 	if err != nil {
@@ -305,18 +340,46 @@ func (b *Broker) ResolveForCaller(callerSession session.Session, grantID string)
 		g.view.ContextID != callerSession.ContextID {
 		return nil, GrantView{}, ErrUnauthorizedGrant
 	}
-	chain, err := b.Sessions.SessionChain(callerSession.ID)
-	if err != nil {
-		return nil, GrantView{}, ErrUnauthorizedGrant
-	}
-	revoked, _, err := b.Revocation.CheckChain(g.revocationIDs, chain, callerSession.ContextID)
-	if err != nil {
-		return nil, GrantView{}, err // fail closed on revocation store error
-	}
-	if revoked {
-		return nil, g.view, ErrGrantRevoked
+	if err := b.checkGrant(g); err != nil {
+		if errors.Is(err, ErrGrantRevoked) {
+			return nil, g.view, err
+		}
+		return nil, GrantView{}, err
 	}
 	return append([]byte(nil), g.token...), g.view, nil
+}
+
+// CheckGrant checks the lifecycle of an explicit grant for the trusted
+// control plane. It never resolves or returns a credential.
+func (b *Broker) CheckGrant(grantID string) error {
+	b.mu.RLock()
+	g, ok := b.grants[grantID]
+	b.mu.RUnlock()
+	if !ok {
+		return ErrNoGrant
+	}
+	if _, err := b.Sessions.Get(g.view.OwnerSessionID); err != nil {
+		return err
+	}
+	return b.checkGrant(g)
+}
+
+func (b *Broker) checkGrant(g storedGrant) error {
+	if !g.view.ExpiresAt.IsZero() && !b.Now().Before(g.view.ExpiresAt) {
+		return ErrGrantExpired
+	}
+	chain, err := b.Sessions.SessionChain(g.view.OwnerSessionID)
+	if err != nil {
+		return ErrUnauthorizedGrant
+	}
+	revoked, _, err := b.Revocation.CheckChain(g.revocationIDs, chain, g.view.ContextID)
+	if err != nil {
+		return err
+	}
+	if revoked {
+		return ErrGrantRevoked
+	}
+	return nil
 }
 
 // RevokeGrant revokes the grant's Biscuit revocation ID (cascading to all

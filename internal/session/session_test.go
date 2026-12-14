@@ -76,3 +76,44 @@ func TestSessionLifecycleAndCascadingRevocation(t *testing.T) {
 		t.Fatalf("reloaded registry did not preserve revocation: %v", err)
 	}
 }
+
+func TestRotateTokenPersistsAndPreservesAncestry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	reg, err := NewRegistry(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, old, err := reg.CreateRoot("", "root", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, childToken, err := reg.CreateChild(root.ID, "helper", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := reg.RotateToken(root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := NewRegistry(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*Registry{reg, reloaded} {
+		if _, err := r.Authenticate(old); !errors.Is(err, ErrUnknownSession) {
+			t.Fatal("stale token accepted")
+		}
+		if got, err := r.Authenticate(next); err != nil || got.ID != root.ID || !got.ExpiresAt.Equal(root.ExpiresAt) {
+			t.Fatal("identity or expiration changed")
+		}
+		if got, err := r.Authenticate(childToken); err != nil || got.ParentSessionID != root.ID {
+			t.Fatal("child lost")
+		}
+	}
+	if err := reg.Close(root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.RotateToken(child.ID); !errors.Is(err, ErrSessionClosed) {
+		t.Fatal("closed child rotated")
+	}
+}

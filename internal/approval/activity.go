@@ -59,7 +59,9 @@ func LoadCorrelatedActivity(auditPath, execLogPath string, limit int) []Activity
 			sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
 			for sc.Scan() {
 				var ev audit.Event
-				if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.RequestID != "" {
+				// Read-only UI polling must not displace execution evidence.
+				if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.RequestID != "" &&
+					!(ev.Principal == "host-ui" && (ev.Tool == "activity" || ev.Tool == "proposals")) {
 					events = append(events, ev)
 				}
 			}

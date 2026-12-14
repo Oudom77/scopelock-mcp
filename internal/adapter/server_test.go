@@ -1,0 +1,651 @@
+package adapter
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"scopelock-mcp/internal/approval"
+	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/broker"
+	"scopelock-mcp/internal/delegation"
+	"scopelock-mcp/internal/firewall"
+	"scopelock-mcp/internal/mocktool"
+	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/revocation"
+	"scopelock-mcp/internal/session"
+	"scopelock-mcp/internal/toolcontract"
+)
+
+const (
+	base   = "http://127.0.0.1/adapter/v1/"
+	secret = "test-adapter"
+	ui     = "test-host-ui"
+	a      = "192.168.56.110"
+	b      = "192.168.56.111"
+)
+
+type lab struct {
+	http, operator *http.Client
+	svc            *approval.Service
+	br             *broker.Broker
+	mock           *mocktool.Server
+	log            *audit.Recorder
+	uiLog          string
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Exercise both HTTP handlers, the actual approval client and signed Biscuits,
+// and the real MCP backend over Go's in-memory HTTP test network.
+func setup(t *testing.T) *lab {
+	t.Helper()
+	l := &lab{mock: mocktool.New(), log: &audit.Recorder{}, uiLog: filepath.Join(t.TempDir(), "audit.log")}
+	pub, priv, err := auth.GenerateIssuerKey()
+	check(t, err)
+	v, err := auth.NewVerifier(pub, "test")
+	check(t, err)
+	reg, err := session.NewRegistry("", nil)
+	check(t, err)
+	rev, err := revocation.New("", nil)
+	check(t, err)
+	l.br, err = broker.New(v, reg, rev, 5*time.Minute, nil)
+	check(t, err)
+	l.svc, err = approval.NewService(approval.ServiceConfig{IssuerKey: priv, Audience: "test", Revocation: rev,
+		Ceiling: &approval.Ceiling{Networks: []string{"192.168.56.0/24"}, Ports: []int{22, 80, 443}, Artifacts: []string{"auth-log-01"}}})
+	check(t, err)
+	app, err := approval.NewHTTPServer(approval.ServerConfig{Service: l.svc, GatewaySecret: "gateway", OperatorSecret: "console", HostUISecret: ui, AuditLogPath: l.uiLog})
+	check(t, err)
+	l.operator = httptest.NewTestServer(t, app.Handler()).Client()
+	ac, err := approval.NewClient("http://127.0.0.1", "gateway")
+	check(t, err)
+	ac.HTTPClient = l.operator
+	back := httptest.NewTestServer(t, l.mock.MCPHandler("backend")).Client()
+	up := backend.NewWithTransport("http://127.0.0.1/mcp", "backend", 5*time.Second, back.Transport.(*http.Transport))
+	tools, err := up.ListTools(t.Context())
+	check(t, err)
+	pins, err := toolcontract.NewPins(up.Endpoint, tools, time.Now())
+	check(t, err)
+	// Deliberately seed a usable, unrelated legacy grant. Flow must ignore it.
+	legacy := &delegation.Service{Verifier: v, Store: delegation.NewStore(0, nil), MaxTTL: time.Minute}
+	root, err := auth.Issue(priv, "test", policy.Scope{Artifacts: []string{"auth-log-01"}, NotAfter: time.Now().Add(time.Hour)})
+	check(t, err)
+	_, err = legacy.Delegate(delegation.Request{Parent: auth.Encode(root), Artifacts: []string{"auth-log-01"}, TTL: time.Minute})
+	check(t, err)
+	gw, err := firewall.New(firewall.Config{Broker: l.br, Verifier: v, Revocation: rev, ApprovalClient: ac, Audit: l.log,
+		Upstream: up, Pins: pins, Delegation: legacy, OrchestratorToken: "orch", WorkerToken: "worker", ImplicitWorkerGrant: true})
+	check(t, err)
+	if _, err := New(t.Context(), gw, ""); err == nil {
+		t.Fatal("empty adapter secret accepted")
+	}
+	h, err := New(t.Context(), gw, secret)
+	check(t, err)
+	l.http = httptest.NewTestServer(t, gw.HandlerWithAdapter(h)).Client()
+	l.http.Timeout = 5 * time.Second
+	return l
+}
+
+type identity struct {
+	ID      string `json:"session_id"`
+	Token   string `json:"session_token"`
+	Context string `json:"context_id"`
+	Role    string `json:"role"`
+}
+
+type result struct {
+	Status, Kind, Reason string
+	ID                   string `json:"proposal_id"`
+	Diff                 difference
+	Allowed              scope
+	Result               json.RawMessage
+}
+
+func send(c *http.Client, url, bearer, token string, body any) (int, []byte, error) {
+	method := "GET"
+	var raw []byte
+	if body != nil {
+		method = "POST"
+		if str, ok := body.(string); ok {
+			raw = []byte(str)
+		} else {
+			raw, _ = json.Marshal(body)
+		}
+	}
+	r, err := http.NewRequest(method, url, bytes.NewReader(raw))
+	if err != nil {
+		return 0, nil, err
+	}
+	if bearer != "" {
+		r.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if token != "" {
+		r.Header.Set(firewall.HeaderSessionToken, token)
+	}
+	resp, err := c.Do(r)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, data, err
+}
+
+func (l *lab) request(t *testing.T, path, token string, body any, out any) {
+	t.Helper()
+	c, url, auth := l.http, base+path, secret
+	if strings.HasPrefix(path, "operator/") {
+		c, url, auth = l.operator, "http://127.0.0.1/"+path, ui
+	}
+	status, data, err := send(c, url, auth, token, body)
+	check(t, err)
+	if status != 200 {
+		t.Fatalf("%s got HTTP %d %s", path, status, data)
+	}
+	if out != nil {
+		check(t, json.Unmarshal(data, out))
+	}
+}
+
+func (l *lab) register(t *testing.T, id, parent string) identity {
+	t.Helper()
+	var who identity
+	l.request(t, "sessions", "", registration{Host: "opencode", ID: id, Parent: parent}, &who)
+	if who.Token == "" || who.ID == "" || who.Context == "" {
+		t.Fatalf("incomplete registration: %+v", who)
+	}
+	return who
+}
+
+func scan(target string, ports ...int) callInput {
+	args, _ := json.Marshal(object{"target": target, "ports": ports})
+	return callInput{Tool: "scan_tcp", Args: args, Intent: "Review lab host"}
+}
+func artifact() callInput {
+	return callInput{Tool: "read_lab_artifact", Args: json.RawMessage(`{"artifact_id":"auth-log-01"}`)}
+}
+
+func (l *lab) call(t *testing.T, who identity, in callInput, want string) result {
+	t.Helper()
+	var out result
+	l.request(t, "call", who.Token, in, &out)
+	if out.Status != want {
+		t.Fatalf("want %s got %+v", want, out)
+	}
+	if want == "ok" {
+		if !bytes.Contains(out.Result, []byte("structuredContent")) || bytes.Contains(out.Result, []byte("capability")) || bytes.Contains(out.Result, []byte("grant_id")) {
+			t.Fatalf("invalid MCP result: %s", out.Result)
+		}
+		ev, _ := l.log.Last()
+		records := l.mock.Records()
+		if ev.SessionID != who.ID || ev.GrantID == "" || ev.Contract.Status != "match" || ev.RequestID == "" || len(records) == 0 || records[len(records)-1].RequestID != ev.RequestID {
+			t.Fatalf("uncorrelated call: %+v", ev)
+		}
+	}
+	return out
+}
+
+func (l *lab) decide(t *testing.T, who identity, in callInput, id string, decision object, want string) result {
+	t.Helper()
+	decision["proposal_id"] = id
+	l.request(t, "operator/decide", "", decision, nil)
+	in.ProposalID = id
+	in.Wait = 3
+	return l.call(t, who, in, want)
+}
+
+func (l *lab) approve(t *testing.T, who identity, in callInput) result {
+	t.Helper()
+	p := l.call(t, who, in, "needs_approval")
+	l.decide(t, who, in, p.ID, object{"approve": true}, "ok")
+	return p
+}
+
+func (l *lab) grants(t *testing.T, ctx string) []grantState {
+	t.Helper()
+	var state struct {
+		Contexts []struct {
+			ID     string `json:"context_id"`
+			Grants []grantState
+		}
+	}
+	l.request(t, "state", "", nil, &state)
+	for _, tree := range state.Contexts {
+		if tree.ID == ctx {
+			return tree.Grants
+		}
+	}
+	t.Fatal("context missing")
+	return nil
+}
+
+func TestCallerIsolationAndAttenuation(t *testing.T) {
+	l := setup(t)
+	ra, rb := l.register(t, "A", ""), l.register(t, "B", "")
+	ca, cb, sib := l.register(t, "helper-A", "A"), l.register(t, "helper-B", "B"), l.register(t, "sibling", "A")
+	if ra.Context == rb.Context || ca.Context != ra.Context || cb.Context != rb.Context || ca.Role != "worker" || ra.Role != "orchestrator" {
+		t.Fatal("incorrect tree")
+	}
+	l.approve(t, ra, scan(a, 22, 80))
+	l.approve(t, rb, scan(b, 443))
+	for _, tc := range []struct {
+		name string
+		who  identity
+		in   callInput
+	}{
+		{"child A", ca, scan(a, 22)}, {"child B", cb, scan(b, 443)}, {"sibling", sib, scan(a, 80)},
+		{"older root", ra, scan(a, 80)}, {"older child", ca, scan(a, 22)}, {"other root", rb, scan(b, 443)},
+	} {
+		t.Run(tc.name, func(t *testing.T) { l.call(t, tc.who, tc.in, "ok") })
+	}
+	ga, gb := l.grants(t, ra.Context), l.grants(t, rb.Context)
+	if len(ga) != 3 || len(gb) != 2 {
+		t.Fatalf("grants %+v %+v", ga, gb)
+	}
+	for _, g := range []grantState{ga[1], ga[2], gb[1]} {
+		if g.DelegationDepth != 1 || len(g.Scope.Networks) != 1 || g.Scope.Networks[0].Bits() != 32 || len(g.Scope.Ports) != 1 || len(g.Scope.Artifacts) != 0 || g.Status != "active" {
+			t.Fatalf("not attenuated: %+v", g)
+		}
+	}
+	if ga[1].Scope.Ports[0] != 22 || ga[1].OwnerSessionID != ca.ID || ga[1].ParentGrantID != ga[0].GrantID || ga[1].ExpiresAt.After(ga[0].ExpiresAt) {
+		t.Fatal("wrong child grant")
+	}
+	for _, tc := range []struct {
+		name  string
+		who   identity
+		other grantState
+	}{
+		{"parent", ca, ga[0]}, {"sibling", ca, ga[2]}, {"unrelated root", ca, gb[0]}, {"unrelated child", ca, gb[1]}, {"other context", rb, ga[1]},
+	} {
+		t.Run("reject "+tc.name, func(t *testing.T) {
+			sess, err := l.br.Sessions.Get(tc.who.ID)
+			check(t, err)
+			if _, _, err := l.br.ResolveForCaller(sess, tc.other.GrantID); !errors.Is(err, broker.ErrUnauthorizedGrant) {
+				t.Fatalf("wrong grant accepted: %v", err)
+			}
+			in := scan(a, 22)
+			in.Args = json.RawMessage(fmt.Sprintf(`{"target":%q,"ports":[22],"grant_id":%q}`, a, tc.other.GrantID))
+			code, _, err := send(l.http, base+"call", secret, tc.who.Token, in)
+			check(t, err)
+			if code != 400 {
+				t.Errorf("grant injection returned %d", code)
+			}
+		})
+	}
+	before := l.mock.TotalExecutions()
+	for _, tc := range []struct {
+		name string
+		who  identity
+		in   callInput
+	}{
+		{"unrelated", ca, scan(b, 443)}, {"wrong port", cb, scan(b, 22)}, {"legacy grant", ca, artifact()}, {"unrelated root", ra, scan(b, 443)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := l.call(t, tc.who, tc.in, "needs_approval")
+			if p.Kind != "expand" {
+				t.Fatalf("unexpected approval %+v", p)
+			}
+			got := l.decide(t, tc.who, tc.in, p.ID, object{"approve": false}, "denied")
+			if got.Reason != "declined" || (tc.who == ca && !slices.Equal(got.Allowed.Ports, []int{22})) {
+				t.Fatalf("wrong denial: %+v", got)
+			}
+		})
+	}
+	if l.mock.TotalExecutions() != before || len(l.grants(t, ra.Context)) != 3 || len(l.grants(t, rb.Context)) != 2 {
+		t.Fatal("unauthorized delegation or execution")
+	}
+}
+
+func TestProposalReuseAndEditedDecisions(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		in             callInput
+		decision       object
+		status, reason string
+	}{
+		{"accepted", scan(a, 22), object{"approve": true}, "ok", ""},
+		{"edited", scan(a, 22), object{"approve": true, "use_edited_scope": true, "targets": []string{a}, "ports": []int{80}, "ttl_seconds": 30}, "denied", "outside_scope"},
+		{"denied", artifact(), object{"approve": false}, "denied", "declined"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := setup(t)
+			who := l.register(t, "root", "")
+			other := l.register(t, "other", "")
+			var wg sync.WaitGroup
+			for range 12 {
+				wg.Go(func() {
+					code, data, err := send(l.http, base+"call", secret, who.Token, tc.in)
+					var out result
+					if err != nil || code != 200 || json.Unmarshal(data, &out) != nil || out.Status != "needs_approval" || out.Kind != "mission" || out.ID == "" {
+						t.Errorf("concurrent call: %v %s", err, data)
+					}
+				})
+			}
+			wg.Wait()
+			list := l.svc.List()
+			if len(list) != 1 || list[0].SessionID != who.ID || list[0].ContextID != who.Context || list[0].Status != "pending" {
+				t.Fatalf("got proposals %+v", list)
+			}
+			id := list[0].ID
+			if tc.in.Intent != "" && list[0].TaskSummary != tc.in.Intent {
+				t.Fatal("intent lost")
+			}
+			var view proposalView
+			l.request(t, "proposals/"+id, "", nil, &view)
+			if view.ID != id || view.Summary == "" || view.Diff.empty() {
+				t.Fatalf("bad view %+v", view)
+			}
+			resume := tc.in
+			resume.ProposalID = id
+			if out := l.call(t, other, resume, "denied"); out.Reason != "invalid_proposal" {
+				t.Fatal("resumed another caller's proposal")
+			}
+			if tc.name == "accepted" {
+				if got := l.call(t, who, scan(a, 80), "needs_approval"); got.ID != id {
+					t.Fatal("stacked proposals for same target")
+				}
+				resume.Wait = 1
+				if got := l.call(t, who, resume, "needs_approval"); got.ID != id {
+					t.Fatal("poll returned another id")
+				}
+			}
+			if got := l.decide(t, who, tc.in, id, tc.decision, tc.status); got.Reason != tc.reason {
+				t.Fatalf("decision: %+v", got)
+			}
+			if tc.name == "edited" {
+				if l.mock.TotalExecutions() != 0 {
+					t.Fatal("edited-out call executed")
+				}
+				l.call(t, who, scan(a, 80), "ok")
+			}
+			if len(l.svc.List()) != 1 {
+				t.Fatal("replayed approval")
+			}
+		})
+	}
+}
+
+func TestExpandPauseResumeRevoke(t *testing.T) {
+	for _, tc := range []struct {
+		name, by      string
+		childRequests bool
+	}{
+		{"parent expands", "capability_id", false}, {"child expands", "context_id", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := setup(t)
+			parent := l.register(t, "parent", "")
+			child := l.register(t, "child", "parent")
+			l.approve(t, parent, scan(a, 22))
+			l.call(t, child, scan(a, 22), "ok")
+			who := parent
+			if tc.childRequests {
+				who = child
+			}
+			p := l.approve(t, who, scan(a, 443))
+			if p.Kind != "expand" || !slices.Equal(p.Diff.Add.Ports, []int{443}) || len(p.Diff.Add.Targets) != 0 || !slices.Equal(p.Diff.Current.Ports, []int{22}) {
+				t.Fatalf("bad difference %+v", p)
+			}
+			l.call(t, parent, scan(a, 22), "ok")
+			l.call(t, child, scan(a, 443), "ok")
+			grants := l.grants(t, parent.Context)
+			if len(grants) != 4 || grants[0].Status != "revoked" || grants[1].Status != "revoked" || grants[2].Status != "active" || grants[3].Status != "active" || grants[2].DelegationDepth != 0 || grants[2].CapabilityID == grants[0].CapabilityID || grants[3].ParentGrantID != grants[2].GrantID {
+				t.Fatalf("replacement %+v", grants)
+			}
+			ok, entry, err := l.br.Revocation.Check([]string{grants[0].CapabilityID}, "", "")
+			if err != nil || !ok || entry.Reason != "superseded" {
+				t.Fatalf("missing supersession: %+v %v", entry, err)
+			}
+			for _, step := range []struct{ action, status, reason string }{
+				{"pause", "denied", "paused"}, {"resume", "ok", ""}, {"revoke", "denied", "revoked"},
+			} {
+				before := l.mock.TotalExecutions()
+				if step.action == "revoke" {
+					value := grants[2].CapabilityID
+					if tc.by == "context_id" {
+						value = parent.Context
+					}
+					l.request(t, "operator/revoke", "", object{tc.by: value}, nil)
+				} else {
+					l.request(t, step.action, "", object{"context_id": parent.Context}, nil)
+				}
+				for _, caller := range []identity{parent, child} {
+					got := l.call(t, caller, scan(a, 443), step.status)
+					if got.Reason != step.reason {
+						t.Fatalf("%s: %+v", step.action, got)
+					}
+				}
+				if step.status == "denied" && l.mock.TotalExecutions() != before {
+					t.Fatalf("executed during %s", step.action)
+				}
+			}
+			if len(l.svc.List()) != 2 {
+				t.Fatal("unexpected approvals")
+			}
+		})
+	}
+}
+
+func TestAdapterAuthenticationAndValidation(t *testing.T) {
+	l := setup(t)
+	parent := l.register(t, "root", "")
+	child := l.register(t, "child", "root")
+	rotated := l.register(t, "root", "")
+	if rotated.ID != parent.ID || rotated.Context != parent.Context || rotated.Token == parent.Token {
+		t.Fatal("registration did not rotate token in place")
+	}
+	for _, tc := range []struct {
+		name, path, bearer, token string
+		body                      any
+		code                      int
+	}{
+		{"missing secret", "state", "", "", nil, 401},
+		{"wrong principal", "sessions", ui, "", registration{Host: "opencode", ID: "x"}, 401},
+		{"missing secret with token", "call", "", rotated.Token, scan(a, 22), 401},
+		{"missing token", "call", secret, "", scan(a, 22), 401},
+		{"stale", "call", secret, parent.Token, scan(a, 22), 401},
+		{"stale close", "sessions/close", secret, parent.Token, "{}", 401},
+		{"missing parent", "sessions", secret, "", registration{Host: "opencode", ID: "X", Parent: "missing"}, 409},
+		{"reparent", "sessions", secret, "", registration{Host: "opencode", ID: "child"}, 409},
+		{"duplicate", "call", secret, rotated.Token, `{"tool":"scan_tcp","args":{"target":"192.168.56.110","Target":"192.168.56.111","ports":[22]}}`, 400},
+		{"unknown", "call", secret, rotated.Token, `{"tool":"scan_tcp","args":{},"session_id":"wrong"}`, 400},
+		{"capability", "call", secret, rotated.Token, `{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01","capability":""}}`, 400},
+		{"wait", "call", secret, rotated.Token, `{"tool":"scan_tcp","args":{},"wait_s":61}`, 400},
+		{"forbidden tool", "call", secret, rotated.Token, `{"tool":"request_approval","args":{}}`, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, raw, err := send(l.http, base+tc.path, tc.bearer, tc.token, tc.body)
+			check(t, err)
+			if code != tc.code || !bytes.Contains(raw, []byte(`"error":{"code"`)) {
+				t.Fatalf("got %d %s", code, raw)
+			}
+		})
+	}
+	if out := l.call(t, rotated, scan("10.0.0.1", 22), "denied"); out.Reason != "outside_ceiling" {
+		t.Fatalf("ceiling: %+v", out)
+	}
+	l.request(t, "sessions/close", rotated.Token, "{}", nil)
+	for _, token := range []string{rotated.Token, child.Token} {
+		code, _, err := send(l.http, base+"call", secret, token, scan(a, 22))
+		check(t, err)
+		if code != 401 {
+			t.Fatal("closed session usable")
+		}
+	}
+	if l.mock.TotalExecutions() != 0 || len(l.svc.List()) != 0 {
+		t.Fatal("invalid request reached backend or approval")
+	}
+}
+
+func TestPinAndTimeline(t *testing.T) {
+	l := setup(t)
+	who := l.register(t, "root", "")
+	var tools struct{ Tools []struct{ Name string } }
+	l.request(t, "tools", "", nil, &tools)
+	if len(tools.Tools) != 2 {
+		t.Fatal("incomplete tool catalog")
+	}
+	req, err := http.NewRequestWithContext(t.Context(), "GET", base+"events", nil)
+	check(t, err)
+	req.Header.Set("Authorization", "Bearer "+secret)
+	resp, err := l.http.Do(req)
+	check(t, err)
+	defer resp.Body.Close()
+	l.approve(t, who, scan(a, 22))
+	scanner := bufio.NewScanner(resp.Body)
+	for _, kind := range []string{"pending", "approved", "executed"} {
+		var ev event
+		if !scanner.Scan() {
+			t.Fatalf("stream interrupted %v", scanner.Err())
+		}
+		check(t, json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &ev))
+		if ev.Kind != kind || ev.Summary == "" || ev.ContextID != who.Context || ev.SessionID != who.ID || !scanner.Scan() || scanner.Text() != "" {
+			t.Fatalf("SSE: %+v", ev)
+		}
+	}
+	var history struct{ Events []event }
+	l.request(t, "events?history=2", "", nil, &history)
+	if len(history.Events) != 2 || history.Events[1].Kind != "executed" || history.Events[1].Detail["request_id"] != l.mock.Records()[0].RequestID {
+		t.Fatalf("history %+v", history)
+	}
+	for _, variant := range []string{mocktool.VariantDescriptionChanged, mocktool.VariantSchemaChanged} {
+		check(t, l.mock.SetVariant(variant))
+		code, _, err := send(l.http, base+"tools", secret, "", nil)
+		check(t, err)
+		if code != 502 {
+			t.Fatal("advertised unpinned catalog")
+		}
+		if got := l.call(t, who, scan(a, 22), "denied"); got.Reason != "tool_contract_mismatch" || l.mock.TotalExecutions() != 1 {
+			t.Fatal("tool contract not enforced")
+		}
+	}
+}
+
+func TestHostUIPrincipal(t *testing.T) {
+	l := setup(t)
+	for _, tc := range []struct {
+		path, bearer string
+		body         any
+		code         int
+	}{
+		{"proposals", ui, nil, 200}, {"activity", ui, nil, 200}, {"mission", ui, "{}", 401}, {"magic-link", ui, "{}", 401},
+		{"proposals", "gateway", nil, 401}, {"decide", "gateway", "{}", 401}, {"revoke", secret, "{}", 401}, {"proposals", "console", nil, 200},
+	} {
+		code, _, err := send(l.operator, "http://127.0.0.1/operator/"+tc.path, tc.bearer, "", tc.body)
+		check(t, err)
+		if code != tc.code {
+			t.Fatalf("%s returned %d", tc.path, code)
+		}
+	}
+	who := l.register(t, "ui", "")
+	l.approve(t, who, artifact())
+	l.request(t, "operator/revoke", "", object{"context_id": who.Context}, nil)
+	raw, err := os.ReadFile(l.uiLog)
+	check(t, err)
+	for _, endpoint := range []string{"proposals", "activity", "decide", "revoke"} {
+		if !strings.Contains(string(raw), "/operator/"+endpoint) {
+			t.Errorf("missing audit for %s", endpoint)
+		}
+	}
+	if bytes.Count(raw, []byte(`"principal":"host-ui"`)) != 4 || bytes.Contains(raw, []byte(ui)) {
+		t.Fatalf("unexpected audit %s", raw)
+	}
+}
+
+func TestLongPollRechecksSessionBeforeExecution(t *testing.T) {
+	for _, change := range []string{"rotate", "close", "pause", "revoke"} {
+		t.Run(change, func(t *testing.T) {
+			l := setup(t)
+			parent := l.register(t, "parent", "")
+			who := l.register(t, "child", "parent")
+			in := scan(a, 22)
+			in.Wait = 3
+			done := make(chan result, 1)
+			go func() {
+				code, body, err := send(l.http, base+"call", secret, who.Token, in)
+				var got result
+				if err != nil || code != 200 || json.Unmarshal(body, &got) != nil {
+					t.Errorf("poll failed: %d %s %v", code, body, err)
+				}
+				done <- got
+			}()
+			deadline := time.Now().Add(2 * time.Second)
+			for len(l.svc.List()) == 0 {
+				if time.Now().After(deadline) {
+					t.Fatal("proposal not submitted")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			id := l.svc.List()[0].ID
+			switch change {
+			case "rotate":
+				l.register(t, "child", "parent")
+			case "close":
+				l.request(t, "sessions/close", parent.Token, "{}", nil)
+			case "pause":
+				l.request(t, "pause", "", object{"context_id": parent.Context}, nil)
+			case "revoke":
+				l.request(t, "operator/revoke", "", object{"context_id": parent.Context}, nil)
+			}
+			l.request(t, "operator/decide", "", object{"proposal_id": id, "approve": true}, nil)
+			got := <-done
+			if got.Status != "denied" || l.mock.TotalExecutions() != 0 {
+				t.Fatalf("executed after %s: %+v", change, got)
+			}
+		})
+	}
+}
+
+func TestParentDelegationLimits(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		t.Run(fmt.Sprint("allow=", allow), func(t *testing.T) {
+			l := setup(t)
+			root := l.register(t, "parent", "")
+			child := l.register(t, "child", "parent")
+			in := scan(a, 22)
+			initial := l.call(t, root, in, "needs_approval")
+			l.decide(t, root, in, initial.ID, object{"approve": true, "use_edited_scope": true, "targets": []string{a}, "ports": []int{22, 80}, "ttl_seconds": 30, "allow_delegation": allow}, "ok")
+			if !allow {
+				p := l.call(t, child, in, "needs_approval")
+				if len(l.grants(t, root.Context)) != 1 || p.Kind != "expand" {
+					t.Fatal("delegation depth exceeded")
+				}
+				l.decide(t, child, in, p.ID, object{"approve": false}, "denied")
+				return
+			}
+			l.call(t, child, in, "ok")
+			grants := l.grants(t, root.Context)
+			if len(grants) != 2 || grants[1].ExpiresAt.After(grants[0].ExpiresAt) || !slices.Equal(grants[1].Scope.Ports, []uint16{22}) {
+				t.Fatalf("scope or lifetime exceeded %+v", grants)
+			}
+			grandchild := l.register(t, "grandchild", "child")
+			p := l.call(t, grandchild, in, "needs_approval")
+			if len(l.grants(t, root.Context)) != 2 {
+				t.Fatal("depth limit exceeded")
+			}
+			l.decide(t, grandchild, in, p.ID, object{"approve": true}, "ok")
+			grants = l.grants(t, root.Context)
+			if last := grants[len(grants)-1]; last.OwnerSessionID != grandchild.ID || last.DelegationDepth != 2 {
+				t.Fatal("incorrect nested attenuation")
+			}
+		})
+	}
+}

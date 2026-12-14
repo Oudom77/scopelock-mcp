@@ -14,15 +14,23 @@ import (
 // unknown fields, excessive nesting, invalid UTF-8, wrong JSON types, and
 // trailing data are all errors.
 
+type scanInput struct {
+	Target string  `json:"target"`
+	Ports  []int64 `json:"ports"`
+}
+
 type scanArgs struct {
-	Target     string  `json:"target"`
-	Ports      []int64 `json:"ports"`
-	Capability string  `json:"capability,omitempty"`
-	GrantID    string  `json:"grant_id,omitempty"`
+	scanInput
+	Capability string `json:"capability,omitempty"`
+	GrantID    string `json:"grant_id,omitempty"`
+}
+
+type artifactInput struct {
+	ArtifactID string `json:"artifact_id"`
 }
 
 type artifactArgs struct {
-	ArtifactID string `json:"artifact_id"`
+	artifactInput
 	Capability string `json:"capability,omitempty"`
 	GrantID    string `json:"grant_id,omitempty"`
 }
