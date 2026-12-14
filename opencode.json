@@ -28,7 +28,10 @@
         "type": "remote",
         "url": "http://127.0.0.1:8090/worker/mcp",
         "oauth": false,
-        "codemode": false
+        "codemode": false,
+        "headers": {
+          "Authorization": "Bearer {env:SCOPELOCK_WORKER_TOKEN}"
+        }
       }
     }
   }

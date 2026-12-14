@@ -168,3 +168,113 @@ func TestTaskCapability(t *testing.T) {
 		t.Fatalf("forged task capability accepted: %v", err)
 	}
 }
+
+func TestStoreScopeOf(t *testing.T) {
+	now := time.Now()
+	s := NewStore(0, func() time.Time { return now })
+	sc := policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")},
+		Ports:    []uint16{80, 443},
+		NotAfter: now.Add(time.Minute),
+	}
+
+	plain, err := s.Put([]byte("t"), now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.ScopeOf(plain); ok {
+		t.Fatal("Put (no scope) must not report a trusted scope")
+	}
+	h, err := s.PutWithScope([]byte("t"), now.Add(time.Minute), sc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.ScopeOf(h)
+	if !ok || len(got.Ports) != 2 || got.Ports[0] != 80 || got.Networks[0].String() != "10.0.0.0/24" {
+		t.Fatalf("ScopeOf = %+v, %v", got, ok)
+	}
+	// Callers cannot mutate the stored record.
+	got.Ports[0] = 22
+	sc.Ports[1] = 22
+	again, _ := s.ScopeOf(h)
+	if again.Ports[0] != 80 || again.Ports[1] != 443 {
+		t.Fatalf("stored scope was mutated: %v", again.Ports)
+	}
+	// Resolve is unaffected.
+	if tok, kind, err := s.Resolve(h); err != nil || kind != "handle" || string(tok) != "t" {
+		t.Fatalf("Resolve = %q %q %v", tok, kind, err)
+	}
+	// Raw tokens and unknown handles have no trusted scope.
+	if _, ok := s.ScopeOf("cap_00000000000000000000000000000000"); ok {
+		t.Fatal("unknown handle reported a scope")
+	}
+	if _, ok := s.ScopeOf("AAAA"); ok {
+		t.Fatal("raw token reported a scope")
+	}
+	// Expired handles report nothing.
+	now = now.Add(2 * time.Minute)
+	if _, ok := s.ScopeOf(h); ok {
+		t.Fatal("expired handle reported a scope")
+	}
+}
+
+func TestDelegateRecordsGrantedScope(t *testing.T) {
+	now := time.Now()
+	svc, root := newService(t, func() time.Time { return now })
+	parent, err := svc.Store.Put(root, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Delegate(Request{Parent: parent, Targets: []string{"192.168.56.0/24"}, Ports: []int64{80, 443}, TTL: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, ok := svc.Store.ScopeOf(res.Handle)
+	if !ok {
+		t.Fatal("delegated handle has no trusted scope")
+	}
+	if len(sc.Ports) != 2 || sc.Ports[0] != 80 || sc.Ports[1] != 443 || len(sc.Networks) != 1 {
+		t.Fatalf("recorded scope = %+v", sc)
+	}
+	// The scope is the validated request, never read back from a token: the
+	// parent (admin root) handle has none.
+	if _, ok := svc.Store.ScopeOf(parent); ok {
+		t.Fatal("root handle must not carry a scope")
+	}
+}
+
+func TestNewestDelegated(t *testing.T) {
+	now := time.Now()
+	clock := func() time.Time { return now }
+	svc, root := newService(t, clock)
+	if h, ok := svc.NewestDelegated(); ok || h != "" {
+		t.Fatalf("no child has been delegated yet, got %q %v", h, ok)
+	}
+	// Root and mission-style handles must never be returned.
+	if _, err := svc.Store.Put(root, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := svc.NewestDelegated(); ok {
+		t.Fatal("a root handle in the store must not be reported as a delegated child")
+	}
+	a, err := svc.Delegate(Request{Parent: auth.Encode(root), Targets: []string{"192.168.56.110"}, Ports: []int64{80}, TTL: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.Delegate(Request{Parent: auth.Encode(root), Targets: []string{"192.168.56.111"}, Ports: []int64{443}, TTL: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := svc.NewestDelegated(); !ok || h != b.Handle || h == a.Handle {
+		t.Fatalf("expected the newest child %q, got %q %v", b.Handle, h, ok)
+	}
+	// Once the newest child's handle is gone the method must NOT fall back to
+	// the older (still resolvable) child.
+	now = now.Add(10*time.Second + handleGrace + time.Second)
+	if _, _, err := svc.Store.Resolve(a.Handle); err != nil {
+		t.Fatalf("test setup: older child should still resolve: %v", err)
+	}
+	if h, ok := svc.NewestDelegated(); ok {
+		t.Fatalf("must not fall back to an older child, got %q", h)
+	}
+}

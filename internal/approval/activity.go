@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -175,13 +176,13 @@ func simplifyReason(ev audit.Event) string {
 		if strings.Contains(ev.Reason, "time($t)") {
 			return "Outside approved scope AND capability expired"
 		}
-		return "Outside approved Biscuit scope (wrong host, port, or tool)"
+		return actionableScopeReason(ev)
 	case audit.CapabilityExpired:
-		return "Capability TTL expired"
+		return "Capability TTL expired. Arm a new mission in Mission Control or run: scopelock mission --targets <cidr> --ports <ports>"
 	case audit.CapabilityRevoked:
-		return "Revoked by human operator (cascades root -> child)"
+		return "Mission/capability was revoked by the operator (cascades root -> child). Approve a fresh mission in Mission Control or run: scopelock mission --targets <cidr> --ports <ports>"
 	case audit.ToolContractMismatch:
-		return "Upstream tool definition changed (SHA-256 rug pull blocked)"
+		return "Upstream tool definition changed (SHA-256 rug pull blocked). If the upstream change is expected, re-pin with: scopelock-admin pin --upstream <url> --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json"
 	case audit.ApprovalDenied:
 		if ev.Reason != "" {
 			return "Human denied: " + ev.Reason
@@ -202,7 +203,7 @@ func simplifyReason(ev audit.Event) string {
 		}
 		return "Delegation exceeds parent capability scope (cannot widen)"
 	case audit.TaskCapabilityMissing:
-		return "No active mission capability yet (step-up approval needed)"
+		return "No active mission capability yet. Approve a step-up request in Mission Control or run: scopelock mission --targets <cidr> --ports <ports>"
 	case audit.UpstreamUnavailable:
 		return "Protected backend unreachable (failed closed)"
 	case audit.UpstreamResultDenied:
@@ -214,7 +215,7 @@ func simplifyReason(ev audit.Event) string {
 	case audit.SessionDenied:
 		return "Session not entitled to this capability grant"
 	case audit.RateLimited:
-		return "Rate-limited after repeated invalid capability attempts"
+		return "Rate-limited after repeated invalid capability attempts. Wait for the cooldown, then correct the capability or call request_approval for a step-up"
 	case audit.InvalidCapability:
 		return "Missing, forged, or invalid capability token"
 	case audit.ToolArgumentDenied:
@@ -225,6 +226,144 @@ func simplifyReason(ev audit.Event) string {
 		}
 		return ev.Reason
 	}
+}
+
+func actionableScopeReason(ev audit.Event) string {
+	target, _ := ev.Params["offending_target"].(string)
+	artifact, _ := ev.Params["offending_artifact"].(string)
+	offPorts := uint16Slice(ev.Params["offending_ports"])
+	grantTargets, _ := ev.Params["granted_targets"].(string)
+	grantPorts := uint16Slice(ev.Params["granted_ports"])
+	grantArts := stringSlice(ev.Params["granted_artifacts"])
+
+	cmd := scopeStepUpCommand(target, offPorts, artifact, grantTargets, grantPorts, grantArts)
+
+	cause, _ := ev.Params["scope_denial_cause"].(string)
+
+	switch {
+	case (cause == "unknown" || cause == "operation") && ev.Reason != "":
+		// The gateway could not attribute the denial to one dimension (for
+		// example a raw token with no trusted scope record), so report its
+		// concise reason instead of guessing.
+		return ev.Reason + ". Approve the step-up request in Mission Control or " + cmd
+	case cause == "ports" || (cause == "" && len(offPorts) > 0 && target != ""):
+		allowed := ""
+		if len(grantPorts) > 0 {
+			allowed = fmt.Sprintf(" (allowed: %s)", strings.Join(formatPorts(grantPorts), ","))
+		}
+		return fmt.Sprintf("Port %s on %s not in active mission%s. Approve the step-up request in Mission Control or %s", strings.Join(formatPorts(offPorts), ","), target, allowed, cmd)
+	case cause == "target" || target != "":
+		allowed := ""
+		if grantTargets != "" {
+			allowed = fmt.Sprintf(" (allowed: %s)", grantTargets)
+		}
+		return fmt.Sprintf("Target %s not in active mission%s. Approve the step-up request in Mission Control or %s", target, allowed, cmd)
+	case artifact != "":
+		if len(grantArts) > 0 {
+			return fmt.Sprintf("Artifact %s not in active mission (allowed: %s). Approve the step-up request in Mission Control or %s", artifact, strings.Join(grantArts, ","), cmd)
+		}
+		return fmt.Sprintf("Artifact %s not in active mission. Approve the step-up request in Mission Control or %s", artifact, cmd)
+	case len(offPorts) > 0:
+		allowed := ""
+		if len(grantPorts) > 0 {
+			allowed = fmt.Sprintf(" (allowed: %s)", strings.Join(formatPorts(grantPorts), ","))
+		}
+		return fmt.Sprintf("Port %s not in active mission%s. Approve the step-up request in Mission Control or %s", strings.Join(formatPorts(offPorts), ","), allowed, cmd)
+	}
+	if ev.Reason != "" {
+		return ev.Reason + ". Approve the step-up request in Mission Control or run: scopelock mission --targets <cidr> --ports <ports>"
+	}
+	return "Outside approved Biscuit scope (wrong host, port, or tool). Approve the step-up request in Mission Control or run: scopelock mission --targets <cidr> --ports <ports>"
+}
+
+func scopeStepUpCommand(target string, offPorts []uint16, artifact, grantTargets string, grantPorts []uint16, grantArts []string) string {
+	var parts []string
+	tgt := target
+	if tgt == "" {
+		tgt = grantTargets
+	}
+	if tgt != "" {
+		parts = append(parts, fmt.Sprintf("--targets %s", tgt))
+	}
+	ports := append([]uint16(nil), offPorts...)
+	for _, p := range grantPorts {
+		if !containsUint16(ports, p) {
+			ports = append(ports, p)
+		}
+	}
+	if len(ports) > 0 {
+		parts = append(parts, fmt.Sprintf("--ports %s", strings.Join(formatPorts(ports), ",")))
+	}
+	arts := append([]string(nil), grantArts...)
+	if artifact != "" && !containsString(arts, artifact) {
+		arts = append([]string{artifact}, arts...)
+	}
+	if len(arts) > 0 {
+		parts = append(parts, fmt.Sprintf("--artifacts %s", strings.Join(arts, ",")))
+	}
+	if len(parts) == 0 {
+		return "run: scopelock mission --help"
+	}
+	return "run: scopelock mission " + strings.Join(parts, " ")
+}
+
+func uint16Slice(v any) []uint16 {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]uint16, 0, len(arr))
+	for _, x := range arr {
+		switch n := x.(type) {
+		case float64:
+			if n >= 1 && n <= 65535 {
+				out = append(out, uint16(n))
+			}
+		case uint16:
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func stringSlice(v any) []string {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, x := range arr {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func formatPorts(ports []uint16) []string {
+	out := make([]string, len(ports))
+	for i, p := range ports {
+		out[i] = strconv.Itoa(int(p))
+	}
+	return out
+}
+
+func containsUint16(list []uint16, v uint16) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 func formatAnySlice(v any) string {

@@ -19,12 +19,12 @@ import (
 )
 
 const (
-	operatorCookieName = "scopelock_op_session"
-	maxAPIBodyBytes    = 64 * 1024
-	maxLoginBodyBytes  = 4 * 1024
+	operatorCookieName  = "scopelock_op_session"
+	maxAPIBodyBytes     = 64 * 1024
+	maxLoginBodyBytes   = 4 * 1024
 	maxOperatorSessions = 32
-	maxPINFailures     = 5
-	magicTokenTTL      = 2 * time.Minute
+	maxPINFailures      = 5
+	magicTokenTTL       = 2 * time.Minute
 )
 
 // ServerConfig configures the independently authenticated local approval HTTP
@@ -60,11 +60,11 @@ type HTTPServer struct {
 	auditLogPath   string
 	execLogPath    string
 
-	mu              sync.Mutex
-	sessions        map[string]time.Time
-	magicToken      string
-	magicExpiresAt  time.Time
-	pinFailCount    int
+	mu             sync.Mutex
+	sessions       map[string]time.Time
+	magicToken     string
+	magicExpiresAt time.Time
+	pinFailCount   int
 }
 
 // NewHTTPServer validates cfg and constructs the approval HTTP server.
@@ -143,6 +143,7 @@ func (s *HTTPServer) Handler() http.Handler {
 	mux.Handle("POST /operator/mission", s.requireOperator(http.HandlerFunc(s.handleOperatorMission)))
 	mux.Handle("POST /operator/decide", s.requireOperator(http.HandlerFunc(s.handleOperatorDecide)))
 	mux.Handle("POST /operator/revoke", s.requireOperator(http.HandlerFunc(s.handleOperatorRevoke)))
+	mux.Handle("POST /operator/magic-link", s.requireOperator(http.HandlerFunc(s.handleOperatorMagicLink)))
 
 	cop := http.NewCrossOriginProtection()
 	return withLoopbackHostCheck(withSecurityHeaders(cop.Handler(mux)))
@@ -336,6 +337,41 @@ func (s *HTTPServer) handleActiveMission(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, ActiveMissionResponse{Active: true, Grant: &grant})
 }
 
+// MagicLinkResponse is returned by POST /operator/magic-link.
+type MagicLinkResponse struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// RenewMagicLogin mints a fresh single-use auto-login token, invalidating any
+// previous unused one, and returns its URL and expiry.
+func (s *HTTPServer) RenewMagicLogin() (MagicLinkResponse, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return MagicLinkResponse{}, err
+	}
+	tok := hex.EncodeToString(b[:])
+	exp := time.Now().Add(magicTokenTTL)
+	s.mu.Lock()
+	s.magicToken = tok
+	s.magicExpiresAt = exp
+	s.mu.Unlock()
+	return MagicLinkResponse{URL: s.baseURL + "/auth?token=" + tok, ExpiresAt: exp}, nil
+}
+
+// handleOperatorMagicLink lets an already-authenticated operator (e.g. the
+// CLI holding secrets/approval.secret) mint a new single-use browser login
+// link. It grants nothing the caller does not already have, and fixes the
+// lockout where the startup link was used/expired and the PIN was never shown.
+func (s *HTTPServer) handleOperatorMagicLink(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.RenewMagicLogin()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not mint login link")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 func (s *HTTPServer) handleMagicAuth(w http.ResponseWriter, r *http.Request) {
 	// If the browser already has a valid operator session cookie, redirect
 	// straight to / without consuming the single-use magic token.
@@ -406,7 +442,7 @@ func (s *HTTPServer) setOperatorSessionCookie(w http.ResponseWriter) error {
 	return nil
 }
 
-type operatorMissionView struct {
+type OperatorMissionView struct {
 	Active           bool           `json:"active"`
 	CapabilityID     string         `json:"capability_id,omitempty"`
 	ContextID        string         `json:"context_id,omitempty"`
@@ -414,24 +450,26 @@ type operatorMissionView struct {
 	RemainingSeconds int            `json:"remaining_seconds,omitempty"`
 }
 
-type operatorListResponse struct {
+// OperatorListResponse is the JSON body of GET /operator/proposals.
+type OperatorListResponse struct {
 	Ceiling       *Ceiling               `json:"ceiling,omitempty"`
-	ActiveMission operatorMissionView    `json:"active_mission"`
-	Proposals     []operatorProposalView `json:"proposals"`
+	Presets       []MissionPreset        `json:"presets"`
+	ActiveMission OperatorMissionView    `json:"active_mission"`
+	Proposals     []OperatorProposalView `json:"proposals"`
 }
 
-type operatorProposalView struct {
+type OperatorProposalView struct {
 	Proposal
-	Revoked                   bool `json:"revoked"`
-	RemainingSeconds          int  `json:"remaining_seconds"`
-	CapabilityExpired         bool `json:"capability_expired"`
-	CapabilityRemainingSeconds int `json:"capability_remaining_seconds"`
-	IsActiveMission           bool `json:"is_active_mission"`
+	Revoked                    bool `json:"revoked"`
+	RemainingSeconds           int  `json:"remaining_seconds"`
+	CapabilityExpired          bool `json:"capability_expired"`
+	CapabilityRemainingSeconds int  `json:"capability_remaining_seconds"`
+	IsActiveMission            bool `json:"is_active_mission"`
 }
 
 func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) {
 	now := s.svc.now().UTC()
-	var mv operatorMissionView
+	var mv OperatorMissionView
 	var activeCapID string
 	if am, ok := s.svc.ActiveMission(); ok {
 		rem := int(am.ExpiresAt.Sub(now).Seconds())
@@ -439,7 +477,7 @@ func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) 
 			rem = 0
 		}
 		activeCapID = am.CapabilityID
-		mv = operatorMissionView{
+		mv = OperatorMissionView{
 			Active:           true,
 			CapabilityID:     am.CapabilityID,
 			ContextID:        am.ContextID,
@@ -448,7 +486,7 @@ func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	list := s.svc.List()
-	views := make([]operatorProposalView, 0, len(list))
+	views := make([]OperatorProposalView, 0, len(list))
 	for _, p := range list {
 		rem := 0
 		if p.Status == StatusPending {
@@ -465,7 +503,7 @@ func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) 
 				capExp = true
 			}
 		}
-		views = append(views, operatorProposalView{
+		views = append(views, OperatorProposalView{
 			Proposal:                   p,
 			Revoked:                    s.svc.IsRevoked(p.CapabilityID, p.ContextID),
 			RemainingSeconds:           rem,
@@ -474,8 +512,10 @@ func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) 
 			IsActiveMission:            activeCapID != "" && p.CapabilityID == activeCapID,
 		})
 	}
-	writeJSON(w, http.StatusOK, operatorListResponse{
-		Ceiling:       s.svc.Ceiling(),
+	ceil := s.svc.Ceiling()
+	writeJSON(w, http.StatusOK, OperatorListResponse{
+		Ceiling:       ceil,
+		Presets:       MissionPresets(ceil),
 		ActiveMission: mv,
 		Proposals:     views,
 	})
@@ -826,11 +866,7 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
   <div class="section-title">Active Mission Scope (Zero Popups While In Bounds)</div>
   <div class="card" id="missionCard">
     <div id="missionStatus" style="margin-bottom:12px;font-size:14px;color:#cbd5e1">No active mission yet — click a 1-click preset below or submit a prompt in OpenCode.</div>
-    <div class="actions" style="margin-bottom:12px">
-      <button class="btn-approve" data-preset="web">1-Click: Web Triage (.0/24 :80,443 &bull; 30m)</button>
-      <button class="btn-approve" style="background:#0284c7" data-preset="full">1-Click: Full Lab (.0/24 + logs &bull; 30m)</button>
-      <button class="btn-approve" style="background:#4f46e5" data-preset="host">1-Click: Single Host .110 (:80,443 &bull; 10m)</button>
-    </div>
+    <div class="actions" id="presetButtons" style="margin-bottom:12px"></div>
     <details style="margin-top:8px">
       <summary style="cursor:pointer;font-size:13px;color:#93c5fd;font-weight:600">+ Custom Mission Scope (auto-revokes any previous mission)</summary>
       <div class="grid" style="margin-top:10px">
@@ -889,13 +925,14 @@ const renderedPending = new Set();
 let lastActivityJSON = '';
 let lastHistoryJSON = '';
 let lastMissionJSON = '';
+let lastPresetsJSON = '';
+let presetsByKey = Object.create(null);
 let busy = false;
 let maxTTLSec = 1800;
 
-const PRESETS = {
-  web:  { label: 'Web Triage (30m)', targets: ['192.168.56.0/24'], ports: [80, 443], artifacts: ['web-access-01'], ttl: 1800 },
-  full: { label: 'Full Lab Mission (30m)', targets: ['192.168.56.0/24'], ports: [22, 80, 443, 8080], artifacts: ['auth-log-01', 'web-access-01'], ttl: 1800 },
-  host: { label: 'Single Host Web (10m)', targets: ['192.168.56.110'], ports: [80, 443], artifacts: [], ttl: 600 }
+const PRESET_STYLES = {
+  full: 'background:#0284c7',
+  host: 'background:#4f46e5'
 };
 
 function flash(text, isErr) {
@@ -1066,8 +1103,8 @@ document.addEventListener('click', (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
   if (btn.dataset.preset) {
-    const p = PRESETS[btn.dataset.preset];
-    if (p) activatePreset(p.label, p.targets, p.ports, p.artifacts, p.ttl, btn);
+    const p = presetsByKey[btn.dataset.preset];
+    if (p) activatePreset(p.label, p.targets || [], p.ports || [], p.artifact_ids || [], p.ttl_seconds, btn);
     return;
   }
   if (btn.id === 'btnCustomMission') {
@@ -1121,6 +1158,25 @@ async function refresh() {
         '</code> &bull; max_ttl=<code>' + esc(c.ttl || '30m') + '</code>';
     } else {
       document.getElementById('ceilingBox').textContent = 'No static ceiling file configured (operator reviews all valid scopes directly).';
+    }
+
+    const presets = Array.isArray(data.presets) ? data.presets : [];
+    const presetsJSON = JSON.stringify(presets);
+    if (presetsJSON !== lastPresetsJSON) {
+      lastPresetsJSON = presetsJSON;
+      presetsByKey = Object.create(null);
+      const presetBox = document.getElementById('presetButtons');
+      if (presets.length === 0) {
+        presetBox.innerHTML = '<span style="font-size:13px;color:#94a3b8">No 1-click presets available for this policy ceiling — use Custom Mission Scope below.</span>';
+      } else {
+        presetBox.innerHTML = presets.map(p => {
+          presetsByKey[p.key] = p;
+          const styleAttr = Object.prototype.hasOwnProperty.call(PRESET_STYLES, p.key)
+            ? ' style="' + esc(PRESET_STYLES[p.key]) + '"'
+            : '';
+          return '<button class="btn-approve"' + styleAttr + ' data-preset="' + esc(p.key) + '">1-Click: ' + esc(p.label) + '</button>';
+        }).join('');
+      }
     }
 
     const am = data.active_mission;

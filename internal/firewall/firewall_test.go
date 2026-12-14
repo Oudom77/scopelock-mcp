@@ -1,0 +1,460 @@
+package firewall
+
+import (
+	"context"
+	"encoding/json"
+	"net/netip"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"scopelock-mcp/internal/approval"
+	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/broker"
+	"scopelock-mcp/internal/delegation"
+	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/revocation"
+	"scopelock-mcp/internal/session"
+	"scopelock-mcp/internal/toolcontract"
+)
+
+type fakeUpstream struct{}
+
+func (fakeUpstream) CallVerified(ctx context.Context, name string, args map[string]any, verify func(*mcp.Tool) error) (*mcp.CallToolResult, bool, error) {
+	return nil, false, backend.ErrUnavailable
+}
+
+type lab struct {
+	gw      *Gateway
+	rec     *audit.Recorder
+	svc     *delegation.Service
+	v       *auth.Verifier
+	priv    []byte
+	now     time.Time
+	root    []byte // serialized root token
+	rootRef string // handle with NO trusted scope (like an admin-provided root)
+	rootSc  policy.Scope
+}
+
+func newLab(t *testing.T) *lab {
+	t.Helper()
+	now := time.Now()
+	clock := func() time.Time { return now }
+
+	pub, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := auth.NewVerifier(pub, "test-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := policy.Scope{
+		Networks:  []netip.Prefix{netip.MustParsePrefix("192.168.56.0/24")},
+		Ports:     []uint16{22, 80, 443, 8080},
+		Artifacts: []string{"auth-log-01", "web-access-01"},
+		NotAfter:  now.Add(30 * time.Minute),
+	}
+	root, err := auth.Issue(priv, "test-gateway", scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := delegation.NewStore(0, clock)
+	svc := &delegation.Service{Verifier: v, Store: store, MaxTTL: 5 * time.Minute, Now: clock}
+	rootRef, err := store.Put(root, scope.NotAfter.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &audit.Recorder{}
+	gw, err := New(Config{
+		Verifier:          v,
+		Delegation:        svc,
+		Upstream:          fakeUpstream{},
+		Pins:              &toolcontract.Pins{Tools: map[string]toolcontract.Pin{}},
+		Audit:             rec,
+		Now:               clock,
+		OrchestratorToken: "test-orch-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &lab{gw: gw, rec: rec, svc: svc, v: v, priv: priv, now: now, root: root, rootRef: rootRef, rootSc: scope}
+}
+
+// child delegates a trusted child limited to the given ports/artifacts.
+func (l *lab) child(t *testing.T, ports []int64, artifacts []string) (handle string, token []byte) {
+	t.Helper()
+	req := delegation.Request{Parent: l.rootRef, TTL: time.Minute, Artifacts: artifacts}
+	if len(ports) > 0 {
+		req.Targets = []string{"192.168.56.0/24"}
+		req.Ports = ports
+	}
+	res, err := l.svc.Delegate(req)
+	if err != nil {
+		t.Fatalf("delegate: %v", err)
+	}
+	tok, _, err := l.svc.Store.Resolve(res.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Handle, tok
+}
+
+func (l *lab) scan(ctx context.Context, capRef, target string, ports ...int) (audit.Event, string) {
+	raw, _ := json.Marshal(map[string]any{"capability": capRef, "target": target, "ports": ports})
+	res := l.gw.ScanTCP(ctx, EndpointWorker, raw)
+	ev, _ := l.rec.Last()
+	return ev, res.Content[0].(*mcp.TextContent).Text
+}
+
+// widen appends an offline block that widens ports (a holder can always do
+// this with Biscuit itself). The gateway still enforces the intersection.
+func (l *lab) widen(t *testing.T, tok []byte, ports []uint16) []byte {
+	t.Helper()
+	s := l.rootSc
+	s.Ports = ports
+	out, err := auth.Attenuate(tok, s)
+	if err != nil {
+		t.Fatalf("attenuate: %v", err)
+	}
+	return out
+}
+
+func portsParam(t *testing.T, ev audit.Event, key string) []uint16 {
+	t.Helper()
+	v, ok := ev.Params[key]
+	if !ok {
+		return nil
+	}
+	p, ok := v.([]uint16)
+	if !ok {
+		t.Fatalf("%s has type %T", key, v)
+	}
+	return p
+}
+
+func assertNoGranted(t *testing.T, ev audit.Event) {
+	t.Helper()
+	for _, k := range []string{"granted_targets", "granted_ports", "granted_artifacts"} {
+		if _, ok := ev.Params[k]; ok {
+			t.Fatalf("%s must not be recorded without a trusted scope: %v", k, ev.Params)
+		}
+	}
+}
+
+func TestPortDenialReportsTrustedGrantedPorts(t *testing.T) {
+	l := newLab(t)
+	handle, _ := l.child(t, []int64{80, 443}, nil)
+
+	ev, _ := l.scan(context.Background(), handle, "192.168.56.110", 22)
+	if ev.Category != audit.CapabilityScopeDenied {
+		t.Fatalf("category = %s", ev.Category)
+	}
+	if ev.Params["scope_denial_cause"] != "ports" {
+		t.Fatalf("cause = %v", ev.Params["scope_denial_cause"])
+	}
+	if got := portsParam(t, ev, "granted_ports"); !reflect.DeepEqual(got, []uint16{80, 443}) {
+		t.Fatalf("granted_ports = %v", got)
+	}
+	if got := portsParam(t, ev, "offending_ports"); !reflect.DeepEqual(got, []uint16{22}) {
+		t.Fatalf("offending_ports = %v", got)
+	}
+	if ev.Params["offending_target"] != "192.168.56.110/32" || ev.Params["granted_targets"] != "192.168.56.0/24" {
+		t.Fatalf("params = %v", ev.Params)
+	}
+	if !strings.Contains(ev.Reason, "port(s) 22") || !strings.Contains(ev.Reason, "[80,443]") {
+		t.Fatalf("reason = %q", ev.Reason)
+	}
+}
+
+func TestPortDenialReportsOnlyOffendingPorts(t *testing.T) {
+	l := newLab(t)
+	handle, _ := l.child(t, []int64{80, 443}, nil)
+	ev, _ := l.scan(context.Background(), handle, "192.168.56.110", 80, 22, 8080)
+	if got := portsParam(t, ev, "offending_ports"); !reflect.DeepEqual(got, []uint16{22, 8080}) {
+		t.Fatalf("offending_ports = %v", got)
+	}
+}
+
+func TestTargetAndArtifactDenialCauses(t *testing.T) {
+	l := newLab(t)
+	handle, _ := l.child(t, []int64{80}, []string{"auth-log-01"})
+
+	ev, _ := l.scan(context.Background(), handle, "8.8.8.8", 80)
+	if ev.Params["scope_denial_cause"] != "target" || !strings.Contains(ev.Reason, "target 8.8.8.8") {
+		t.Fatalf("target denial: cause=%v reason=%q", ev.Params["scope_denial_cause"], ev.Reason)
+	}
+
+	raw := json.RawMessage(`{"capability":"` + handle + `","artifact_id":"secret-keys"}`)
+	_ = l.gw.ReadLabArtifact(context.Background(), EndpointWorker, raw)
+	ev, _ = l.rec.Last()
+	if ev.Params["scope_denial_cause"] != "artifact" || ev.Params["offending_artifact"] != "secret-keys" {
+		t.Fatalf("artifact denial params = %v", ev.Params)
+	}
+	if !reflect.DeepEqual(ev.Params["granted_artifacts"], []string{"auth-log-01"}) {
+		t.Fatalf("granted_artifacts = %v", ev.Params["granted_artifacts"])
+	}
+}
+
+func TestOperationDenialCause(t *testing.T) {
+	l := newLab(t)
+	handle, _ := l.child(t, nil, []string{"auth-log-01"}) // artifacts only
+	ev, _ := l.scan(context.Background(), handle, "192.168.56.110", 80)
+	if ev.Category != audit.CapabilityScopeDenied || ev.Params["scope_denial_cause"] != "operation" {
+		t.Fatalf("category=%s params=%v", ev.Category, ev.Params)
+	}
+}
+
+// A holder can append a widening block offline. Biscuit enforces the
+// intersection of all blocks, so the call is denied, and the operator message
+// must report what the gateway granted — not what the attacker's block claims.
+func TestOfflineWideningDeniedAndReportsTrustedPorts(t *testing.T) {
+	l := newLab(t)
+	handle, childTok := l.child(t, []int64{80, 443}, nil)
+	widened := l.widen(t, childTok, []uint16{22, 80, 443, 8080})
+
+	// Sanity: the widened token's own dump now mentions the wider ports in its
+	// last block, which is exactly what a dump parser would have trusted.
+	inf, err := l.v.Inspect(widened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(inf.Dump, "22") {
+		t.Fatal("test setup: widening block not present in dump")
+	}
+
+	// (1) The gateway holds this token under a handle with the scope it granted.
+	h2, err := l.svc.Store.PutWithScope(widened, l.now.Add(time.Hour), mustScopeOf(t, l, handle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, _ := l.scan(context.Background(), h2, "192.168.56.110", 22)
+	if ev.Category != audit.CapabilityScopeDenied {
+		t.Fatalf("widened token must still be denied, got %s", ev.Category)
+	}
+	if got := portsParam(t, ev, "granted_ports"); !reflect.DeepEqual(got, []uint16{80, 443}) {
+		t.Fatalf("granted_ports = %v, want the trusted [80 443]", got)
+	}
+	if strings.Contains(ev.Reason, "22,80") || strings.Contains(ev.Reason, "8080") {
+		t.Fatalf("reason leaks widened ports: %q", ev.Reason)
+	}
+
+	// (2) Presented as a raw token there is NO trusted scope: no allowed list.
+	ev, _ = l.scan(context.Background(), auth.Encode(widened), "192.168.56.110", 22)
+	if ev.Category != audit.CapabilityScopeDenied {
+		t.Fatalf("raw widened token must be denied, got %s", ev.Category)
+	}
+	assertNoGranted(t, ev)
+	if ev.Params["scope_denial_cause"] != "unknown" {
+		t.Fatalf("cause = %v", ev.Params["scope_denial_cause"])
+	}
+	if got := portsParam(t, ev, "offending_ports"); !reflect.DeepEqual(got, []uint16{22}) {
+		t.Fatalf("offending_ports = %v", got)
+	}
+	if strings.Contains(ev.Reason, "allowed") || strings.Contains(ev.Reason, "granted") {
+		t.Fatalf("raw-token reason claims an allowed list: %q", ev.Reason)
+	}
+}
+
+func mustScopeOf(t *testing.T, l *lab, handle string) policy.Scope {
+	t.Helper()
+	sc, ok := l.svc.Store.ScopeOf(handle)
+	if !ok {
+		t.Fatal("delegated handle has no trusted scope")
+	}
+	return sc
+}
+
+func TestRawTokenDenialReportsNoAllowedList(t *testing.T) {
+	l := newLab(t)
+	// The exact (valid) root token, presented raw: denied only because port
+	// 9999 is outside it. We may say what was requested, not what is allowed.
+	ev, _ := l.scan(context.Background(), auth.Encode(l.root), "192.168.56.110", 9999)
+	if ev.Category != audit.CapabilityScopeDenied {
+		t.Fatalf("category = %s", ev.Category)
+	}
+	assertNoGranted(t, ev)
+	if ev.Params["offending_target"] != "192.168.56.110/32" {
+		t.Fatalf("offending_target = %v", ev.Params["offending_target"])
+	}
+	if got := portsParam(t, ev, "offending_ports"); !reflect.DeepEqual(got, []uint16{9999}) {
+		t.Fatalf("offending_ports = %v", got)
+	}
+	if !strings.Contains(ev.Reason, "9999") || strings.Contains(ev.Reason, "[") {
+		t.Fatalf("reason = %q", ev.Reason)
+	}
+
+	// A handle stored without a scope (admin root) behaves the same.
+	ev, _ = l.scan(context.Background(), l.rootRef, "192.168.56.110", 9999)
+	assertNoGranted(t, ev)
+}
+
+func TestBrokeredSessionDenialUsesGrantViewScope(t *testing.T) {
+	l := newLab(t)
+	clock := func() time.Time { return l.now }
+	reg, err := session.NewRegistry("", clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := revocation.New("", clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	br, err := broker.New(l.v, reg, rev, 5*time.Minute, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.gw.cfg.Broker = br
+
+	orch, _, err := reg.CreateRoot("ctx_test", "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootScope := l.rootSc
+	rootScope.ContextID = "ctx_test"
+	rootTok, err := auth.Issue(l.priv, "test-gateway", rootScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := br.BindRoot(orch, rootTok, rootScope.NotAfter); err != nil {
+		t.Fatal(err)
+	}
+	out, err := br.Delegate(orch, "", policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.0/24")},
+		Ports:    []uint16{80, 443},
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.WithValue(context.Background(), callerSessionCtxKey{}, authenticatedSession{session: out.WorkerSession})
+	ev, body := l.scan(ctx, "", "192.168.56.110", 22)
+	if ev.Category != audit.CapabilityScopeDenied {
+		t.Fatalf("category = %s (%s)", ev.Category, ev.Reason)
+	}
+	if got := portsParam(t, ev, "granted_ports"); !reflect.DeepEqual(got, []uint16{80, 443}) {
+		t.Fatalf("granted_ports = %v", got)
+	}
+	if ev.Params["capability"] != "broker_session" {
+		t.Fatalf("capability param = %v", ev.Params["capability"])
+	}
+	if strings.Contains(body, out.WorkerAuthToken) {
+		t.Fatal("response leaks the session token")
+	}
+}
+
+func TestMissionHandleCarriesApprovedScope(t *testing.T) {
+	l := newLab(t)
+	approved := approvalScope()
+	sc, ok := missionPolicyScope(approved, "ctx_x", l.now.Add(time.Minute))
+	if !ok {
+		t.Fatal("approved scope did not convert")
+	}
+	h, err := l.gw.cachedMissionHandle("cap-1", l.root, l.now.Add(time.Minute), sc, ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := l.svc.Store.ScopeOf(h)
+	if !ok || !reflect.DeepEqual(got.Ports, []uint16{80, 443}) {
+		t.Fatalf("mission scope = %+v ok=%v", got, ok)
+	}
+	// Cached: same capability ID returns the same handle (scope preserved).
+	h2, err := l.gw.cachedMissionHandle("cap-1", l.root, l.now.Add(time.Minute), sc, ok)
+	if err != nil || h2 != h {
+		t.Fatalf("cache miss: %v %q vs %q", err, h2, h)
+	}
+}
+
+func TestDenialDoesNotChangeDecision(t *testing.T) {
+	// Enrichment only rewrites diagnostics; an in-scope call is still decided
+	// by the verifier (here: allowed past auth, then fails closed upstream).
+	l := newLab(t)
+	handle, _ := l.child(t, []int64{80}, nil)
+	ev, _ := l.scan(context.Background(), handle, "192.168.56.110", 80)
+	if ev.Category == audit.CapabilityScopeDenied {
+		t.Fatalf("in-scope call denied as scope violation: %s", ev.Reason)
+	}
+	if _, ok := ev.Params["scope_denial_cause"]; ok {
+		t.Fatal("scope denial params recorded for a non-scope denial")
+	}
+}
+
+func TestAuditAndResponseContainNoSecrets(t *testing.T) {
+	l := newLab(t)
+	handle, childTok := l.child(t, []int64{80, 443}, nil)
+	widenedRaw := auth.Encode(l.widen(t, childTok, []uint16{22, 80, 443}))
+	rawRoot := auth.Encode(l.root)
+	const sessTok = "slsess_secretsessiontoken"
+
+	var bodies []string
+	for _, ref := range []string{handle, widenedRaw, rawRoot, l.rootRef, "cap_deadbeefdeadbeefdeadbeefdeadbeef"} {
+		_, body := l.scan(context.Background(), ref, "192.168.56.110", 22)
+		bodies = append(bodies, body)
+	}
+	raw, err := json.Marshal(l.rec.Events())
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := string(raw) + strings.Join(bodies, "\n")
+	for name, secret := range map[string]string{
+		"child handle": handle, "root handle": l.rootRef, "widened token": widenedRaw,
+		"root token": rawRoot, "token prefix": rawRoot[:24], "session token": sessTok,
+		"orchestrator bearer": "test-orch-token", "forged handle": "deadbeefdeadbeef",
+	} {
+		if strings.Contains(all, secret) {
+			t.Errorf("audit/response contains the %s", name)
+		}
+	}
+}
+
+func TestDescribeScopeDenialPure(t *testing.T) {
+	trusted := policy.Scope{
+		Networks:  []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")},
+		Ports:     []uint16{80},
+		Artifacts: []string{"a-1"},
+	}
+	scan := func(target string, ports ...uint16) policy.Request {
+		return policy.Request{Operation: policy.OpScanTCP, Target: netip.MustParsePrefix(target), Ports: ports}
+	}
+	cases := []struct {
+		name    string
+		req     policy.Request
+		granted policy.Scope
+		trusted bool
+		cause   string
+	}{
+		{"target", scan("8.8.8.8/32", 80), trusted, true, "target"},
+		{"ports", scan("10.0.0.5/32", 80, 22), trusted, true, "ports"},
+		{"in scope", scan("10.0.0.5/32", 80), trusted, true, "unknown"},
+		{"artifact", policy.Request{Operation: policy.OpReadLabArtifact, Artifact: "b-2"}, trusted, true, "artifact"},
+		{"operation", policy.Request{Operation: "other"}, trusted, true, "operation"},
+		{"no artifacts granted", policy.Request{Operation: policy.OpReadLabArtifact, Artifact: "a-1"}, policy.Scope{
+			Networks: trusted.Networks, Ports: trusted.Ports}, true, "operation"},
+		{"untrusted", scan("10.0.0.5/32", 22), trusted, false, "unknown"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := describeScopeDenial(tc.req, tc.granted, tc.trusted)
+			if d.Cause != tc.cause {
+				t.Fatalf("cause = %s, want %s", d.Cause, tc.cause)
+			}
+			if !tc.trusted && (d.Trusted || d.AllowedPorts != nil || d.AllowedTargets != nil || d.AllowedArtifacts != nil) {
+				t.Fatalf("untrusted detail carries an allowed list: %+v", d)
+			}
+		})
+	}
+}
+
+func approvalScope() approval.CanonicalScope {
+	return approval.CanonicalScope{
+		Operations: []string{policy.OpScanTCP},
+		Targets:    []string{"192.168.56.0/24"},
+		Ports:      []int{80, 443},
+		TTLSeconds: 60,
+	}
+}

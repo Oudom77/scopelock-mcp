@@ -27,6 +27,8 @@ import (
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/firewall"
 	"scopelock-mcp/internal/labenv"
 	"scopelock-mcp/internal/mcpclient"
@@ -1593,5 +1595,412 @@ func TestParentSessionCLIRevocationCascadesToChildWorkerAndAllowDelegationFalse(
 	}
 	if rDelDenied.Decision != audit.Deny || rDelDenied.Category != audit.DelegationScopeViolation {
 		t.Fatalf("expected DELEGATION_SCOPE_VIOLATION when allow_delegation=false, got %+v", rDelDenied.Response)
+	}
+}
+
+// ---- implicit worker grant mode ---------------------------------------------
+//
+// In implicit mode NO capability handle ever enters model context: the
+// orchestrator never sees a cap_... value, delegate_capability uses the active
+// mission as its parent, and a worker call that presents no capability uses
+// the newest delegated child. The worker endpoint must be authenticated.
+
+const implicitWorkerToken = "lab-implicit-worker-secret"
+
+func startImplicitLab(t *testing.T) *lab {
+	t.Helper()
+	c := &clock{}
+	env, err := labenv.Start(labenv.Options{Now: c.Now, WorkerToken: implicitWorkerToken, ImplicitWorkerGrant: true})
+	if err != nil {
+		t.Fatalf("starting implicit lab: %v", err)
+	}
+	t.Cleanup(env.Close)
+	ctx := context.Background()
+	orch, err := mcpclient.Connect(ctx, env.OrchestratorURL, env.OrchestratorToken)
+	if err != nil {
+		t.Fatalf("connecting orchestrator endpoint: %v", err)
+	}
+	t.Cleanup(func() { orch.Close() })
+	worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+	if err != nil {
+		t.Fatalf("connecting worker endpoint: %v", err)
+	}
+	t.Cleanup(func() { worker.Close() })
+	return &lab{Env: env, t: t, clock: c, orch: orch, worker: worker}
+}
+
+// implicitDelegate delegates WITHOUT a capability argument (the active mission
+// is the parent) and asserts the reply leaks no handle.
+func (l *lab) implicitDelegate(targets []string, ports ...int) mcpclient.Reply {
+	l.t.Helper()
+	r := l.call(l.orch, "delegate_capability", map[string]any{"targets": targets, "ports": ports})
+	l.assertNoHandle(r)
+	return r
+}
+
+func (l *lab) assertNoHandle(r mcpclient.Reply) {
+	l.t.Helper()
+	if strings.Contains(string(r.Result), "cap_") || strings.Contains(r.Reason, "cap_") {
+		l.t.Fatalf("orchestrator reply contains a cap_ handle: %+v %s", r.Response, string(r.Result))
+	}
+}
+
+func implicitScan(target string, ports ...int) map[string]any {
+	return map[string]any{"target": target, "ports": ports}
+}
+
+// (a) a worker call without capability uses the newest child: allowed inside
+// its scope, denied outside it.
+func TestImplicitGrantWorkerUsesNewestDelegatedChild(t *testing.T) {
+	l := startImplicitLab(t)
+	if r := l.call(l.orch, "get_task_capability", map[string]any{}); !r.Allowed() {
+		t.Fatalf("get_task_capability denied: %+v", r.Response)
+	}
+	d := l.implicitDelegate([]string{"192.168.56.110"}, 80, 443)
+	if !d.Allowed() {
+		t.Fatalf("implicit delegation denied: %+v", d.Response)
+	}
+
+	r := l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 80, 443))
+	if !r.Allowed() || !r.BackendExecuted {
+		t.Fatalf("in-scope implicit worker call refused: %+v", r.Response)
+	}
+	ev := l.lastEvent()
+	if ev.Params["capability"] != "implicit_latest_delegation" || ev.DelegationDepth == nil || *ev.DelegationDepth != 1 {
+		t.Fatalf("audit must record implicit_latest_delegation at depth 1: %+v", ev)
+	}
+
+	before := l.Mock.TotalExecutions()
+	l.expectDeny(l.call(l.worker, "scan_tcp", implicitScan("192.168.56.111", 80)), audit.CapabilityScopeDenied, before)
+	l.expectDeny(l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 22)), audit.CapabilityScopeDenied, before)
+	l.expectDeny(l.call(l.worker, "read_lab_artifact", map[string]any{"artifact_id": "auth-log-01"}), audit.CapabilityScopeDenied, before)
+
+	// A newer delegation replaces the older one: only the newest applies.
+	if d2 := l.implicitDelegate([]string{"192.168.56.111"}, 22); !d2.Allowed() {
+		t.Fatalf("second delegation denied: %+v", d2.Response)
+	}
+	if r := l.call(l.worker, "scan_tcp", implicitScan("192.168.56.111", 22)); !r.Allowed() {
+		t.Fatalf("newest child should authorize its own scope: %+v", r.Response)
+	}
+	l.expectDeny(l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 80)), audit.CapabilityScopeDenied, l.Mock.TotalExecutions())
+}
+
+// (b) The worker can never fall back to the root mission: with an active
+// mission but no delegated child the call is denied.
+func TestImplicitGrantWorkerWithoutDelegationDenied(t *testing.T) {
+	l := startImplicitLab(t)
+	if r := l.call(l.orch, "get_task_capability", map[string]any{}); !r.Allowed() {
+		t.Fatalf("mission should be active: %+v", r.Response)
+	}
+	before := l.Mock.TotalExecutions()
+	r := l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 80))
+	l.expectDeny(r, audit.InvalidCapability, before)
+	if !strings.Contains(r.Reason, "no delegated worker grant") || !strings.Contains(r.Reason, "delegate_capability") {
+		t.Fatalf("denial reason is not actionable: %q", r.Reason)
+	}
+	l.expectDeny(l.call(l.worker, "read_lab_artifact", map[string]any{"artifact_id": "auth-log-01"}), audit.InvalidCapability, before)
+	if ev := l.lastEvent(); ev.CapabilityID != "" {
+		t.Fatalf("a denied worker call must not be attributed to the root capability: %+v", ev)
+	}
+}
+
+// (c) A revoked (or expired) newest child is denied and the worker does NOT
+// fall back to an older, possibly wider, child.
+func TestImplicitGrantNewestRevokedOrExpiredNoFallback(t *testing.T) {
+	l := startImplicitLab(t)
+	wide := l.implicitDelegate([]string{"192.168.56.0/24"}, 80, 443, 8080)
+	if !wide.Allowed() {
+		t.Fatalf("wide delegation denied: %+v", wide.Response)
+	}
+	narrow := l.implicitDelegate([]string{"192.168.56.110"}, 80)
+	if !narrow.Allowed() {
+		t.Fatalf("narrow delegation denied: %+v", narrow.Response)
+	}
+	if r := l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 80)); !r.Allowed() {
+		t.Fatalf("newest child refused before revocation: %+v", r.Response)
+	}
+	if err := l.Revocation.RevokeCapability(narrow.Field("capability_id"), "incident"); err != nil {
+		t.Fatal(err)
+	}
+	before := l.Mock.TotalExecutions()
+	// The older wide child would allow both calls below; neither may succeed.
+	l.expectDeny(l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 80)), audit.CapabilityRevoked, before)
+	l.expectDeny(l.call(l.worker, "scan_tcp", implicitScan("192.168.56.111", 443)), audit.CapabilityScopeDenied, before)
+
+	// Expiry: a fresh newest child that has expired is denied as expired, again
+	// without falling back to the (equally short-lived) older ones.
+	l2 := startImplicitLab(t)
+	l2.implicitDelegate([]string{"192.168.56.0/24"}, 80, 443)
+	if r := l2.call(l2.orch, "delegate_capability", map[string]any{"targets": []string{"192.168.56.110"}, "ports": []int{80}, "ttl_seconds": 30}); !r.Allowed() {
+		t.Fatalf("short delegation denied: %+v", r.Response)
+	}
+	l2.clock.Advance(31 * time.Second)
+	before = l2.Mock.TotalExecutions()
+	l2.expectDeny(l2.call(l2.worker, "scan_tcp", implicitScan("192.168.56.110", 80)), audit.CapabilityExpired, before)
+}
+
+// (d) An explicitly supplied capability keeps working exactly as before and is
+// never silently replaced by the implicit grant.
+func TestImplicitGrantExplicitCapabilityStillWorks(t *testing.T) {
+	l := startImplicitLab(t)
+	if d := l.implicitDelegate([]string{"192.168.56.110"}, 80); !d.Allowed() {
+		t.Fatalf("delegation denied: %+v", d.Response)
+	}
+	rootToken := auth.Encode(l.RootToken)
+	// Explicit raw token (root scope) is evaluated on its own merits.
+	if r := l.call(l.worker, "scan_tcp", scanArgs(rootToken, "192.168.56.111", 22)); !r.Allowed() {
+		t.Fatalf("explicit capability refused: %+v", r.Response)
+	}
+	if ev := l.lastEvent(); ev.Params["capability"] != "token" {
+		t.Fatalf("explicit use must be audited as its kind, got %v", ev.Params["capability"])
+	}
+	// An explicit offline-attenuated child is bounded by ITS scope, not by the implicit one.
+	narrow, err := auth.Attenuate(l.RootToken, policy.Scope{
+		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.112/32")},
+		Ports:    []uint16{8080},
+		NotAfter: l.clock.Now().Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := l.call(l.worker, "scan_tcp", scanArgs(auth.Encode(narrow), "192.168.56.112", 8080)); !r.Allowed() {
+		t.Fatalf("explicit attenuated child refused: %+v", r.Response)
+	}
+	before := l.Mock.TotalExecutions()
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(auth.Encode(narrow), "192.168.56.110", 80)), audit.CapabilityScopeDenied, before)
+	// A bad explicit capability is denied; it does NOT fall back to the implicit grant.
+	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs("cap_deadbeefdeadbeefdeadbeefdeadbeef", "192.168.56.110", 80)), audit.InvalidCapability, before)
+	// Explicit parent for delegate_capability still works and still leaks no handle.
+	r := l.call(l.orch, "delegate_capability", map[string]any{"capability": rootToken, "targets": []string{"192.168.56.113"}, "ports": []int{443}})
+	l.assertNoHandle(r)
+	if !r.Allowed() {
+		t.Fatalf("explicit delegation parent refused: %+v", r.Response)
+	}
+}
+
+// (e) No orchestrator result in implicit mode contains a capability handle,
+// in static mode and in dynamic (human-approved mission) mode.
+func TestImplicitGrantOrchestratorResultsContainNoHandles(t *testing.T) {
+	l := startImplicitLab(t)
+	gt := l.call(l.orch, "get_task_capability", map[string]any{})
+	if !gt.Allowed() || gt.Field("capability_id") == "" || !strings.Contains(string(gt.Result), "policy") {
+		t.Fatalf("get_task_capability should keep its metadata: %+v %s", gt.Response, string(gt.Result))
+	}
+	if gt.Field("capability") != "" {
+		t.Fatal("get_task_capability returned a capability field in implicit mode")
+	}
+	l.assertNoHandle(gt)
+	d := l.implicitDelegate([]string{"192.168.56.110"}, 80, 443)
+	if !d.Allowed() || d.Field("capability") != "" || d.Field("expires_at") == "" ||
+		d.Field("note") != "The investigator uses this grant automatically; do not pass any capability." {
+		t.Fatalf("unexpected implicit delegate reply: %+v %s", d.Response, string(d.Result))
+	}
+	// Failures must not leak handles either.
+	l.assertNoHandle(l.call(l.orch, "delegate_capability", map[string]any{"targets": []string{"10.0.0.0/8"}, "ports": []int{80}}))
+	l.assertNoHandle(l.call(l.orch, "inspect_capability", map[string]any{"capability": "cap_nope"}))
+	// Even the audit log must not contain a handle in implicit mode.
+	l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 80))
+	raw, _ := json.Marshal(l.Recorder.Events())
+	if strings.Contains(string(raw), "cap_") {
+		t.Fatalf("audit log contains a cap_ substring: %s", raw)
+	}
+	if !strings.Contains(string(raw), "implicit_latest_delegation") || !strings.Contains(string(raw), "implicit_active_mission") {
+		t.Fatal("audit log should record how the implicit grant was resolved")
+	}
+}
+
+func TestImplicitGrantDynamicApprovalFlowHasNoHandles(t *testing.T) {
+	clk := &clock{}
+	env, err := labenv.Start(labenv.Options{Now: clk.Now, EnableApproval: true, WorkerToken: implicitWorkerToken, ImplicitWorkerGrant: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+	ctx := context.Background()
+	orch, err := mcpclient.Connect(ctx, env.OrchestratorURL, env.OrchestratorToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = orch.Close() })
+	worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = worker.Close() })
+	noHandle := func(r mcpclient.Reply) {
+		t.Helper()
+		if strings.Contains(string(r.Result), "cap_") || strings.Contains(r.Reason, "cap_") {
+			t.Fatalf("orchestrator reply contains a cap_ handle: %s", string(r.Result))
+		}
+	}
+
+	// Human approves a narrowed mission via request_approval.
+	done := make(chan mcpclient.Reply, 1)
+	go func() {
+		res, _ := orch.Call(ctx, "request_approval", map[string]any{
+			"task_summary": "Investigate web service on 192.168.56.110",
+			"targets":      []string{"192.168.56.110"},
+			"ports":        []int{22, 80, 443},
+			"ttl_seconds":  600,
+		})
+		done <- res
+	}()
+	var pending approval.Proposal
+	deadline := time.Now().Add(3 * time.Second)
+	for pending.ID == "" && time.Now().Before(deadline) {
+		for _, p := range env.Approval.List() {
+			if p.Status == approval.StatusPending {
+				pending = p
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if pending.ID == "" {
+		t.Fatal("timed out waiting for pending proposal")
+	}
+	b, _ := json.Marshal(map[string]any{
+		"proposal_id": pending.ID, "approve": true, "use_edited_scope": true,
+		"targets": []string{"192.168.56.110"}, "ports": []int{80, 443}, "artifact_ids": []string{}, "ttl_seconds": 300,
+	})
+	req, _ := http.NewRequest("POST", env.ApprovalURL+"/operator/decide", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+env.OperatorSecret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("operator decide failed: %v %v", err, resp)
+	}
+	resp.Body.Close()
+	approved := <-done
+	if !approved.Allowed() || approved.Category != audit.ApprovalGranted || approved.Field("capability_id") == "" {
+		t.Fatalf("approval not granted: %+v", approved.Response)
+	}
+	noHandle(approved)
+
+	gt, err := orch.Call(ctx, "get_task_capability", map[string]any{})
+	if err != nil || !gt.Allowed() {
+		t.Fatalf("get_task_capability: %v %+v", err, gt.Response)
+	}
+	noHandle(gt)
+	// Delegation uses the active (approved) mission, not the lab's broader static
+	// task capability (which would allow port 22), and cannot widen it.
+	wide, _ := orch.Call(ctx, "delegate_capability", map[string]any{"targets": []string{"192.168.56.110"}, "ports": []int{22, 80}})
+	if wide.Allowed() || wide.Category != audit.DelegationScopeViolation {
+		t.Fatalf("widening beyond the approved mission must be refused: %+v", wide.Response)
+	}
+	d, err := orch.Call(ctx, "delegate_capability", map[string]any{"targets": []string{"192.168.56.110"}, "ports": []int{80}})
+	if err != nil || !d.Allowed() {
+		t.Fatalf("delegation inside the mission failed: %v %+v", err, d.Response)
+	}
+	noHandle(d)
+	if w, _ := worker.Call(ctx, "scan_tcp", implicitScan("192.168.56.110", 80)); !w.Allowed() {
+		t.Fatalf("worker inside delegated scope refused: %+v", w.Response)
+	}
+	if w, _ := worker.Call(ctx, "scan_tcp", implicitScan("192.168.56.110", 443)); w.Allowed() || w.Category != audit.CapabilityScopeDenied {
+		t.Fatalf("worker outside delegated scope must be denied: %+v", w.Response)
+	}
+}
+
+// (f) The worker endpoint is authenticated in implicit mode.
+func TestImplicitGrantWorkerEndpointRequiresBearerToken(t *testing.T) {
+	l := startImplicitLab(t)
+	l.implicitDelegate([]string{"192.168.56.110"}, 80)
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scan_tcp","arguments":{"target":"192.168.56.110","ports":[80]}}}`
+	for name, header := range map[string]string{"no token": "", "wrong token": "Bearer wrong", "orchestrator token": "Bearer " + l.OrchestratorToken} {
+		req, _ := http.NewRequest("POST", l.WorkerURL, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s: worker endpoint status = %d, want 401", name, resp.StatusCode)
+		}
+	}
+	if c, err := mcpclient.Connect(context.Background(), l.WorkerURL, ""); err == nil {
+		c.Close()
+		t.Fatal("worker endpoint accepted an MCP connection without its token")
+	}
+	if got := l.Mock.TotalExecutions(); got != 0 {
+		t.Fatalf("unauthenticated worker requests reached the backend (%d executions)", got)
+	}
+}
+
+// (g) Implicit mode is refused without an authenticated worker endpoint.
+func TestFirewallRefusesImplicitGrantWithoutWorkerToken(t *testing.T) {
+	l := startLab(t)
+	cfg := func(workerToken string, implicit bool) firewall.Config {
+		return firewall.Config{
+			Verifier:            l.Verifier,
+			Delegation:          &delegation.Service{Verifier: l.Verifier, Store: delegation.NewStore(0, nil)},
+			Upstream:            backend.New(l.BackendURL, l.BackendSecret, time.Second),
+			Pins:                l.Pins,
+			Audit:               l.Recorder,
+			OrchestratorToken:   "orchestrator-secret",
+			WorkerToken:         workerToken,
+			ImplicitWorkerGrant: implicit,
+		}
+	}
+	for _, tok := range []string{"", "   "} {
+		if _, err := firewall.New(cfg(tok, true)); err == nil || !strings.Contains(err.Error(), "worker bearer token") {
+			t.Fatalf("firewall.New(implicit, worker token %q) = %v, want a worker-token error", tok, err)
+		}
+	}
+	if _, err := firewall.New(cfg("worker-secret", true)); err != nil {
+		t.Fatalf("implicit mode with a worker token should be accepted: %v", err)
+	}
+	if _, err := firewall.New(cfg("", false)); err != nil {
+		t.Fatalf("default (non-implicit) mode must stay valid without a worker token: %v", err)
+	}
+	if env, err := labenv.Start(labenv.Options{ImplicitWorkerGrant: true}); err == nil {
+		env.Close()
+		t.Fatal("lab started in implicit mode without a worker token")
+	}
+}
+
+// Default mode is unchanged: handles are returned and an unauthenticated
+// worker call without a capability is still refused as missing capability.
+func TestImplicitGrantOffKeepsLegacyBehaviour(t *testing.T) {
+	l := startLab(t)
+	gt := l.call(l.orch, "get_task_capability", map[string]any{})
+	if !strings.HasPrefix(gt.Field("capability"), "cap_") {
+		t.Fatalf("legacy get_task_capability must return a handle: %s", string(gt.Result))
+	}
+	child := l.childHandle()
+	if !strings.HasPrefix(child, "cap_") {
+		t.Fatal("legacy delegate_capability must return a child handle")
+	}
+	if r := l.call(l.orch, "delegate_capability", map[string]any{"targets": []string{"192.168.56.110"}, "ports": []int{80}}); r.Allowed() || r.Category != audit.InvalidCapability {
+		t.Fatalf("legacy delegate without a parent must stay denied: %+v", r.Response)
+	}
+	before := l.Mock.TotalExecutions()
+	r := l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 80))
+	l.expectDeny(r, audit.InvalidCapability, before)
+	if !strings.Contains(r.Reason, "missing capability") {
+		t.Fatalf("legacy missing-capability reason changed: %q", r.Reason)
+	}
+}
+
+// (h) Audit events in implicit mode contain no bearer material, including the
+// raw token used for an explicit call.
+func TestImplicitGrantAuditLogContainsNoSecrets(t *testing.T) {
+	l := startImplicitLab(t)
+	token := auth.Encode(l.RootToken)
+	l.implicitDelegate([]string{"192.168.56.110"}, 80)
+	l.call(l.worker, "scan_tcp", implicitScan("192.168.56.110", 80))
+	l.call(l.worker, "scan_tcp", scanArgs(token, "192.168.56.111", 9999))
+	l.call(l.worker, "read_lab_artifact", map[string]any{"artifact_id": "../../secret"})
+	raw, err := json.Marshal(l.Recorder.Events())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, secret := range map[string]string{"root token": token, "token prefix": token[:24], "worker bearer": implicitWorkerToken, "orchestrator bearer": l.OrchestratorToken} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("audit log contains the %s", name)
+		}
 	}
 }

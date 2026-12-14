@@ -9,7 +9,7 @@
 | Trusted Approval Console | `cmd/scopelock-approval`, `internal/approval` | Issuer **private** key, `approval.secret`, `gateway-approval.secret`, ceiling policy | Deterministically validate proposals against ceiling, authenticate human operator (single-use magic URL or 5-try PIN/secret), sign Biscuits, serve 1-click Mission Presets & plain-English timeline |
 | Gateway | `cmd/scopelock-gateway`, `internal/firewall` | Issuer **public** key, pins, revocation & session stores, credential broker, `gateway-approval.secret` | Authenticate sessions, resolve brokered grants, reuse active mission, forward step-up proposals, verify Biscuits & depth, enforce argument firewall, check revocations & pins, rate-limit, forward, audit |
 | Protected backend | `cmd/mock-tool-server`, `internal/mocktool` | Fixtures & independent exec log | Execute simulated tools (`scan_tcp`, `read_lab_artifact`), record correlated `X-ScopeLock-Request-ID` execution evidence |
-| Agent host | OpenCode v2.2.5 | Agent prompts & MCP client config (`SCOPELOCK_ORCH_TOKEN` only) | Run orchestrator and investigator subagents |
+| Agent host | OpenCode v2.2.5 | Agent prompts & MCP client config (`SCOPELOCK_ORCH_TOKEN` and `SCOPELOCK_WORKER_TOKEN` only) | Run orchestrator and investigator subagents |
 
 ### Internal Packages
 
@@ -75,6 +75,11 @@ ScopeLock avoids this by cleanly separating two concepts:
 ### Mode 2: Legacy Bearer Handle / Raw Token Mode (Current OpenCode v2.2.5 static config)
 - When no `X-ScopeLock-Session-Token` header is present, the gateway supports short-lived `cap_...` handles (128 random bits) or raw base64url Biscuit tokens produced offline by `scopelock-admin attenuate`.
 - This mode preserves compatibility with static OpenCode MCP configurations until the Milestone 2 adapter injects per-session headers.
+
+### Mode 2b: Implicit Worker Grant (opt-in, OpenCode static config)
+- Enabled with `--implicit-worker-grant` / `SCOPELOCK_IMPLICIT_WORKER_GRANT=1`; `firewall.New` refuses it without a worker bearer token (`Config.WorkerToken`). `scopelock up` / `scopelock opencode` enable it.
+- **No `cap_...` handle enters model context.** `get_task_capability`, `request_approval` and `delegate_capability` results omit handles; `delegate_capability` with an empty `capability` attenuates the active mission (the same source `get_task_capability` uses).
+- On `/worker/mcp`, a call with no session header and no `capability` uses the newest child produced by `delegation.Service.Delegate` (`NewestDelegated`). Root/mission handles are never used; a revoked or expired newest child is denied with no fallback to an older child. The audit record shows `capability="implicit_latest_delegation"`. An explicit `capability` behaves as in Mode 2.
 
 ---
 

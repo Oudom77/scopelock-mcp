@@ -69,14 +69,14 @@ var (
 	}
 	taskCapabilityTool = &mcp.Tool{
 		Name:        "get_task_capability",
-		Description: "Return a reference to the currently active human-approved mission capability (or static lab capability) together with its approved scope. Always call this FIRST before request_approval so tasks inside the active mission run without extra popups. Use result.capability (cap_...) ONLY as the parent for delegate_capability.",
+		Description: "Return a reference to the currently active human-approved mission capability (or static lab capability) together with its approved scope. Always call this FIRST before request_approval so tasks inside the active mission run without extra popups. If result.capability (cap_...) is present, use it ONLY as the parent for delegate_capability; if it is absent (implicit-grant mode), call delegate_capability without a capability argument.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
 	}
 	delegateTool = &mcp.Tool{
 		Name:        "delegate_capability",
 		Description: "Create a NARROWER capability for a worker subagent from a parent capability (Biscuit attenuation). Request only what the worker's task needs. Requests that exceed the parent's networks, ports, artifacts or lifetime are refused.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
-			`"capability":{"type":"string","description":"Parent capability reference (omit when using an authenticated broker session)."},` +
+			`"capability":{"type":"string","description":"Parent capability reference (omit when using an authenticated broker session, or when the gateway is in implicit-grant mode and get_task_capability returned no capability)."},` +
 			grantIDParam + `,` +
 			`"targets":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Hosts or networks the worker may scan: IP addresses or CIDR prefixes, e.g. [\"192.168.56.110\"]. Requires ports."},` +
 			`"ports":{"type":"array","maxItems":64,"items":{"type":"integer","minimum":1,"maximum":65535},"description":"TCP ports the worker may scan, e.g. [80,443]. Requires targets."},` +
@@ -90,7 +90,7 @@ var (
 	}
 	requestApprovalTool = &mcp.Tool{
 		Name:        "request_approval",
-		Description: "Request Just-in-Time Step-Up human approval when no active mission exists (get_task_capability returned TASK_CAPABILITY_UNAVAILABLE) OR when the user's task requires targets, ports, or artifacts outside the active mission's approved_scope. Clearly separate explicit user requirements from AI-inferred permissions. Returns the human-approved scope and result.capability (cap_...) on approval, or decision:deny if rejected or timed out.",
+		Description: "Request Just-in-Time Step-Up human approval when no active mission exists (get_task_capability returned TASK_CAPABILITY_UNAVAILABLE) OR when the user's task requires targets, ports, or artifacts outside the active mission's approved_scope. Clearly separate explicit user requirements from AI-inferred permissions. Returns the human-approved scope (and result.capability (cap_...) unless the gateway is in implicit-grant mode) on approval, or decision:deny if rejected or timed out.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_summary"],"properties":{` +
 			`"task_summary":{"type":"string","maxLength":500,"description":"Concise plain-English summary of the user's task and why these permissions are requested."},` +
 			`"targets":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Requested lab IP addresses or CIDR ranges for scan_tcp, e.g. [\"192.168.56.110\"]. Requires ports."},` +

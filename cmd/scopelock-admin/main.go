@@ -3,7 +3,7 @@
 // by, or exposed to, an AI agent.
 //
 //	scopelock-admin keygen     generate the issuer key pair
-//	scopelock-admin secrets    generate transport bearer secrets (backend & orchestrator)
+//	scopelock-admin secrets    generate transport bearer secrets (backend, orchestrator, worker, approval)
 //	scopelock-admin issue      sign a root (task) capability from a policy file
 //	scopelock-admin pin        review and pin the upstream's tool contracts
 //	scopelock-admin attenuate  narrow a capability offline (no key needed)
@@ -59,7 +59,7 @@ func usage() {
 
 commands:
   keygen     generate the issuer Ed25519 key pair (private key stays with the administrator)
-  secrets    generate bearer connection secrets for backend and orchestrator endpoints
+  secrets    generate bearer connection secrets for backend, orchestrator and worker endpoints
   issue      sign a root capability from a policy file
   pin        fetch, display and pin the upstream MCP server's tool contracts
   attenuate  append a restriction block to a capability, offline, without any key
@@ -90,7 +90,7 @@ func initSecrets(args []string) error {
 	fs := flag.NewFlagSet("secrets", flag.ExitOnError)
 	dir := fs.String("dir", "secrets", "directory for connection secret files")
 	_ = fs.Parse(args)
-	for _, name := range []string{"backend.secret", "orch.secret", "approval.secret", "gateway-approval.secret"} {
+	for _, name := range []string{"backend.secret", "orch.secret", "approval.secret", "gateway-approval.secret", "worker.secret"} {
 		path := filepath.Join(*dir, name)
 		if _, err := auth.EnsureSecret(path); err != nil {
 			return fmt.Errorf("%s: %w", path, err)

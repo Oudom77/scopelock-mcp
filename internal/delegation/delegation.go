@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -43,6 +44,13 @@ type Store struct {
 type entry struct {
 	token   []byte
 	expires time.Time
+	// scope is the scope the GATEWAY itself granted (a validated delegation
+	// request or a human-approved mission). It is a trusted server-side record
+	// kept separately from the token bytes: nothing parsed out of a token can
+	// populate it. hasScope is false for entries the gateway never granted a
+	// scope for (for example an administrator-provided root file).
+	scope    policy.Scope
+	hasScope bool
 }
 
 // NewStore returns a store holding at most max live handles.
@@ -60,6 +68,18 @@ func NewStore(max int, now func() time.Time) *Store {
 // expires. The token's own expiry check remains authoritative; the store
 // expiry only bounds memory.
 func (s *Store) Put(token []byte, expires time.Time) (string, error) {
+	return s.put(token, expires, policy.Scope{}, false)
+}
+
+// PutWithScope is Put plus the trusted scope the gateway granted for this
+// token. The scope is used only for operator-facing diagnostics (see
+// ScopeOf); it never influences authorization, which is decided solely by
+// verifying the token.
+func (s *Store) PutWithScope(token []byte, expires time.Time, scope policy.Scope) (string, error) {
+	return s.put(token, expires, cloneScope(scope), true)
+}
+
+func (s *Store) put(token []byte, expires time.Time, scope policy.Scope, hasScope bool) (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -76,8 +96,37 @@ func (s *Store) Put(token []byte, expires time.Time) (string, error) {
 	if len(s.entries) >= s.max {
 		return "", errors.New("capability store is full")
 	}
-	s.entries[handle] = entry{token: append([]byte(nil), token...), expires: expires}
+	s.entries[handle] = entry{token: append([]byte(nil), token...), expires: expires, scope: scope, hasScope: hasScope}
 	return handle, nil
+}
+
+// ScopeOf returns the trusted scope recorded when the handle was stored. It
+// reports false for raw tokens (which carry no gateway-recorded scope), for
+// unknown or expired handles, and for handles stored without a scope.
+func (s *Store) ScopeOf(ref string) (policy.Scope, bool) {
+	ref = strings.TrimSpace(ref)
+	if !strings.HasPrefix(ref, HandlePrefix) {
+		return policy.Scope{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[ref]
+	if !ok || !e.hasScope || !e.expires.After(s.now()) {
+		return policy.Scope{}, false
+	}
+	return cloneScope(e.scope), true
+}
+
+func cloneScope(sc policy.Scope) policy.Scope {
+	out := sc
+	out.Networks = append([]netip.Prefix(nil), sc.Networks...)
+	out.Ports = append([]uint16(nil), sc.Ports...)
+	out.Artifacts = append([]string(nil), sc.Artifacts...)
+	if sc.MaxDelegationDepth != nil {
+		d := *sc.MaxDelegationDepth
+		out.MaxDelegationDepth = &d
+	}
+	return out
 }
 
 // Resolve turns a capability reference into token bytes. A reference is
@@ -151,6 +200,47 @@ type Service struct {
 	mu         sync.Mutex
 	taskID     string
 	taskHandle string
+	// delegated lists the handles produced by Delegate (children, delegation
+	// depth >= 1) in creation order, oldest first. Root/mission handles are
+	// never added. Bounded by maxDelegatedTracked.
+	delegated []string
+}
+
+// maxDelegatedTracked bounds the creation-order list of delegated handles.
+const maxDelegatedTracked = 256
+
+// NewestDelegated returns the handle of the most recently delegated child
+// capability, provided its handle is still held by the store (handles outlive
+// their token's expiry by handleGrace so that a late call is audited as
+// expired rather than as unknown).
+//
+// It deliberately considers ONLY the newest child. If that child's handle is
+// gone it reports false instead of falling back to an older child: an older
+// grant may be wider than the one the orchestrator most recently intended.
+// Revocation and token expiry are not checked here; the caller must run the
+// normal authorization pipeline on the returned handle. Root, mission and
+// administrator handles are never returned.
+func (s *Service) NewestDelegated() (string, bool) {
+	s.mu.Lock()
+	if len(s.delegated) == 0 {
+		s.mu.Unlock()
+		return "", false
+	}
+	h := s.delegated[len(s.delegated)-1]
+	s.mu.Unlock()
+	if _, ok := s.Store.ExpiresOf(h); !ok {
+		return "", false
+	}
+	return h, true
+}
+
+func (s *Service) trackDelegated(handle string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.delegated = append(s.delegated, handle)
+	if n := len(s.delegated); n > maxDelegatedTracked {
+		s.delegated = append([]string(nil), s.delegated[n-maxDelegatedTracked:]...)
+	}
 }
 
 func (s *Service) now() time.Time {
@@ -219,10 +309,11 @@ func (s *Service) Delegate(req Request) (Result, error) {
 	// The handle outlives the token slightly so that a late call is refused
 	// by the token's own expiry check (and audited as expired) rather than
 	// by the handle silently disappearing.
-	handle, err := s.Store.Put(child, scope.NotAfter.Add(handleGrace))
+	handle, err := s.Store.PutWithScope(child, scope.NotAfter.Add(handleGrace), scope)
 	if err != nil {
 		return Result{Parent: parentInfo}, err
 	}
+	s.trackDelegated(handle)
 	return Result{Handle: handle, ExpiresAt: scope.NotAfter, Scope: scope, Parent: parentInfo, Child: childInfo}, nil
 }
 

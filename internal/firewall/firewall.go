@@ -72,6 +72,14 @@ type Config struct {
 	// WorkerToken, if non-empty, is additionally required as a bearer
 	// connection credential on /worker/mcp (capabilities remain mandatory).
 	WorkerToken string
+	// ImplicitWorkerGrant enables "implicit grant" mode: no capability handle
+	// is ever placed in model context. Orchestrator results omit cap_...
+	// handles, delegate_capability defaults its parent to the active mission,
+	// and a legacy (no session header) worker call that presents no
+	// capability uses the NEWEST delegated child. Because the worker endpoint
+	// is then the only thing standing between a caller and that grant, New
+	// refuses this mode without a WorkerToken.
+	ImplicitWorkerGrant bool
 }
 
 // Gateway is the enforcement point.
@@ -99,6 +107,8 @@ func New(cfg Config) (*Gateway, error) {
 		return nil, errors.New("firewall: audit sink is required")
 	case strings.TrimSpace(cfg.OrchestratorToken) == "":
 		return nil, errors.New("firewall: orchestrator bearer token is required")
+	case cfg.ImplicitWorkerGrant && strings.TrimSpace(cfg.WorkerToken) == "":
+		return nil, errors.New("firewall: implicit worker grant requires a worker bearer token (the worker endpoint must be authenticated)")
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -257,7 +267,17 @@ func (g *Gateway) checkRevocation(ev *audit.Event, revIDs []string) bool {
 	return true
 }
 
-func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt time.Time) (string, error) {
+// missionPolicyScope converts the human-approved canonical scope returned by
+// the trusted approval server into a policy.Scope for diagnostics.
+func missionPolicyScope(c approval.CanonicalScope, contextID string, expiresAt time.Time) (policy.Scope, bool) {
+	sc, err := c.ToPolicyScope(contextID, "", expiresAt)
+	if err != nil || !hasScope(sc) {
+		return policy.Scope{}, false
+	}
+	return sc, true
+}
+
+func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt time.Time, scope policy.Scope, haveScope bool) (string, error) {
 	g.missionMu.Lock()
 	defer g.missionMu.Unlock()
 	now := g.cfg.Now()
@@ -266,7 +286,13 @@ func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt
 			return g.missionHandle, nil
 		}
 	}
-	h, err := g.cfg.Delegation.Store.Put(tokenBytes, expiresAt)
+	var h string
+	var err error
+	if haveScope {
+		h, err = g.cfg.Delegation.Store.PutWithScope(tokenBytes, expiresAt, scope)
+	} else {
+		h, err = g.cfg.Delegation.Store.Put(tokenBytes, expiresAt)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -344,6 +370,13 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	rateKey := callerRateKey(ctx, endpoint)
 
 	var token []byte
+	// trustedScope is what the gateway ITSELF granted for this capability
+	// (delegation request, human-approved mission, or broker grant record). It
+	// is used only to explain a denial to the operator, never to authorize.
+	// Raw tokens have no trusted record, and nothing is ever parsed out of a
+	// presented token for this purpose.
+	var trustedScope policy.Scope
+	var scopeTrusted bool
 	if authSess, hasSession := callerSessionFromContext(ctx); hasSession {
 		// Authenticated brokered session path: credentials never travel in LLM arguments.
 		if authSess.err != nil {
@@ -390,12 +423,32 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		}
 		token = tok
 		ev.GrantID = view.GrantID
+		if hasScope(view.Scope) {
+			trustedScope, scopeTrusted = view.Scope, true
+		}
 		ev.Params["capability"] = "broker_session"
 		req.ContextID = authSess.session.ContextID
 		req.CallerRole = authSess.session.Role
 		ev.ChecksPassed = append(ev.ChecksPassed, "authenticated_session", "broker_entitlement")
 	} else {
 		// Explicit capability path (offline-attenuated Biscuit tokens or legacy handles).
+		if strings.TrimSpace(capRef) == "" && g.cfg.ImplicitWorkerGrant && endpoint == EndpointWorker {
+			// Implicit grant: use the NEWEST delegated child only. Never a
+			// root/mission handle, and never an older child as a fallback;
+			// revocation/expiry of the newest child is enforced below by the
+			// same checks as an explicit capability.
+			handle, ok := g.cfg.Delegation.NewestDelegated()
+			if !ok {
+				g.cfg.Limiter.RecordInvalid(rateKey)
+				deny(&ev, audit.InvalidCapability, "no delegated worker grant: the orchestrator must call delegate_capability first")
+				return g.finish(ev, nil)
+			}
+			capRef = handle
+			if ev.Params == nil {
+				ev.Params = map[string]any{}
+			}
+			ev.Params["capability"] = "implicit_latest_delegation"
+		}
 		if strings.TrimSpace(capRef) == "" {
 			g.cfg.Limiter.RecordInvalid(rateKey)
 			deny(&ev, audit.InvalidCapability, "missing capability: every protected tool call must present one")
@@ -408,6 +461,8 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 			denyAuth(&ev, err, audit.CapabilityScopeDenied)
 			return g.finish(ev, nil)
 		}
+		trustedScope, scopeTrusted = g.cfg.Delegation.Store.ScopeOf(capRef)
+		scopeTrusted = scopeTrusted && hasScope(trustedScope)
 		if endpoint == EndpointWorker {
 			req.CallerRole = policy.RoleWorker
 		}
@@ -422,6 +477,9 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 			ev.ChecksPassed = append(ev.ChecksPassed, "biscuit_signature_chain")
 		}
 		denyAuth(&ev, err, audit.CapabilityScopeDenied)
+		if ev.Category == audit.CapabilityScopeDenied {
+			enrichScopeDenial(&ev, req, trustedScope, scopeTrusted)
+		}
 		return g.finish(ev, nil)
 	}
 	ev.ChecksPassed = append(ev.ChecksPassed,
@@ -513,6 +571,93 @@ func (g *Gateway) GetTaskCapability(ctx context.Context, endpoint string, raw js
 		ev.SessionID = authSess.session.ID
 		ev.ContextID = authSess.session.ContextID
 	}
+	// Brokered session callers with an active mission are bound server-side
+	// and never receive a bearer handle.
+	if hasSession && g.cfg.Broker != nil && g.cfg.ApprovalClient != nil {
+		if mission, err := g.cfg.ApprovalClient.ActiveMission(ctx); err == nil && mission != nil && mission.Token != "" {
+			if tokenBytes, decErr := auth.Decode(mission.Token); decErr == nil {
+				if inf, inspErr := g.cfg.Verifier.Inspect(tokenBytes); inspErr == nil {
+					setCapability(&ev, inf)
+					if ev.ContextID == "" {
+						ev.ContextID = mission.ContextID
+					}
+					if !g.checkRevocation(&ev, inf.RevocationIDs) {
+						return g.finish(ev, nil)
+					}
+					if mission.ContextID != "" && mission.ContextID != authSess.session.ContextID {
+						deny(&ev, audit.SessionDenied, "active mission belongs to a different authorization context")
+						return g.finish(ev, nil)
+					}
+					view, bindErr := g.cfg.Broker.BindRoot(authSess.session, tokenBytes, mission.ExpiresAt)
+					if bindErr != nil {
+						deny(&ev, audit.SessionDenied, bindErr.Error())
+						return g.finish(ev, nil)
+					}
+					ev.GrantID = view.GrantID
+					ev.Outcome = audit.Allow
+					ev.Category = audit.TaskCapabilityIssued
+					ev.ChecksPassed = append(ev.ChecksPassed, "human_approved_mission", "biscuit_signature_chain")
+					return g.finish(ev, map[string]any{
+						"grant_id":       view.GrantID,
+						"capability_id":  inf.ID,
+						"approved_scope": mission.ApprovedScope,
+						"expires_at":     mission.ExpiresAt.UTC().Format(time.RFC3339),
+						"policy":         inf.Dump,
+						"note":           "Active human-approved mission capability bound to your broker session (zero bearer credentials exposed).",
+					})
+				}
+			}
+		}
+	}
+	root, ok := g.legacyRoot(ctx, &ev)
+	if !ok {
+		return g.finish(ev, nil)
+	}
+	ev.Outcome = audit.Allow
+	ev.Category = audit.TaskCapabilityIssued
+	if root.mission != nil {
+		ev.ChecksPassed = append(ev.ChecksPassed, "human_approved_mission", "biscuit_signature_chain")
+		out := map[string]any{
+			"capability_id":  root.inf.ID,
+			"approved_scope": root.mission.ApprovedScope,
+			"expires_at":     root.mission.ExpiresAt.UTC().Format(time.RFC3339),
+			"policy":         root.inf.Dump,
+			"note":           "Active human-approved mission capability. Delegate ONLY within approved_scope; call request_approval ONLY if the task requires stepping outside this scope.",
+		}
+		if g.cfg.ImplicitWorkerGrant {
+			out["note"] = "Active human-approved mission. No capability handle is needed: call delegate_capability WITHOUT a capability argument, only within approved_scope; call request_approval ONLY if the task requires stepping outside this scope."
+		} else {
+			out["capability"] = root.handle
+		}
+		return g.finish(ev, out)
+	}
+	ev.ChecksPassed = append(ev.ChecksPassed, "biscuit_signature_chain")
+	out := map[string]any{
+		"policy": root.inf.Dump,
+		"note":   "Bearer reference to the administrator-issued capability. Delegate a narrower capability to subagents; never pass this one on.",
+	}
+	if g.cfg.ImplicitWorkerGrant {
+		out["capability_id"] = root.inf.ID
+		out["note"] = "Administrator-issued task capability is held by the gateway. No capability handle is needed: call delegate_capability WITHOUT a capability argument to create a narrower grant."
+	} else {
+		out["capability"] = root.handle
+	}
+	return g.finish(ev, out)
+}
+
+// legacyRootRef is the active root capability as seen by a legacy (non-session)
+// caller: the human-approved mission if one is active, else the static task
+// capability.
+type legacyRootRef struct {
+	handle  string
+	inf     auth.Info
+	mission *approval.IssuedGrant // nil for the static task capability
+}
+
+// legacyRoot resolves the root capability for legacy callers. It is the single
+// source used by both get_task_capability and (in implicit mode)
+// delegate_capability. On failure it records the denial in ev and returns false.
+func (g *Gateway) legacyRoot(ctx context.Context, ev *audit.Event) (legacyRootRef, bool) {
 	// Prefer an active human-approved mission from the trusted approval server
 	// so follow-up tasks inside the approved mission run with zero popups.
 	if g.cfg.ApprovalClient != nil {
@@ -521,80 +666,40 @@ func (g *Gateway) GetTaskCapability(ctx context.Context, endpoint string, raw js
 			if decErr == nil {
 				inf, inspErr := g.cfg.Verifier.Inspect(tokenBytes)
 				if inspErr == nil {
-					setCapability(&ev, inf)
+					setCapability(ev, inf)
 					if ev.ContextID == "" {
 						ev.ContextID = mission.ContextID
 					}
-					if !g.checkRevocation(&ev, inf.RevocationIDs) {
-						return g.finish(ev, nil)
+					if !g.checkRevocation(ev, inf.RevocationIDs) {
+						return legacyRootRef{}, false
 					}
-					// In brokered session mode, bind server-side and never leak a bearer handle.
-					if hasSession && g.cfg.Broker != nil {
-						if mission.ContextID != "" && mission.ContextID != authSess.session.ContextID {
-							deny(&ev, audit.SessionDenied, "active mission belongs to a different authorization context")
-							return g.finish(ev, nil)
-						}
-						view, bindErr := g.cfg.Broker.BindRoot(authSess.session, tokenBytes, mission.ExpiresAt)
-						if bindErr != nil {
-							deny(&ev, audit.SessionDenied, bindErr.Error())
-							return g.finish(ev, nil)
-						}
-						ev.GrantID = view.GrantID
-						ev.Outcome = audit.Allow
-						ev.Category = audit.TaskCapabilityIssued
-						ev.ChecksPassed = append(ev.ChecksPassed, "human_approved_mission", "biscuit_signature_chain")
-						return g.finish(ev, map[string]any{
-							"grant_id":       view.GrantID,
-							"capability_id":  inf.ID,
-							"approved_scope": mission.ApprovedScope,
-							"expires_at":     mission.ExpiresAt.UTC().Format(time.RFC3339),
-							"policy":         inf.Dump,
-							"note":           "Active human-approved mission capability bound to your broker session (zero bearer credentials exposed).",
-						})
-					}
-					handle, putErr := g.cachedMissionHandle(inf.ID, tokenBytes, mission.ExpiresAt)
+					mScope, haveScope := missionPolicyScope(mission.ApprovedScope, mission.ContextID, mission.ExpiresAt)
+					handle, putErr := g.cachedMissionHandle(inf.ID, tokenBytes, mission.ExpiresAt, mScope, haveScope)
 					if putErr == nil {
-						ev.Outcome = audit.Allow
-						ev.Category = audit.TaskCapabilityIssued
-						ev.ChecksPassed = append(ev.ChecksPassed, "human_approved_mission", "biscuit_signature_chain")
-						return g.finish(ev, map[string]any{
-							"capability":     handle,
-							"capability_id":  inf.ID,
-							"approved_scope": mission.ApprovedScope,
-							"expires_at":     mission.ExpiresAt.UTC().Format(time.RFC3339),
-							"policy":         inf.Dump,
-							"note":           "Active human-approved mission capability. Delegate ONLY within approved_scope; call request_approval ONLY if the task requires stepping outside this scope.",
-						})
+						return legacyRootRef{handle: handle, inf: inf, mission: mission}, true
 					}
 				}
 			}
 		}
 	}
 	handle, inf, err := g.cfg.Delegation.TaskCapability()
-	setCapability(&ev, inf)
+	setCapability(ev, inf)
 	if err != nil {
 		if auth.KindOf(err) != 0 {
-			denyAuth(&ev, err, audit.InvalidCapability)
+			denyAuth(ev, err, audit.InvalidCapability)
 		} else {
 			msg := err.Error()
 			if g.cfg.ApprovalClient != nil {
 				msg = "no active mission capability yet; call request_approval to propose a scope for human approval"
 			}
-			deny(&ev, audit.TaskCapabilityMissing, msg)
+			deny(ev, audit.TaskCapabilityMissing, msg)
 		}
-		return g.finish(ev, nil)
+		return legacyRootRef{}, false
 	}
-	if !g.checkRevocation(&ev, inf.RevocationIDs) {
-		return g.finish(ev, nil)
+	if !g.checkRevocation(ev, inf.RevocationIDs) {
+		return legacyRootRef{}, false
 	}
-	ev.Outcome = audit.Allow
-	ev.Category = audit.TaskCapabilityIssued
-	ev.ChecksPassed = append(ev.ChecksPassed, "biscuit_signature_chain")
-	return g.finish(ev, map[string]any{
-		"capability": handle,
-		"policy":     inf.Dump,
-		"note":       "Bearer reference to the administrator-issued capability. Delegate a narrower capability to subagents; never pass this one on.",
-	})
+	return legacyRootRef{handle: handle, inf: inf}, true
 }
 
 // DelegateCapability attenuates a parent capability into a narrower child.
@@ -703,6 +808,18 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 		})
 	}
 
+	capParam := refKind(a.Capability)
+	if strings.TrimSpace(a.Capability) == "" && g.cfg.ImplicitWorkerGrant {
+		// Implicit grant: the parent is the active mission (the same source
+		// get_task_capability uses); no handle ever travels through the model.
+		root, ok := g.legacyRoot(ctx, &ev)
+		if !ok {
+			return g.finish(ev, nil)
+		}
+		a.Capability = root.handle
+		capParam = "implicit_active_mission"
+		ev.Params["capability"] = capParam
+	}
 	if strings.TrimSpace(a.Capability) == "" {
 		g.cfg.Limiter.RecordInvalid(callerRateKey(ctx, endpoint))
 		deny(&ev, audit.InvalidCapability, "missing parent capability")
@@ -744,20 +861,28 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 		"ports":        view.Ports,
 		"artifact_ids": view.ArtifactIDs,
 		"ttl_seconds":  a.TTLSeconds,
-		"capability":   refKind(a.Capability),
+		"capability":   capParam,
 	}
 	setCapability(&ev, res.Child)
 	ev.Outcome = audit.Allow
 	ev.Category = audit.DelegationIssued
 	ev.ChecksPassed = []string{"typed_arguments", "biscuit_signature_chain", "requested_scope_within_parent", "biscuit_attenuation_block_appended"}
-	return g.finish(ev, map[string]any{
-		"capability":           res.Handle,
+	out := map[string]any{
 		"expires_at":           res.ExpiresAt.UTC().Format(time.RFC3339),
 		"scope":                view,
 		"delegation_depth":     res.Child.Depth,
 		"parent_capability_id": res.Parent.ID,
-		"note":                 "Give this capability (and only this one) to the worker subagent. It is a short-lived bearer reference limited to the scope shown.",
-	})
+	}
+	if g.cfg.ImplicitWorkerGrant {
+		// The child handle never enters model context; the worker endpoint
+		// resolves the newest delegated child server-side.
+		out["capability_id"] = res.Child.ID
+		out["note"] = "The investigator uses this grant automatically; do not pass any capability."
+	} else {
+		out["capability"] = res.Handle
+		out["note"] = "Give this capability (and only this one) to the worker subagent. It is a short-lived bearer reference limited to the scope shown."
+	}
+	return g.finish(ev, out)
 }
 
 // InspectCapability describes a capability without authorizing anything.

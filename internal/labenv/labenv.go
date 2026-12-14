@@ -69,6 +69,10 @@ type Options struct {
 	// EnableApproval spins up the out-of-process trusted approval server and
 	// wires it into the gateway so dynamic request_approval calls work.
 	EnableApproval bool
+	// ImplicitWorkerGrant turns on the gateway's implicit-grant mode (no
+	// capability handles in model context). It requires WorkerToken; Start
+	// returns the gateway's error otherwise.
+	ImplicitWorkerGrant bool
 }
 
 // Env is a running lab.
@@ -106,7 +110,7 @@ type Env struct {
 	WorkerURL       string
 
 	backendSrv, controlSrv, gatewaySrv, approvalSrv *http.Server
-	tmp                                string
+	tmp                                             string
 }
 
 func serve(h http.Handler) (*http.Server, string, error) {
@@ -271,6 +275,8 @@ func Start(opts Options) (*Env, error) {
 		Now:               now,
 		OrchestratorToken: e.OrchestratorToken,
 		WorkerToken:       e.WorkerToken,
+
+		ImplicitWorkerGrant: opts.ImplicitWorkerGrant,
 	})
 	if err != nil {
 		return fail(err)

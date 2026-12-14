@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -36,6 +37,15 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envBool reports whether key is set to a true-ish value (1, true, yes, on).
+func envBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 func loadSecret(envKey, path string) (string, error) {
@@ -61,14 +71,15 @@ func main() {
 	audience := flag.String("audience", env("SCOPELOCK_AUDIENCE", "scopelock-lab-gateway"), "audience this gateway accepts capabilities for")
 	auditFile := flag.String("audit-log", env("SCOPELOCK_AUDIT_LOG", ""), "also append audit events to this file")
 	maxTTL := flag.Duration("max-delegation-ttl", 5*time.Minute, "maximum lifetime of delegated capabilities")
+	implicitGrant := flag.Bool("implicit-worker-grant", envBool("SCOPELOCK_IMPLICIT_WORKER_GRANT"), "implicit grant mode: no capability handle enters model context; worker calls without a capability use the newest delegated child (requires a worker bearer token)")
 	flag.Parse()
 
-	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL); err != nil {
+	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL, *implicitGrant); err != nil {
 		log.Fatalf("scopelock-gateway: %v", err)
 	}
 }
 
-func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration) error {
+func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration, implicitGrant bool) error {
 	var pub ed25519.PublicKey
 	var err error
 	if hexKey := os.Getenv("SCOPELOCK_ISSUER_PUBLIC_KEY"); hexKey != "" {
@@ -155,6 +166,8 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approv
 		Audit:             audit.NewJSONSink(out),
 		OrchestratorToken: orchToken,
 		WorkerToken:       workerToken,
+
+		ImplicitWorkerGrant: implicitGrant,
 	})
 	if err != nil {
 		return err
@@ -199,6 +212,9 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approv
 	log.Printf("  orchestrator endpoint: %s (bearer auth required)", firewall.PathOrchestrator)
 	log.Printf("  worker endpoint:       %s (Biscuit capability required)", firewall.PathWorker)
 	log.Printf("  upstream: %s   audience: %s   pinned tools: %d", upstream, audience, len(pins.Tools))
+	if implicitGrant {
+		log.Printf("  implicit worker grant: ENABLED (no capability handles in model context; worker calls use the newest delegated child)")
+	}
 	if approvalURL != "" {
 		log.Printf("  dynamic approval server: %s (enabled)", approvalURL)
 	}

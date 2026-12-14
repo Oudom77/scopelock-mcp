@@ -56,6 +56,8 @@ flowchart LR
 
 ## Quick Start
 
+To change launcher ports, set `SCOPELOCK_BACKEND_PORT` (9000), `SCOPELOCK_MOCK_CONTROL_PORT` (9001), `SCOPELOCK_GATEWAY_PORT` (8090), or `SCOPELOCK_APPROVAL_PORT` (8095) in the repo-root `.env`. Environment variables take precedence. Choose distinct ports from 1 to 65535 on `127.0.0.1`. If you change the gateway port, update both MCP URLs in `opencode.json` before running `scopelock opencode`.
+
 **Requirements:** Go `1.27+` (GCC/cgo required for `go test -race`). No LLM, cloud service, or paid API is required for tests or the deterministic demo.
 
 ### 1. Run the deterministic 18-step end-to-end demo (no setup required)
@@ -89,7 +91,7 @@ Build once (`make build`), then anyone can run ScopeLock like a normal CLI progr
 ./bin/scopelock opencode    # Terminal 2: launches OpenCode cleanly connected to the running gateway
 ```
 
-`./bin/scopelock up` auto-opens your unlocked **Mission Control Dashboard** (`http://127.0.0.1:8095`) via a single-use auto-login link (zero PIN typing; 5-try locked fallback PIN printed only in the terminal and redacted from disk logs). Click a **1-Click Mission Preset** (or use `./bin/scopelock mission --targets 192.168.56.0/24 --ports 80,443`) for zero popups while in bounds, view plain-English correlated logs with `./bin/scopelock logs --follow`, or revoke live with `./bin/scopelock revoke --id <cap-id>`.
+`./bin/scopelock up` auto-opens your unlocked **Mission Control Dashboard** (`http://127.0.0.1:8095`) via a single-use auto-login link (zero PIN typing; 5-try locked fallback PIN printed only in the terminal and redacted from disk logs). Click a **1-Click Mission Preset** (or use `./bin/scopelock mission --targets 192.168.56.0/24 --ports 80,443`) for zero popups while in bounds, view plain-English correlated logs with `./bin/scopelock logs --follow`, or revoke live with `./bin/scopelock revoke --id <cap-id>`. Stop everything from any terminal with `./bin/scopelock stop`; if the dashboard tab was closed or the startup link expired, `./bin/scopelock login` opens it again with a fresh single-use link.
 
 ### 4. Run in static pre-issued mode (Linux / macOS / WSL)
 

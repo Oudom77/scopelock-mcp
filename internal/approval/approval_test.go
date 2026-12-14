@@ -505,3 +505,82 @@ func TestPINBruteForceLockoutLoopbackHostAndTTLOverflow(t *testing.T) {
 		t.Fatalf("expected 256-bit OperatorSecret to still work after PIN lockout, got loc=%q", rSec.Header.Get("Location"))
 	}
 }
+
+// An operator locked out of the browser (startup link used/expired, PIN never
+// shown) can mint a fresh single-use link with the operator secret; the
+// gateway secret and anonymous callers cannot.
+func TestOperatorCanRenewMagicLoginLink(t *testing.T) {
+	_, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceConfig{IssuerKey: priv, Audience: "scopelock-lab-gateway", Ceiling: testCeiling()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwSec, opSec := strings.Repeat("c", 64), strings.Repeat("d", 64)
+	srv, err := NewHTTPServer(ServerConfig{Service: svc, GatewaySecret: gwSec, OperatorSecret: opSec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	noRedir := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	pathOf := func(u string) string { return strings.TrimPrefix(u, "http://127.0.0.1:8095") }
+
+	// Burn the startup link.
+	oldPath := pathOf(srv.MagicLoginURL())
+	if r, err := noRedir.Get(ts.URL + oldPath); err != nil {
+		t.Fatal(err)
+	} else {
+		r.Body.Close()
+	}
+
+	mint := func(bearer string) *http.Response {
+		req, _ := http.NewRequest("POST", ts.URL+"/operator/magic-link", nil)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	for _, bad := range []string{"", gwSec} {
+		if r := mint(bad); r.StatusCode != http.StatusUnauthorized {
+			r.Body.Close()
+			t.Fatalf("magic-link minting with bearer %q: want 401, got %d", bad, r.StatusCode)
+		} else {
+			r.Body.Close()
+		}
+	}
+
+	r := mint(opSec)
+	var ml MagicLinkResponse
+	if err := json.NewDecoder(r.Body).Decode(&ml); err != nil || r.StatusCode != http.StatusOK {
+		t.Fatalf("mint failed: status=%d err=%v", r.StatusCode, err)
+	}
+	r.Body.Close()
+	if !strings.Contains(ml.URL, "/auth?token=") || pathOf(ml.URL) == oldPath || time.Until(ml.ExpiresAt) <= 0 {
+		t.Fatalf("bad renewed link: %+v", ml)
+	}
+
+	// Renewed link logs in once, then is single-use like the original.
+	r1, err := noRedir.Get(ts.URL + pathOf(ml.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1.Body.Close()
+	if r1.StatusCode != http.StatusSeeOther || r1.Header.Get("Location") != "/" || len(r1.Cookies()) == 0 {
+		t.Fatalf("renewed link did not log in: status=%d loc=%q", r1.StatusCode, r1.Header.Get("Location"))
+	}
+	r2, err := noRedir.Get(ts.URL + pathOf(ml.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if !strings.HasPrefix(r2.Header.Get("Location"), "/login") {
+		t.Fatalf("renewed link was reusable: loc=%q", r2.Header.Get("Location"))
+	}
+}

@@ -222,20 +222,32 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 	}
 
 	// Legacy handle mode (OpenCode static MCP config): return short-lived handle.
-	handle, err := g.cfg.Delegation.Store.Put(tokenBytes, grant.ExpiresAt)
+	var handle string
+	if aScope, ok := missionPolicyScope(grant.ApprovedScope, grant.ContextID, grant.ExpiresAt); ok {
+		handle, err = g.cfg.Delegation.Store.PutWithScope(tokenBytes, grant.ExpiresAt, aScope)
+	} else {
+		handle, err = g.cfg.Delegation.Store.Put(tokenBytes, grant.ExpiresAt)
+	}
 	if err != nil {
 		ev.Outcome = audit.Deny
 		deny(&ev, audit.TaskCapabilityMissing, "could not store approved capability handle: "+err.Error())
 		return g.finish(ev, nil)
 	}
-	return g.finish(ev, map[string]any{
+	out := map[string]any{
 		"proposal_id":    grant.ProposalID,
-		"capability":     handle,
 		"context_id":     grant.ContextID,
 		"capability_id":  inf.ID,
 		"approved_scope": grant.ApprovedScope,
 		"expires_at":     grant.ExpiresAt.UTC().Format(time.RFC3339),
 		"approval_url":   submitResp.ApprovalURL,
-		"note":           "Human approved and signed a fresh Biscuit capability. Use this handle ONLY as the parent for delegate_capability within approved_scope, and never print it to the user.",
-	})
+	}
+	if g.cfg.ImplicitWorkerGrant {
+		// The approved grant is now the active mission; delegate_capability
+		// uses it without any handle in model context.
+		out["note"] = "Human approved and signed a fresh Biscuit capability and it is now the active mission. No capability handle is needed: call delegate_capability WITHOUT a capability argument, within approved_scope."
+	} else {
+		out["capability"] = handle
+		out["note"] = "Human approved and signed a fresh Biscuit capability. Use this handle ONLY as the parent for delegate_capability within approved_scope, and never print it to the user."
+	}
+	return g.finish(ev, out)
 }

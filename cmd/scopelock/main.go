@@ -11,7 +11,9 @@
 //   - scopelock-approval, scopelock-gateway, and mock-tool-server run as
 //     separate OS processes with least-privilege flags and stripped SCOPELOCK_*
 //     environments.
-//   - OpenCode receives ONLY SCOPELOCK_ORCH_TOKEN — never issuer.key,
+//   - OpenCode receives ONLY SCOPELOCK_ORCH_TOKEN and SCOPELOCK_WORKER_TOKEN
+//     (endpoint bearer tokens; the gateway runs in implicit-grant mode so no
+//     capability handle ever enters model context) — never issuer.key,
 //     approval.secret, gateway-approval.secret, backend.secret, or control.secret.
 package main
 
@@ -31,20 +33,119 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"scopelock-mcp/internal/approval"
 )
 
-const (
-	defaultBackendAddr  = "127.0.0.1:9000"
-	defaultControlAddr  = "127.0.0.1:9001"
-	defaultGatewayAddr  = "127.0.0.1:8090"
-	defaultApprovalAddr = "127.0.0.1:8095"
-)
+type addresses struct {
+	backend, control, gateway, approval string
+}
+
+const defaultGatewayPort = "8090"
+
+func readDotEnv(root string) (map[string]string, error) {
+	values := make(map[string]string)
+	if root == "" {
+		return values, nil
+	}
+	f, err := os.Open(filepath.Join(root, ".env"))
+	if errors.Is(err, os.ErrNotExist) {
+		return values, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line, _, _ := strings.Cut(scanner.Text(), "#")
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+			value = value[1 : len(value)-1]
+		}
+		values[strings.TrimSpace(key)] = value
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read .env: %w", err)
+	}
+	return values, nil
+}
+
+func resolveAddresses(root string) (addresses, error) {
+	values, err := readDotEnv(root)
+	if err != nil {
+		return addresses{}, err
+	}
+	var a addresses
+	seen := make(map[uint64]string)
+	for _, setting := range []struct {
+		key, fallback string
+		dest          *string
+	}{
+		{"SCOPELOCK_BACKEND_PORT", "9000", &a.backend},
+		{"SCOPELOCK_MOCK_CONTROL_PORT", "9001", &a.control},
+		{"SCOPELOCK_GATEWAY_PORT", defaultGatewayPort, &a.gateway},
+		{"SCOPELOCK_APPROVAL_PORT", "8095", &a.approval},
+	} {
+		value, ok := os.LookupEnv(setting.key)
+		if !ok {
+			value, ok = values[setting.key]
+			if !ok {
+				value = setting.fallback
+			}
+		}
+		port, err := strconv.ParseUint(value, 10, 16)
+		if err != nil || port == 0 {
+			return addresses{}, fmt.Errorf("%s must be a port in 1..65535, got %q", setting.key, value)
+		}
+		if other, exists := seen[port]; exists {
+			return addresses{}, fmt.Errorf("%s and %s both use port %d; choose distinct ports", other, setting.key, port)
+		}
+		seen[port] = setting.key
+		*setting.dest = fmt.Sprintf("127.0.0.1:%d", port)
+	}
+	return a, nil
+}
+
+func checkOpenCodeURLs(root, gateway string) error {
+	if gateway == "127.0.0.1:"+defaultGatewayPort {
+		return nil
+	}
+	var config struct {
+		MCP struct {
+			Servers map[string]struct{ URL string }
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, "opencode.json"))
+	if err == nil {
+		err = json.Unmarshal(data, &config)
+	}
+	orch := "http://" + gateway + "/orchestrator/mcp"
+	worker := "http://" + gateway + "/worker/mcp"
+	if err == nil && config.MCP.Servers["scopelock_orch"].URL == orch && config.MCP.Servers["scopelock_tools"].URL == worker {
+		return nil
+	}
+	msg := fmt.Sprintf("update both URLs in opencode.json for SCOPELOCK_GATEWAY_PORT: scopelock_orch = %s, scopelock_tools = %s", orch, worker)
+	if err != nil {
+		return fmt.Errorf("%s (%w)", msg, err)
+	}
+	return errors.New(msg)
+}
+
+// stopGracePeriod is how long stack.stop waits after SIGTERM before force-killing
+// remaining children. A variable so tests can shorten it.
+var stopGracePeriod = 3 * time.Second
 
 var (
 	pinRegexp      = regexp.MustCompile(`Operator PIN[^:]*:\s*([0-9]{6,12})`)
@@ -58,18 +159,35 @@ func main() {
 	}
 	cmd := os.Args[1]
 	args := os.Args[2:]
+	var a addresses
 	var err error
 	switch cmd {
+	case "up", "start", "opencode", "run", "status", "mission", "missions", "login", "stop":
+		// Remote operator commands can run outside a workspace.
+		root, _ := resolveWorkspaceRoot()
+		a, err = resolveAddresses(root)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "scopelock:", err)
+			os.Exit(1)
+		}
+	}
+	switch cmd {
 	case "up", "start":
-		err = cmdUp(args)
+		err = a.cmdUp(args)
 	case "opencode", "run":
-		err = cmdOpenCode(args)
+		err = a.cmdOpenCode(args)
 	case "status":
-		err = cmdStatus()
+		err = a.cmdStatus()
 	case "logs":
 		err = cmdLogs(args)
 	case "mission":
-		err = cmdMission(args)
+		err = a.cmdMission(args)
+	case "missions":
+		err = a.cmdMissions(args)
+	case "login":
+		err = a.cmdLogin(args)
+	case "stop":
+		err = a.cmdStop()
 	case "demo":
 		err = runSibling("scopelock-demo", args)
 	case "revoke":
@@ -87,10 +205,17 @@ func main() {
 		usage()
 		return
 	default:
+		fmt.Fprintf(os.Stderr, "scopelock: unknown command %q (see the list below)\n\n", cmd)
 		usage()
 		os.Exit(2)
 	}
 	if err != nil {
+		// A wrapped tool (scopelock-admin, scopelock-demo, opencode) already
+		// printed its own error; just propagate its exit code.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			os.Exit(exitErr.ExitCode())
+		}
 		fmt.Fprintf(os.Stderr, "scopelock %s: %v\n", cmd, err)
 		os.Exit(1)
 	}
@@ -101,17 +226,26 @@ func usage() {
 
 Usage:
   scopelock up [--static] [--no-browser] [--fresh]
-      Auto-bootstrap keys/secrets/pins and run backend (:9000), trusted
-      approval console (:8095), and MCP gateway (:8090). Ctrl+C stops all.
-      Pass --fresh to clear previous demo logs/proposals (keeps secrets).
+      Auto-bootstrap keys/secrets/pins and run backend, trusted
+      approval console, and MCP gateway. Ctrl+C stops all.
+      Pass --fresh to clear previous demo logs/proposals (keeps secrets
+      and the revocation list, so revoked capabilities stay revoked).
 
   scopelock opencode [-- ...opencode args]
       Launch OpenCode cleanly in --standalone mode with SCOPELOCK_ORCH_TOKEN
-      injected. Auto-starts ScopeLock services if not running and stops them
+      and SCOPELOCK_WORKER_TOKEN injected. Auto-starts ScopeLock services if not running and stops them
       cleanly when OpenCode exits.
+
+  scopelock stop
+      Cleanly stop services started by "scopelock up" or "scopelock opencode"
+      (from any terminal).
 
   scopelock status
       Check health of the running backend, approval console, and gateway.
+
+  scopelock login [--no-browser]
+      Open Mission Control with a fresh single-use login link (use this if
+      the startup link was already used, expired, or the browser never opened).
 
   scopelock logs [-n 20] [--follow]
       Show the plain-English chronological activity timeline correlating
@@ -120,6 +254,11 @@ Usage:
   scopelock mission --targets 192.168.56.0/24 --ports 80,443 [--artifacts ...] [--ttl 1800]
       Arm a signed Active Mission Biscuit directly from the terminal (no
       browser needed; auto-revokes any superseded mission).
+
+  scopelock missions [--all] [--json] [--approval-url URL] [--operator-secret-file PATH]
+      List active missions/grants and their capability IDs (pass --all to
+      include pending, denied, expired, and revoked records, or --json for
+      raw JSON).
 
   scopelock demo
       Run the 18-step deterministic end-to-end security demonstration.
@@ -265,15 +404,47 @@ func ensureBootstrapped(root string) error {
 	return nil
 }
 
+// managedProc is one supervised child process. exited is closed exactly once
+// when the process has been reaped, so any number of goroutines (the crash
+// monitor in cmdUp AND stack.stop) can wait on it safely. waitErr is valid
+// only after exited is closed.
 type managedProc struct {
 	name    string
 	cmd     *exec.Cmd
 	logPath string
-	done    chan error
+	exited  chan struct{}
+	waitErr error
+}
+
+// launchManaged starts cmd and reaps it in the background.
+func launchManaged(name string, cmd *exec.Cmd, logPath string) (*managedProc, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start %s: %w", name, err)
+	}
+	mp := &managedProc{name: name, cmd: cmd, logPath: logPath, exited: make(chan struct{})}
+	go func() {
+		mp.waitErr = cmd.Wait()
+		close(mp.exited)
+	}()
+	return mp, nil
+}
+
+// watchCrashes reports the first managed process that exits on its own.
+// It never consumes anything stop() depends on.
+func (s *stack) watchCrashes() <-chan string {
+	crashCh := make(chan string, len(s.procs))
+	for _, p := range s.procs {
+		go func() {
+			<-p.exited
+			crashCh <- fmt.Sprintf("%s exited unexpectedly (%v)\n%s", p.name, p.waitErr, tailLog(p.logPath, 15))
+		}()
+	}
+	return crashCh
 }
 
 type stack struct {
 	root        string
+	pidFile     string
 	procs       []*managedProc
 	operatorPIN string
 	magicURL    string
@@ -291,23 +462,33 @@ func (s *stack) stop() {
 			_ = p.cmd.Process.Signal(syscall.SIGTERM)
 		}
 	}
-	deadline := time.After(3 * time.Second)
+	// One shared grace period for all children; after it expires, every
+	// remaining child is force-killed. Waiting on the closed-once exited
+	// channel can never block forever once the process is dead.
+	grace := time.NewTimer(stopGracePeriod)
+	defer grace.Stop()
+	expired := false
 	for _, p := range s.procs {
-		if p == nil || p.done == nil {
+		if p == nil || p.exited == nil {
 			continue
 		}
-		select {
-		case <-p.done:
-		case <-deadline:
-			if p.cmd != nil && p.cmd.Process != nil {
-				_ = p.cmd.Process.Kill()
-				<-p.done
+		if !expired {
+			select {
+			case <-p.exited:
+				continue
+			case <-grace.C:
+				expired = true
 			}
 		}
+		if p.cmd != nil && p.cmd.Process != nil {
+			_ = p.cmd.Process.Kill()
+		}
+		<-p.exited
 	}
 	if s.pipeW != nil {
 		_ = s.pipeW.Close()
 	}
+	s.removePIDFile()
 	s.pipeWG.Wait()
 	for _, f := range s.logFiles {
 		_ = f.Close()
@@ -347,14 +528,14 @@ func tailLog(path string, maxLines int) string {
 	return strings.Join(lines, "\n")
 }
 
-func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack, error) {
+func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack, error) {
 	if err := ensureBootstrapped(root); err != nil {
 		return nil, err
 	}
 
-	ports := []string{defaultBackendAddr, defaultControlAddr, defaultGatewayAddr}
+	ports := []string{a.backend, a.control, a.gateway}
 	if !staticMode {
-		ports = append(ports, defaultApprovalAddr)
+		ports = append(ports, a.approval)
 	}
 	if err := checkPortsAvailable(ports); err != nil {
 		return nil, err
@@ -365,7 +546,8 @@ func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack
 			filepath.Join(root, "audit.log"),
 			filepath.Join(root, "state", "backend-exec.jsonl"),
 			filepath.Join(root, "state", "proposals.json"),
-			filepath.Join(root, "state", "revoked.json"),
+			// state/revoked.json is deliberately KEPT: deleting it would make
+			// previously revoked, still-unexpired capabilities valid again.
 		} {
 			_ = os.Remove(p)
 		}
@@ -412,13 +594,10 @@ func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack
 	startProc := func(name string, cmd *exec.Cmd, logPath string) (*managedProc, error) {
 		cmd.Dir = root
 		cmd.Env = strippedScopeLockEnv(os.Environ())
-		if err := cmd.Start(); err != nil {
-			return nil, fmt.Errorf("start %s: %w", name, err)
+		mp, err := launchManaged(name, cmd, logPath)
+		if err != nil {
+			return nil, err
 		}
-		mp := &managedProc{name: name, cmd: cmd, logPath: logPath, done: make(chan error, 1)}
-		go func() {
-			mp.done <- cmd.Wait()
-		}()
 		st.procs = append(st.procs, mp)
 		return mp, nil
 	}
@@ -429,8 +608,8 @@ func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack
 		return fail(err)
 	}
 	mockCmd := exec.Command(mockBin,
-		"--listen", defaultBackendAddr,
-		"--control-listen", defaultControlAddr,
+		"--listen", a.backend,
+		"--control-listen", a.control,
 		"--secret-file", filepath.Join(root, "secrets", "backend.secret"),
 		"--exec-log", filepath.Join(root, "state", "backend-exec.jsonl"),
 	)
@@ -440,17 +619,21 @@ func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack
 	if err != nil {
 		return fail(err)
 	}
-	if err := waitWithProc(mockProc, func() bool { return isBackendReady("http://" + defaultBackendAddr + "/mcp") }, 6*time.Second); err != nil {
+	if err := waitWithProc(mockProc, func() bool { return isBackendReady("http://" + a.backend + "/mcp") }, 6*time.Second); err != nil {
 		return fail(err)
 	}
 
 	// 2. Start scopelock-approval (dynamic mode) OR issue static task.cap.
 	gwArgs := []string{
-		"--listen", defaultGatewayAddr,
-		"--upstream", "http://" + defaultBackendAddr + "/mcp",
+		"--listen", a.gateway,
+		"--upstream", "http://" + a.backend + "/mcp",
 		"--issuer-pub", filepath.Join(root, "secrets", "issuer.pub"),
 		"--pins", filepath.Join(root, "state", "contracts.pinned.json"),
 		"--orch-token-file", filepath.Join(root, "secrets", "orch.secret"),
+		// Implicit grant mode: no capability handle ever enters model context.
+		// It requires the worker endpoint to be authenticated.
+		"--worker-token-file", filepath.Join(root, "secrets", "worker.secret"),
+		"--implicit-worker-grant",
 		"--backend-secret-file", filepath.Join(root, "secrets", "backend.secret"),
 		"--revocations", filepath.Join(root, "state", "revoked.json"),
 		"--sessions", filepath.Join(root, "state", "sessions.json"),
@@ -475,7 +658,7 @@ func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack
 			return fail(err)
 		}
 		appArgs := []string{
-			"--listen", defaultApprovalAddr,
+			"--listen", a.approval,
 			"--key", filepath.Join(root, "secrets", "issuer.key"),
 			"--ceiling", filepath.Join(root, "configs", "root-policy.json"),
 			"--state", filepath.Join(root, "state", "proposals.json"),
@@ -533,7 +716,7 @@ func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack
 		if err != nil {
 			return fail(err)
 		}
-		if err := waitWithProc(appProc, func() bool { return isHealthy("http://" + defaultApprovalAddr + "/healthz") }, 8*time.Second); err != nil {
+		if err := waitWithProc(appProc, func() bool { return isHealthy("http://" + a.approval + "/healthz") }, 8*time.Second); err != nil {
 			return fail(err)
 		}
 		select {
@@ -546,7 +729,7 @@ func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack
 		}
 
 		gwArgs = append(gwArgs,
-			"--approval-url", "http://"+defaultApprovalAddr,
+			"--approval-url", "http://"+a.approval,
 			"--approval-secret-file", filepath.Join(root, "secrets", "gateway-approval.secret"),
 			"--task-capability", "",
 		)
@@ -564,13 +747,14 @@ func startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack
 	if err != nil {
 		return fail(err)
 	}
-	if err := waitWithProc(gwProc, func() bool { return isHealthy("http://" + defaultGatewayAddr + "/healthz") }, 8*time.Second); err != nil {
+	if err := waitWithProc(gwProc, func() bool { return isHealthy("http://" + a.gateway + "/healthz") }, 8*time.Second); err != nil {
 		return fail(err)
 	}
+	st.writePIDFile(filepath.Join(root, "state", "scopelock.pid"))
 	return st, nil
 }
 
-func printBanner(st *stack) {
+func (a addresses) printBanner(st *stack) {
 	mode := "Dynamic Mission-Control Mode (zero popups inside active mission)"
 	if !st.dynamicMode {
 		mode = "Static Pre-Issued Mode (state/task.cap)"
@@ -581,31 +765,34 @@ func printBanner(st *stack) {
 	fmt.Println("================================================================")
 	if st.dynamicMode {
 		if st.openBrowser {
-			fmt.Printf("  Mission Control  : http://%s  (auto-opened unlocked in browser)\n", defaultApprovalAddr)
+			fmt.Printf("  Mission Control  : http://%s  (auto-opened unlocked in browser)\n", a.approval)
 		} else if st.magicURL != "" {
 			fmt.Printf("  Auto-Login URL   : %s  (single-use, expires in 2m)\n", st.magicURL)
 		} else {
-			fmt.Printf("  Mission Control  : http://%s\n", defaultApprovalAddr)
+			fmt.Printf("  Mission Control  : http://%s\n", a.approval)
 		}
 		if st.operatorPIN != "" {
 			fmt.Printf("  Fallback PIN     : %s   (5-try lockout; NEVER give to AI)\n", st.operatorPIN)
 		}
 	}
-	fmt.Printf("  MCP Gateway      : http://%s\n", defaultGatewayAddr)
+	fmt.Printf("  MCP Gateway      : http://%s\n", a.gateway)
 	fmt.Printf("  Plain Logs CLI   : ./bin/scopelock logs --follow\n")
+	if st.dynamicMode {
+		fmt.Printf("  Re-open Console  : ./bin/scopelock login   (fresh single-use link)\n")
+	}
 	fmt.Printf("  Arm Mission CLI  : ./bin/scopelock mission --targets 192.168.56.0/24 --ports 80,443\n")
 	fmt.Println("----------------------------------------------------------------")
 	fmt.Println("  Next: open a second terminal and run:  ./bin/scopelock opencode")
-	fmt.Println("  Press Ctrl+C here to stop all ScopeLock services cleanly.")
+	fmt.Println("  Press Ctrl+C here (or run: ./bin/scopelock stop) to stop all services.")
 	fmt.Println("================================================================")
 	fmt.Println("")
 }
 
-func cmdUp(args []string) error {
+func (a addresses) cmdUp(args []string) error {
 	fs := flag.NewFlagSet("up", flag.ExitOnError)
 	staticMode := fs.Bool("static", false, "run in static pre-issued task.cap mode instead of dynamic approval")
 	noBrowser := fs.Bool("no-browser", false, "do not auto-open the unlocked Mission Control dashboard at startup")
-	fresh := fs.Bool("fresh", false, "clear old audit.log, backend-exec.jsonl, proposals.json, and revoked.json before starting")
+	fresh := fs.Bool("fresh", false, "clear old audit.log, backend-exec.jsonl, and proposals.json before starting (revocations are kept)")
 	_ = fs.Parse(args)
 
 	root, err := resolveWorkspaceRoot()
@@ -613,23 +800,16 @@ func cmdUp(args []string) error {
 		return err
 	}
 
-	st, err := startStack(root, *staticMode, !*noBrowser, false, *fresh)
+	st, err := a.startStack(root, *staticMode, !*noBrowser, false, *fresh)
 	if err != nil {
 		return err
 	}
 	defer st.stop()
 
-	printBanner(st)
+	a.printBanner(st)
 
 	// Monitor both OS signals and unexpected child crashes.
-	crashCh := make(chan string, len(st.procs))
-	for _, p := range st.procs {
-		p := p
-		go func() {
-			err := <-p.done
-			crashCh <- fmt.Sprintf("%s exited unexpectedly (%v)\n%s", p.name, err, tailLog(p.logPath, 15))
-		}()
-	}
+	crashCh := st.watchCrashes()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -643,20 +823,23 @@ func cmdUp(args []string) error {
 	}
 }
 
-func cmdOpenCode(args []string) error {
-	ocBin, err := exec.LookPath("opencode")
-	if err != nil {
-		return errors.New("opencode binary not found on PATH")
-	}
+func (a addresses) cmdOpenCode(args []string) error {
 	root, err := resolveWorkspaceRoot()
 	if err != nil {
 		return err
 	}
 
+	if err := checkOpenCodeURLs(root, a.gateway); err != nil {
+		return err
+	}
+	ocBin, err := exec.LookPath("opencode")
+	if err != nil {
+		return errors.New("opencode binary not found on PATH")
+	}
 	var managed *stack
-	if !isHealthy("http://" + defaultGatewayAddr + "/healthz") {
-		fmt.Println("[scopelock] Services are not running — starting backend, Mission Control (:8095), and gateway (:8090)...")
-		st, err := startStack(root, false, true, true, false)
+	if !isHealthy("http://" + a.gateway + "/healthz") {
+		fmt.Printf("[scopelock] Starting backend (%s), Mission Control (%s), and gateway (%s)...\n", a.backend, a.approval, a.gateway)
+		st, err := a.startStack(root, false, true, true, false)
 		if err != nil {
 			return err
 		}
@@ -665,20 +848,21 @@ func cmdOpenCode(args []string) error {
 			fmt.Println("\n[scopelock] Stopping managed ScopeLock services...")
 			managed.stop()
 		}()
-		fmt.Printf("  Mission Control  : http://%s  (opening unlocked in browser)\n", defaultApprovalAddr)
+		fmt.Printf("  Mission Control  : http://%s  (opening unlocked in browser)\n", a.approval)
+		fmt.Println("  Browser didn't open, or you closed the tab? In another terminal run:  ./bin/scopelock login")
 	}
 
-	rawOrch, err := os.ReadFile(filepath.Join(root, "secrets", "orch.secret"))
+	orchToken, err := readSecretFile(root, "orch.secret")
 	if err != nil {
-		return fmt.Errorf("read secrets/orch.secret (run \"scopelock setup\" first): %w", err)
+		return err
 	}
-	orchToken := strings.TrimSpace(string(rawOrch))
-	if orchToken == "" {
-		return errors.New("secrets/orch.secret is empty")
+	workerToken, err := readSecretFile(root, "worker.secret")
+	if err != nil {
+		return err
 	}
 
 	ocArgs := buildOpenCodeArgs(args)
-	env := filteredEnvForOpenCode(os.Environ(), orchToken)
+	env := filteredEnvForOpenCode(os.Environ(), orchToken, workerToken)
 
 	c := exec.Command(ocBin, ocArgs...)
 	c.Dir = root
@@ -737,12 +921,28 @@ func strippedScopeLockEnv(base []string) []string {
 	return out
 }
 
-func filteredEnvForOpenCode(base []string, orchToken string) []string {
-	out := strippedScopeLockEnv(base)
-	return append(out, "SCOPELOCK_ORCH_TOKEN="+orchToken)
+// readSecretFile reads and trims secrets/<name> under root.
+func readSecretFile(root, name string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "secrets", name))
+	if err != nil {
+		return "", fmt.Errorf("read secrets/%s (run \"scopelock setup\" first): %w", name, err)
+	}
+	tok := strings.TrimSpace(string(raw))
+	if tok == "" {
+		return "", fmt.Errorf("secrets/%s is empty", name)
+	}
+	return tok, nil
 }
 
-func cmdStatus() error {
+// filteredEnvForOpenCode strips every SCOPELOCK_* variable from the caller's
+// environment and injects exactly the two endpoint bearer tokens OpenCode
+// needs: SCOPELOCK_ORCH_TOKEN and SCOPELOCK_WORKER_TOKEN.
+func filteredEnvForOpenCode(base []string, orchToken, workerToken string) []string {
+	out := strippedScopeLockEnv(base)
+	return append(out, "SCOPELOCK_ORCH_TOKEN="+orchToken, "SCOPELOCK_WORKER_TOKEN="+workerToken)
+}
+
+func (a addresses) cmdStatus() error {
 	allUp := true
 	check := func(name, url string) {
 		if isHealthy(url) {
@@ -753,13 +953,13 @@ func cmdStatus() error {
 		}
 	}
 	fmt.Println("ScopeLock MCP service status:")
-	check("MCP Gateway", "http://"+defaultGatewayAddr+"/healthz")
-	check("Mission Control", "http://"+defaultApprovalAddr+"/healthz")
-	if isBackendReady("http://" + defaultBackendAddr + "/mcp") {
-		fmt.Printf("  %-22s UP   (http://%s/mcp, auth-protected)\n", "Protected Backend", defaultBackendAddr)
+	check("MCP Gateway", "http://"+a.gateway+"/healthz")
+	check("Mission Control", "http://"+a.approval+"/healthz")
+	if isBackendReady("http://" + a.backend + "/mcp") {
+		fmt.Printf("  %-22s UP   (http://%s/mcp, auth-protected)\n", "Protected Backend", a.backend)
 	} else {
 		allUp = false
-		fmt.Printf("  %-22s DOWN (http://%s/mcp)\n", "Protected Backend", defaultBackendAddr)
+		fmt.Printf("  %-22s DOWN (http://%s/mcp)\n", "Protected Backend", a.backend)
 	}
 	if !allUp {
 		return errors.New("one or more ScopeLock services are down")
@@ -840,12 +1040,15 @@ func cmdLogs(args []string) error {
 	}
 }
 
-func cmdMission(args []string) error {
-	root, _ := resolveWorkspaceRoot()
-	defaultSecret := filepath.Join("secrets", "approval.secret")
-	if root != "" {
-		defaultSecret = filepath.Join(root, "secrets", "approval.secret")
+func defaultOperatorSecretPath() string {
+	if root, err := resolveWorkspaceRoot(); err == nil && root != "" {
+		return filepath.Join(root, "secrets", "approval.secret")
 	}
+	return filepath.Join("secrets", "approval.secret")
+}
+
+func (a addresses) cmdMission(args []string) error {
+	defaultSecret := defaultOperatorSecretPath()
 
 	fs := flag.NewFlagSet("mission", flag.ExitOnError)
 	label := fs.String("label", "CLI Mission", "human-readable mission label")
@@ -853,7 +1056,7 @@ func cmdMission(args []string) error {
 	portsCSV := fs.String("ports", "", "comma-separated TCP ports, e.g. 80,443")
 	artifactsCSV := fs.String("artifacts", "", "comma-separated artifact IDs, e.g. web-access-01")
 	ttl := fs.Int("ttl", 1800, "mission lifetime in seconds")
-	approvalURL := fs.String("approval-url", "http://"+defaultApprovalAddr, "trusted approval server URL")
+	approvalURL := fs.String("approval-url", "http://"+a.approval, "trusted approval server URL")
 	secretFile := fs.String("operator-secret-file", defaultSecret, "operator approval secret file")
 	_ = fs.Parse(args)
 
@@ -870,12 +1073,6 @@ func cmdMission(args []string) error {
 		return errors.New("--targets and --ports must be provided together for scan_tcp")
 	}
 
-	rawSec, err := os.ReadFile(*secretFile)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", *secretFile, err)
-	}
-	opSecret := strings.TrimSpace(string(rawSec))
-
 	payload, err := json.Marshal(map[string]any{
 		"label":        *label,
 		"targets":      targets,
@@ -886,28 +1083,9 @@ func cmdMission(args []string) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(*approvalURL, "/")+"/operator/mission", bytes.NewReader(payload))
+	body, err := operatorPOST(*approvalURL, *secretFile, "/operator/mission", payload)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+opSecret)
-
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("connect to %s (is \"scopelock up\" running?): %w", *approvalURL, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if resp.StatusCode != http.StatusOK {
-		var ae struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(body, &ae) == nil && ae.Error != "" {
-			return errors.New(ae.Error)
-		}
-		return fmt.Errorf("approval server returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var prop approval.Proposal
 	if err := json.Unmarshal(body, &prop); err != nil {
@@ -916,6 +1094,253 @@ func cmdMission(args []string) error {
 	fmt.Printf("Active Mission armed -> capability_id=%s targets=%v ports=%v artifacts=%v ttl=%ds (previous mission auto-revoked)\n",
 		prop.CapabilityID, prop.ApprovedScope.Targets, prop.ApprovedScope.Ports, prop.ApprovedScope.ArtifactIDs, prop.ApprovedScope.TTLSeconds)
 	return nil
+}
+
+func (a addresses) cmdMissions(args []string) error {
+	err := a.runMissions(args, os.Stdout, time.Now())
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	return err
+}
+
+func (a addresses) runMissions(args []string, out io.Writer, now time.Time) error {
+	fs := flag.NewFlagSet("missions", flag.ContinueOnError)
+	showAll := fs.Bool("all", false, "include pending, denied, expired, and revoked records")
+	asJSON := fs.Bool("json", false, "print the raw JSON response from the approval server")
+	approvalURL := fs.String("approval-url", "http://"+a.approval, "trusted approval server URL")
+	secretFile := fs.String("operator-secret-file", defaultOperatorSecretPath(), "operator approval secret file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	body, err := operatorRequest(http.MethodGet, *approvalURL, *secretFile, "/operator/proposals", nil)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		if _, err := out.Write(body); err != nil {
+			return err
+		}
+		if len(body) > 0 && body[len(body)-1] != '\n' {
+			_, err = out.Write([]byte{'\n'})
+			return err
+		}
+		return nil
+	}
+	var resp approval.OperatorListResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return fmt.Errorf("decode approval server response: %w", err)
+	}
+	return renderMissions(out, resp, *showAll, now)
+}
+
+func renderMissions(w io.Writer, resp approval.OperatorListResponse, showAll bool, now time.Time) error {
+	proposals := make([]approval.OperatorProposalView, 0, len(resp.Proposals)+1)
+	foundActive := false
+	for _, p := range resp.Proposals {
+		if resp.ActiveMission.Active && resp.ActiveMission.CapabilityID != "" && p.CapabilityID == resp.ActiveMission.CapabilityID {
+			p.IsActiveMission = true
+			foundActive = true
+		}
+		proposals = append(proposals, p)
+	}
+	if resp.ActiveMission.Active && resp.ActiveMission.CapabilityID != "" && !foundActive {
+		scopeCopy := resp.ActiveMission.Scope
+		exp := now.Add(time.Duration(resp.ActiveMission.RemainingSeconds) * time.Second)
+		proposals = append([]approval.OperatorProposalView{{
+			Proposal: approval.Proposal{
+				Status:              approval.StatusConsumed,
+				ContextID:           resp.ActiveMission.ContextID,
+				CapabilityID:        resp.ActiveMission.CapabilityID,
+				ApprovedScope:       &scopeCopy,
+				CapabilityExpiresAt: &exp,
+				TaskSummary:         "Active Mission",
+			},
+			CapabilityRemainingSeconds: resp.ActiveMission.RemainingSeconds,
+			IsActiveMission:            true,
+		}}, proposals...)
+	}
+
+	rows := make([]approval.OperatorProposalView, 0, len(proposals))
+	for _, p := range proposals {
+		if showAll || isActiveGrant(p, now) {
+			rows = append(rows, p)
+		}
+	}
+	if len(rows) == 0 {
+		if showAll {
+			_, err := fmt.Fprintln(w, "No missions or proposals found.")
+			return err
+		}
+		_, err := fmt.Fprintln(w, "No active missions.")
+		return err
+	}
+
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "STATUS\tCAPABILITY ID\tCONTEXT\tSCOPE\tEXPIRES\tLABEL/TASK")
+	for _, p := range rows {
+		status := formatMissionStatus(p, now)
+		capID := p.CapabilityID
+		if capID == "" {
+			capID = "-"
+		}
+		ctxID := p.ContextID
+		if ctxID == "" {
+			ctxID = "-"
+		}
+		sc := p.ProposedScope
+		if p.ApprovedScope != nil {
+			sc = *p.ApprovedScope
+		}
+		scopeStr := formatCompactScope(sc)
+		expiresStr := formatMissionExpiry(p, now)
+		label := sanitizeTableCell(p.TaskSummary, 60)
+		if label == "" {
+			label = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", status, capID, ctxID, scopeStr, expiresStr, label)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(w, "\nrevoke with: scopelock revoke --id <capability-id>")
+	return err
+}
+
+func isProposalExpired(p approval.OperatorProposalView, now time.Time) bool {
+	if p.Status == approval.StatusExpired || p.CapabilityExpired {
+		return true
+	}
+	if p.CapabilityExpiresAt != nil && !now.Before(*p.CapabilityExpiresAt) {
+		return true
+	}
+	return false
+}
+
+func isActiveGrant(p approval.OperatorProposalView, now time.Time) bool {
+	if p.Status != approval.StatusApproved && p.Status != approval.StatusConsumed {
+		return false
+	}
+	if p.Revoked || isProposalExpired(p, now) {
+		return false
+	}
+	return true
+}
+
+func formatMissionStatus(p approval.OperatorProposalView, now time.Time) string {
+	switch {
+	case p.Revoked:
+		return "REVOKED"
+	case p.Status == approval.StatusDenied:
+		return "DENIED"
+	case isProposalExpired(p, now):
+		return "EXPIRED"
+	case p.Status == approval.StatusPending:
+		return "PENDING"
+	case p.IsActiveMission:
+		return "ACTIVE (mission)"
+	case p.Status == approval.StatusApproved || p.Status == approval.StatusConsumed:
+		return "APPROVED"
+	default:
+		if p.Status == "" {
+			return "-"
+		}
+		return strings.ToUpper(p.Status)
+	}
+}
+
+func formatCompactScope(sc approval.CanonicalScope) string {
+	var parts []string
+	if len(sc.Targets) > 0 {
+		parts = append(parts, strings.Join(sc.Targets, ","))
+	}
+	if len(sc.Ports) > 0 {
+		ps := make([]string, len(sc.Ports))
+		for i, port := range sc.Ports {
+			ps[i] = strconv.Itoa(port)
+		}
+		parts = append(parts, "ports="+strings.Join(ps, ","))
+	}
+	if len(sc.ArtifactIDs) > 0 {
+		parts = append(parts, "artifacts="+strings.Join(sc.ArtifactIDs, ","))
+	}
+	if len(parts) == 0 {
+		return "-"
+	}
+	return strings.Join(parts, " ")
+}
+
+func formatMissionExpiry(p approval.OperatorProposalView, now time.Time) string {
+	var exp time.Time
+	var isCap bool
+	switch {
+	case p.CapabilityExpiresAt != nil && !p.CapabilityExpiresAt.IsZero():
+		exp = *p.CapabilityExpiresAt
+		isCap = true
+	case p.Status == approval.StatusDenied:
+		return "-"
+	case !p.ExpiresAt.IsZero():
+		exp = p.ExpiresAt
+	default:
+		return "-"
+	}
+	expLocal := exp.Local()
+	nowLocal := now.Local()
+	timeFmt := "2006-01-02 15:04:05"
+	if expLocal.Year() == nowLocal.Year() && expLocal.YearDay() == nowLocal.YearDay() {
+		timeFmt = "15:04:05"
+	}
+	timeStr := expLocal.Format(timeFmt)
+
+	expired := (isCap && p.CapabilityExpired) || p.Status == approval.StatusExpired || !now.Before(exp)
+	if expired {
+		return timeStr + " (expired)"
+	}
+	return fmt.Sprintf("%s (%s)", timeStr, formatRelativeDuration(exp.Sub(now)))
+}
+
+func formatRelativeDuration(d time.Duration) string {
+	if d <= 0 {
+		return "expired"
+	}
+	d = d.Round(time.Second)
+	if d < time.Minute {
+		sec := int(d / time.Second)
+		if sec < 1 {
+			sec = 1
+		}
+		return fmt.Sprintf("in %ds", sec)
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("in %dm", int(d/time.Minute))
+	}
+	h := int(d / time.Hour)
+	m := int((d % time.Hour) / time.Minute)
+	if m == 0 {
+		return fmt.Sprintf("in %dh", h)
+	}
+	return fmt.Sprintf("in %dh%dm", h, m)
+}
+
+func sanitizeTableCell(s string, maxRunes int) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if maxRunes > 3 {
+		runes := []rune(s)
+		if len(runes) > maxRunes {
+			return string(runes[:maxRunes-3]) + "..."
+		}
+	}
+	return s
 }
 
 func isHealthy(url string) bool {
@@ -957,10 +1382,185 @@ func waitWithProc(p *managedProc, ready func() bool, timeout time.Duration) erro
 			return nil
 		}
 		select {
-		case err := <-p.done:
-			return fmt.Errorf("%s exited during startup (%v):\n%s", p.name, err, tailLog(p.logPath, 15))
+		case <-p.exited:
+			return fmt.Errorf("%s exited during startup (%v):\n%s", p.name, p.waitErr, tailLog(p.logPath, 15))
 		case <-time.After(120 * time.Millisecond):
 		}
 	}
 	return fmt.Errorf("timeout waiting for %s to become ready:\n%s", p.name, tailLog(p.logPath, 15))
+}
+
+// writePIDFile records the launcher's PID so "scopelock stop" can shut the
+// stack down from another terminal. Best effort: failure only disables stop.
+func (s *stack) writePIDFile(path string) {
+	if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err == nil {
+		s.pidFile = path
+	}
+}
+
+// removePIDFile deletes the PID file only if it still names this process.
+func (s *stack) removePIDFile() {
+	if s.pidFile == "" {
+		return
+	}
+	if pid, err := readPIDFile(s.pidFile); err == nil && pid == os.Getpid() {
+		_ = os.Remove(s.pidFile)
+	}
+	s.pidFile = ""
+}
+
+func readPIDFile(path string) (int, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return 0, fmt.Errorf("malformed pid file %s", path)
+	}
+	return pid, nil
+}
+
+// processAlive reports whether pid exists. On Linux it also checks the
+// process is a scopelock launcher, so a stale file whose PID was reused by an
+// unrelated program is never signalled.
+func processAlive(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil || p.Signal(syscall.Signal(0)) != nil {
+		return false
+	}
+	if cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
+		argv0, _, _ := bytes.Cut(cmdline, []byte{0})
+		return filepath.Base(string(argv0)) == "scopelock"
+	}
+	return true
+}
+
+func (a addresses) cmdStop() error {
+	root, err := resolveWorkspaceRoot()
+	if err != nil {
+		return err
+	}
+	pidPath := filepath.Join(root, "state", "scopelock.pid")
+	pid, err := readPIDFile(pidPath)
+	if err != nil || !processAlive(pid) {
+		if err == nil {
+			_ = os.Remove(pidPath) // stale
+		}
+		if isHealthy("http://"+a.gateway+"/healthz") || isHealthy("http://"+a.approval+"/healthz") {
+			return errors.New("ScopeLock services are running but were not started by \"scopelock up\"/\"scopelock opencode\" (e.g. \"make run\"); stop them in their own terminal")
+		}
+		fmt.Println("ScopeLock is not running.")
+		return nil
+	}
+	p, _ := os.FindProcess(pid)
+	if err := p.Signal(syscall.SIGTERM); err != nil {
+		return fmt.Errorf("signal launcher (pid %d): %w", pid, err)
+	}
+	fmt.Printf("Stopping ScopeLock (launcher pid %d)...\n", pid)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			fmt.Println("All ScopeLock services stopped.")
+			return nil
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return fmt.Errorf("launcher pid %d did not exit within 10s", pid)
+}
+
+func (a addresses) cmdLogin(args []string) error {
+	defaultSecret := defaultOperatorSecretPath()
+	fs := flag.NewFlagSet("login", flag.ExitOnError)
+	noBrowser := fs.Bool("no-browser", false, "print the link instead of opening the browser")
+	approvalURL := fs.String("approval-url", "http://"+a.approval, "trusted approval server URL")
+	secretFile := fs.String("operator-secret-file", defaultSecret, "operator approval secret file")
+	_ = fs.Parse(args)
+
+	body, err := operatorPOST(*approvalURL, *secretFile, "/operator/magic-link", nil)
+	if err != nil {
+		return err
+	}
+	var ml approval.MagicLinkResponse
+	if err := json.Unmarshal(body, &ml); err != nil {
+		return err
+	}
+	expires := ml.ExpiresAt.Local().Format("15:04:05")
+	if !*noBrowser && openBrowser(ml.URL) {
+		fmt.Printf("Opened Mission Control in your browser (single-use link, valid until %s).\n", expires)
+		return nil
+	}
+	fmt.Printf("Open this single-use link to unlock Mission Control (valid until %s):\n  %s\n", expires, ml.URL)
+	return nil
+}
+
+// operatorRequest calls an operator-only approval endpoint using
+// secrets/approval.secret and returns the response body, turning API errors
+// into readable messages.
+func operatorRequest(method, approvalURL, secretFile, path string, payload []byte) ([]byte, error) {
+	rawSec, err := os.ReadFile(secretFile)
+	if err != nil {
+		return nil, fmt.Errorf("read %s (run \"scopelock setup\" first?): %w", secretFile, err)
+	}
+	secret := strings.TrimSpace(string(rawSec))
+	if secret == "" {
+		return nil, fmt.Errorf("%s is empty", secretFile)
+	}
+	var bodyReader io.Reader
+	if len(payload) > 0 {
+		bodyReader = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequest(method, strings.TrimRight(approvalURL, "/")+path, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	if len(payload) > 0 || method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("connect to %s (is \"scopelock up\" running?): %w", approvalURL, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil {
+		return nil, fmt.Errorf("read response from %s: %w", approvalURL, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		var ae struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &ae) == nil && ae.Error != "" {
+			if resp.StatusCode == http.StatusUnauthorized {
+				return nil, fmt.Errorf("authentication failed (HTTP 401): %s (check %s)", ae.Error, secretFile)
+			}
+			return nil, errors.New(ae.Error)
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, fmt.Errorf("authentication failed (HTTP 401): check %s", secretFile)
+		}
+		return nil, fmt.Errorf("approval server returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return body, nil
+}
+
+// operatorPOST calls a POST operator-only approval endpoint using
+// secrets/approval.secret.
+func operatorPOST(approvalURL, secretFile, path string, payload []byte) ([]byte, error) {
+	return operatorRequest(http.MethodPost, approvalURL, secretFile, path, payload)
+}
+
+// openBrowser tries macOS, WSL2 (Windows host browser), and Linux desktop openers.
+func openBrowser(url string) bool {
+	candidates := [][]string{{"wslview", url}, {"explorer.exe", url}, {"xdg-open", url}}
+	if runtime.GOOS == "darwin" {
+		candidates = [][]string{{"open", url}}
+	}
+	for _, c := range candidates {
+		if _, err := exec.LookPath(c[0]); err == nil && exec.Command(c[0], c[1:]...).Start() == nil {
+			return true
+		}
+	}
+	return false
 }
