@@ -140,10 +140,55 @@ func (c *Client) WaitAndConsume(ctx context.Context, proposalID string) (WaitRes
 	return out, nil
 }
 
+// WithdrawResponse is returned by POST /api/v1/proposals/{id}/withdraw.
+type WithdrawResponse struct {
+	Proposal Proposal `json:"proposal"`
+}
+
 // ActiveMissionResponse is returned by GET /api/v1/active-mission.
 type ActiveMissionResponse struct {
 	Active bool         `json:"active"`
 	Grant  *IssuedGrant `json:"grant,omitempty"`
+}
+
+// Withdraw cancels a pending proposal (or revokes a racing approval) on the
+// trusted approval server.
+func (c *Client) Withdraw(ctx context.Context, proposalID, reason string) (Proposal, error) {
+	var body []byte
+	if strings.TrimSpace(reason) != "" {
+		var err error
+		body, err = json.Marshal(map[string]string{"reason": reason})
+		if err != nil {
+			return Proposal{}, err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/v1/proposals/"+proposalID+"/withdraw", bytes.NewReader(body))
+	if err != nil {
+		return Proposal{}, err
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.GatewaySecret)
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return Proposal{}, err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return Proposal{}, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return Proposal{}, parseAPIError(resp.StatusCode, raw)
+	}
+	var out WithdrawResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return Proposal{}, fmt.Errorf("approval client: decode withdraw response: %w", err)
+	}
+	return out.Proposal, nil
 }
 
 // ActiveMission fetches the currently active human-approved mission Biscuit

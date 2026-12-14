@@ -60,7 +60,8 @@ func message(reason string) string {
 func blocked(reason string) firewall.Selection {
 	category := map[string]string{
 		"needs_approval": audit.ApprovalPending, "declined": audit.ApprovalDenied,
-		"revoked": audit.CapabilityRevoked, "expired": audit.CapabilityExpired,
+		"cancelled": audit.ApprovalCancelled,
+		"revoked":   audit.CapabilityRevoked, "expired": audit.CapabilityExpired,
 		"outside_ceiling": audit.ApprovalCeilingDenied, "outside_scope": audit.CapabilityScopeDenied,
 		"approval_unavailable": audit.ApprovalUnavailable, "paused": audit.MissionPaused,
 	}[reason]

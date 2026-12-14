@@ -152,6 +152,11 @@ func summarizeEvent(ev audit.Event) string {
 		return "delegate_capability"
 	case "get_task_capability":
 		return "get_task_capability (active mission)"
+	case "withdraw_proposal":
+		if pid, _ := ev.Params["proposal_id"].(string); pid != "" {
+			return "withdraw_proposal " + pid
+		}
+		return "withdraw_proposal"
 	default:
 		return ev.Tool
 	}
@@ -190,6 +195,11 @@ func simplifyReason(ev audit.Event) string {
 			return "Human denied: " + ev.Reason
 		}
 		return "Denied by human operator"
+	case audit.ApprovalCancelled:
+		if ev.Reason != "" {
+			return "Cancelled: " + ev.Reason
+		}
+		return "Approval request cancelled before completion"
 	case audit.ApprovalCeilingDenied:
 		return "Exceeds administrator maximum policy ceiling"
 	case audit.ApprovalExpired:

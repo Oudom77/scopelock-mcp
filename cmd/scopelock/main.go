@@ -119,28 +119,32 @@ func resolveAddresses(root string) (addresses, error) {
 }
 
 func checkOpenCodeURLs(root, gateway string) error {
-	if gateway == "127.0.0.1:"+defaultGatewayPort {
+	data, err := os.ReadFile(filepath.Join(root, "opencode.json"))
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read opencode.json: %w", err)
 	}
 	var config struct {
 		MCP struct {
 			Servers map[string]struct{ URL string }
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(root, "opencode.json"))
-	if err == nil {
-		err = json.Unmarshal(data, &config)
+	if err := json.Unmarshal(data, &config); err != nil {
+		return fmt.Errorf("parse opencode.json: %w", err)
+	}
+	_, hasOrch := config.MCP.Servers["scopelock_orch"]
+	_, hasWorker := config.MCP.Servers["scopelock_tools"]
+	if (!hasOrch && !hasWorker) || gateway == "127.0.0.1:"+defaultGatewayPort {
+		return nil
 	}
 	orch := "http://" + gateway + "/orchestrator/mcp"
 	worker := "http://" + gateway + "/worker/mcp"
-	if err == nil && config.MCP.Servers["scopelock_orch"].URL == orch && config.MCP.Servers["scopelock_tools"].URL == worker {
+	if config.MCP.Servers["scopelock_orch"].URL == orch && config.MCP.Servers["scopelock_tools"].URL == worker {
 		return nil
 	}
-	msg := fmt.Sprintf("update both URLs in opencode.json for SCOPELOCK_GATEWAY_PORT: scopelock_orch = %s, scopelock_tools = %s", orch, worker)
-	if err != nil {
-		return fmt.Errorf("%s (%w)", msg, err)
-	}
-	return errors.New(msg)
+	return fmt.Errorf("update both URLs in opencode.json for SCOPELOCK_GATEWAY_PORT: scopelock_orch = %s, scopelock_tools = %s", orch, worker)
 }
 
 // stopGracePeriod is how long stack.stop waits after SIGTERM before force-killing
@@ -162,13 +166,22 @@ func main() {
 	var a addresses
 	var err error
 	switch cmd {
-	case "up", "start", "opencode", "run", "status", "mission", "missions", "login", "stop":
+	case "up", "start", "status", "mission", "missions", "login", "stop":
 		// Remote operator commands can run outside a workspace.
 		root, _ := resolveWorkspaceRoot()
 		a, err = resolveAddresses(root)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "scopelock:", err)
 			os.Exit(1)
+		}
+	case "opencode", "run":
+		if !wantsOpenCodeHelp(args) {
+			root, _ := resolveWorkspaceRoot()
+			a, err = resolveAddresses(root)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "scopelock:", err)
+				os.Exit(1)
+			}
 		}
 	}
 	switch cmd {
@@ -232,9 +245,9 @@ Usage:
       and the revocation list, so revoked capabilities stay revoked).
 
   scopelock opencode [-- ...opencode args]
-      Launch OpenCode cleanly in --standalone mode with SCOPELOCK_ORCH_TOKEN
-      and SCOPELOCK_WORKER_TOKEN injected. Auto-starts ScopeLock services if not running and stops them
-      cleanly when OpenCode exits.
+      Launch OpenCode in --standalone mode wired to ScopeLock Flow (/adapter/v1)
+      without placing secrets in OpenCode's environment. Auto-starts ScopeLock
+      services if not running and stops them cleanly when OpenCode exits.
 
   scopelock stop
       Cleanly stop services started by "scopelock up" or "scopelock opencode"
@@ -835,7 +848,71 @@ func (a addresses) cmdUp(args []string) error {
 	}
 }
 
+func wantsOpenCodeHelp(args []string) bool {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	for _, a := range args {
+		if a == "--help" || a == "-h" || a == "--version" || a == "-v" {
+			return true
+		}
+	}
+	return false
+}
+
+func openCodeUsage(w io.Writer) {
+	fmt.Fprintln(w, `Usage: scopelock opencode [-- ...opencode args]
+
+Launch OpenCode in --standalone mode wired to ScopeLock Flow (/adapter/v1).
+Auto-starts the backend, Mission Control, and gateway (with --host-adapter)
+if not already running, and stops them when OpenCode exits. No ScopeLock
+secrets are placed in OpenCode's environment.
+
+Environment overrides:
+  SCOPELOCK_HOME           Host secrets directory (default ~/.config/scopelock)
+  SCOPELOCK_GATEWAY_PORT   Gateway port (default 8090)
+  SCOPELOCK_APPROVAL_PORT  Mission Control port (default 8095)
+  SCOPELOCK_BACKEND_PORT   Protected backend port (default 9000)
+
+Examples:
+  scopelock opencode
+  OPENCODE_CONFIG_CONTENT='{"model":"scripted/mock-a"}' scopelock opencode
+
+For OpenCode's own flags and version, run "opencode --help" or "opencode --version".`)
+}
+
+func checkHostAdapter(gatewayAddr, adapterSecret string) error {
+	req, err := http.NewRequest(http.MethodGet, "http://"+gatewayAddr+"/adapter/v1/tools", nil)
+	if err != nil {
+		return err
+	}
+	if adapterSecret != "" {
+		req.Header.Set("Authorization", "Bearer "+adapterSecret)
+	}
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	if err != nil {
+		return fmt.Errorf("check host adapter at http://%s/adapter/v1/tools: %w", gatewayAddr, err)
+	}
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return fmt.Errorf("gateway at http://%s is running without the host adapter (/adapter/v1/tools returned 404); stop it (for example \"scopelock stop\") and re-run \"scopelock opencode\"", gatewayAddr)
+	case http.StatusUnauthorized:
+		return fmt.Errorf("gateway at http://%s rejected the host adapter secret from SCOPELOCK_HOME (/adapter/v1/tools returned 401); restart the gateway with the same SCOPELOCK_HOME", gatewayAddr)
+	default:
+		return nil
+	}
+}
+
 func (a addresses) cmdOpenCode(args []string) error {
+	return a.runOpenCode(args, os.Stdout)
+}
+
+func (a addresses) runOpenCode(args []string, out io.Writer) error {
+	if wantsOpenCodeHelp(args) {
+		openCodeUsage(out)
+		return nil
+	}
 	root, err := resolveWorkspaceRoot()
 	if err != nil {
 		return err
@@ -865,32 +942,24 @@ func (a addresses) cmdOpenCode(args []string) error {
 	}
 	var managed *stack
 	if !isHealthy("http://" + a.gateway + "/healthz") {
-		fmt.Printf("[scopelock] Starting backend (%s), Mission Control (%s), and gateway (%s)...\n", a.backend, a.approval, a.gateway)
+		fmt.Fprintf(out, "[scopelock] Starting backend (%s), Mission Control (%s), and gateway (%s)...\n", a.backend, a.approval, a.gateway)
 		st, err := a.startStack(root, false, true, true, false, home)
 		if err != nil {
 			return err
 		}
 		managed = st
 		defer func() {
-			fmt.Println("\n[scopelock] Stopping managed ScopeLock services...")
+			fmt.Fprintln(out, "\n[scopelock] Stopping managed ScopeLock services...")
 			managed.stop()
 		}()
-		fmt.Printf("  Mission Control  : http://%s  (opening unlocked in browser)\n", a.approval)
-		fmt.Println("  Browser didn't open, or you closed the tab? In another terminal run:  ./bin/scopelock login")
-	}
-
-	orchToken, err := readSecretFile(root, "orch.secret")
-	if err != nil {
-		return err
-	}
-	workerToken, err := readSecretFile(root, "worker.secret")
-	if err != nil {
+		fmt.Fprintf(out, "  Mission Control  : http://%s  (opening unlocked in browser)\n", a.approval)
+		fmt.Fprintln(out, "  Browser didn't open, or you closed the tab? In another terminal run:  ./bin/scopelock login")
+	} else if err := checkHostAdapter(a.gateway, adapterSecret); err != nil {
 		return err
 	}
 
 	ocArgs := buildOpenCodeArgs(args)
-	env := filteredEnvForOpenCode(os.Environ(), orchToken, workerToken)
-	env = append(env, "SCOPELOCK_HOME="+home)
+	env := filteredEnvForOpenCode(os.Environ(), home, a)
 
 	c := exec.Command(ocBin, ocArgs...)
 	c.Dir = root
@@ -949,25 +1018,25 @@ func strippedScopeLockEnv(base []string) []string {
 	return out
 }
 
-// readSecretFile reads and trims secrets/<name> under root.
-func readSecretFile(root, name string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(root, "secrets", name))
-	if err != nil {
-		return "", fmt.Errorf("read secrets/%s (run \"scopelock setup\" first): %w", name, err)
-	}
-	tok := strings.TrimSpace(string(raw))
-	if tok == "" {
-		return "", fmt.Errorf("secrets/%s is empty", name)
-	}
-	return tok, nil
-}
-
 // filteredEnvForOpenCode strips every SCOPELOCK_* variable from the caller's
-// environment and injects exactly the two endpoint bearer tokens OpenCode
-// needs: SCOPELOCK_ORCH_TOKEN and SCOPELOCK_WORKER_TOKEN.
-func filteredEnvForOpenCode(base []string, orchToken, workerToken string) []string {
+// environment and injects only non-secret Flow configuration derived from the
+// launcher's own loopback addresses (SCOPELOCK_HOME, SCOPELOCK_ADAPTER_URL,
+// SCOPELOCK_APPROVAL_URL). Caller-supplied SCOPELOCK_* URL overrides are
+// ignored so an untrusted environment cannot redirect plugin credentials off
+// loopback. No ScopeLock secret or bearer token is ever placed in OpenCode's
+// environment.
+func filteredEnvForOpenCode(base []string, home string, a addresses) []string {
 	out := strippedScopeLockEnv(base)
-	return append(out, "SCOPELOCK_ORCH_TOKEN="+orchToken, "SCOPELOCK_WORKER_TOKEN="+workerToken)
+	if home != "" {
+		out = append(out, "SCOPELOCK_HOME="+home)
+	}
+	if a.gateway != "" {
+		out = append(out, "SCOPELOCK_ADAPTER_URL=http://"+a.gateway)
+	}
+	if a.approval != "" {
+		out = append(out, "SCOPELOCK_APPROVAL_URL=http://"+a.approval)
+	}
+	return out
 }
 
 func (a addresses) cmdStatus() error {
