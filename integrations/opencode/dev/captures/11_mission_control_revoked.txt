@@ -1,0 +1,38 @@
+   [mock-a] user messages: 1; to +
+     ✓ scopelock_scan_tcp [target=10.0.0.5]
+
+     mock-a tool result: {"target": "10.0.0.5", "results": {"port": 8080, "state": "open"}, "simulated": true}
+
+     Build · Moc
+
+  ┃               🛡 ScopeLock Mission Control  ● connected                                 [Esc] Close
+  ┃  CALL_TOOL r
+  ┃               ╭──────────────────────────────────────────────────────────────────────────────────╮
+                  │  ✗ REVOKED                                                                       │
+     ✗ scopelock  │  Revoked. Start a new OpenCode session to begin a new mission.                   │
+                  │                                                                                  │
+     mock-a tool  │   [d] Details                                                                    │  _lab_artifact\
+     ",\"reason\  ╰──────────────────────────────────────────────────────────────────────────────────╯  gets\":\"10.0.
+     0.5\",\"por
+                  SESSION TREE
+     Build · Moc  ╭──────────────────────────────────────────────────────────────────────────────────╮
+                  │   ● Main Agent (root)                                            no active grant │
+  ┃               │ └─  ● Port Check Helper (helper)                                 no active grant │
+  ┃  CALL_TOOL s  ╰──────────────────────────────────────────────────────────────────────────────────╯
+  ┃
+                  ACTIVITY TIMELINE                                             1-6 of 17 (↑/↓ scroll)
+     ✗ scopelock  ╭──────────────────────────────────────────────────────────────────────────────────╮
+                  │ 00:56:55  ✗  Mission revoked (2 grants cancelled)                                │
+     mock-a tool  │ 00:56:54  ▶  Mission resumed by operator                                         │  _tcp\",\
+     "reason\":\  │ 00:56:52  ✗  Blocked (paused): scan 10.0.0.5 on port 22                          │  ets\":\"10.0.
+     0.5\",\"por  │ 00:56:51  ⏸  Mission paused by operator                                          │
+                  │ 00:56:50  ⚡ Executed: scan 10.0.0.5 (22/open)                                   │
+     Build · Moc  │ 00:56:50  ↳  Auto-narrowed helper scope: scan 10.0.0.5 ports 22                  │
+                  ╰──────────────────────────────────────────────────────────────────────────────────╯
+  ┃
+  ┃               p pause/resume · r revoke · d details · j/k scroll · Esc close    Alt+M / /scopelock
+  ┃
+  ┃  Build · Mock A Mock LLM
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  …/scopelock-mc…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · REVOKED  6.1K (3%)  ctrl+p commands
+

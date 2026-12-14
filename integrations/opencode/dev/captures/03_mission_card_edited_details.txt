@@ -1,0 +1,38 @@
+ ⠧ [mock-a] user messages: 1; to +
+
+  ┃
+  ┃  Check our lab host 10.0.0.5
+  ┃
+
+     mock-a user messages: 1; tools offered: 14
+
+     Build · Moc
+
+  ┃               🛡  Approve ScopeLock Mission [NEW MISSION]                         expires in 2m 57s
+  ┃  CALL_TOOL s
+  ┃               ╭──────────────────────────────────────────────────────────────────────────────────╮
+                  │  Allow Main Agent to scan 10.0.0.5 on ports 22, 443                              │
+     ⠦ scopelock  ╰──────────────────────────────────────────────────────────────────────────────────╯
+
+                  MISSION SCOPE (editable)                                                    ● edited
+                     Targets:   10.0.0.5
+                     Ports:     22, 443, 80
+                   ▸ Duration:    5m     15m     30m    [1h]
+
+                  ▾ Technical details [d]
+                    Proposal ID:  prop_ee7eb2273e341a95
+                    Context ID:   ctx_da6218050282b861
+                    Session ID:   sess_orch_411013a87ef945ab (orchestrator)
+                    Tool:         scan_tcp
+                    Duration:     1h · Edited scope: yes
+
+
+                  Tab edit · ←/→ ttl · d details · Esc deny                 Deny      Approve Edited
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Mock A Mock LLM
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt                                        🛡 ScopeLock · PENDING (1)  5.6K (3%)  ctrl+p commands
+
