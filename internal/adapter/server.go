@@ -95,6 +95,7 @@ func New(ctx context.Context, g *firewall.Gateway, secret string) (http.Handler,
 	mux.HandleFunc("POST /adapter/v1/call", s.authenticated(s.call))
 	mux.HandleFunc("GET /adapter/v1/tools", s.tools)
 	mux.HandleFunc("GET /adapter/v1/proposals/{id}", s.proposal)
+	mux.HandleFunc("POST /adapter/v1/proposals/{id}/cancel", s.authenticated(s.cancelProposal))
 	mux.HandleFunc("POST /adapter/v1/pause", s.pause)
 	mux.HandleFunc("POST /adapter/v1/resume", s.pause)
 	mux.HandleFunc("GET /adapter/v1/state", s.state)

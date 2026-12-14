@@ -23,11 +23,12 @@ import (
 
 // Proposal lifecycle states.
 const (
-	StatusPending  = "pending"
-	StatusApproved = "approved"
-	StatusDenied   = "denied"
-	StatusExpired  = "expired"
-	StatusConsumed = "consumed"
+	StatusPending   = "pending"
+	StatusApproved  = "approved"
+	StatusDenied    = "denied"
+	StatusCancelled = "cancelled"
+	StatusExpired   = "expired"
+	StatusConsumed  = "consumed"
 )
 
 // Limits on proposal metadata and timeouts.

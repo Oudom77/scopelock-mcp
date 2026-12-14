@@ -35,6 +35,7 @@ const (
 	MissionPaused            = "MISSION_PAUSED"
 	ApprovalGranted          = "APPROVAL_GRANTED"
 	ApprovalDenied           = "APPROVAL_DENIED"
+	ApprovalCancelled        = "APPROVAL_CANCELLED"
 	ApprovalExpired          = "APPROVAL_EXPIRED"
 	ApprovalCeilingDenied    = "APPROVAL_CEILING_DENIED"
 	ApprovalUnavailable      = "APPROVAL_UNAVAILABLE"

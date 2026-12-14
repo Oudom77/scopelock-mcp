@@ -21,13 +21,14 @@ import (
 
 // Lifecycle errors.
 var (
-	ErrNotFound         = errors.New("approval: proposal not found")
-	ErrNotPending       = errors.New("approval: proposal is no longer pending")
-	ErrExpired          = errors.New("approval: proposal has expired")
-	ErrDenied           = errors.New("approval: proposal was denied by the human operator")
-	ErrAlreadyConsumed  = errors.New("approval: approved grant has already been consumed (replay rejected)")
-	ErrScopeTampered    = errors.New("approval: stored approved scope hash mismatch")
-	ErrQueueFull        = errors.New("approval: too many pending proposals")
+	ErrNotFound        = errors.New("approval: proposal not found")
+	ErrNotPending      = errors.New("approval: proposal is no longer pending")
+	ErrExpired         = errors.New("approval: proposal has expired")
+	ErrDenied          = errors.New("approval: proposal was denied by the human operator")
+	ErrCancelled       = errors.New("approval: proposal was cancelled")
+	ErrAlreadyConsumed = errors.New("approval: approved grant has already been consumed (replay rejected)")
+	ErrScopeTampered   = errors.New("approval: stored approved scope hash mismatch")
+	ErrQueueFull       = errors.New("approval: too many pending proposals")
 )
 
 // ServiceConfig configures the trusted approval & issuer service.
@@ -51,14 +52,14 @@ type persistedState struct {
 // immutable scope freezing, Ed25519 Biscuit issuance, and single-use grant
 // consumption.
 type Service struct {
-	mu          sync.Mutex
-	issuerKey   ed25519.PrivateKey
-	audience    string
-	ceiling     *Ceiling
-	statePath   string
-	revocation  *revocation.Store
-	now         func() time.Time
-	onProposal  func(Proposal)
+	mu            sync.Mutex
+	issuerKey     ed25519.PrivateKey
+	audience      string
+	ceiling       *Ceiling
+	statePath     string
+	revocation    *revocation.Store
+	now           func() time.Time
+	onProposal    func(Proposal)
 	proposals     map[string]Proposal
 	waiters       map[string]chan struct{}
 	readyGrants   map[string]IssuedGrant
@@ -527,6 +528,81 @@ func (s *Service) ActiveMission() (IssuedGrant, bool) {
 	return *s.activeMission, true
 }
 
+// Withdraw cancels a pending proposal or revokes any capability already issued
+// for it (covering the approve-then-cancel race). It clears readyGrants and
+// activeMission if they refer to this proposal.
+func (s *Service) Withdraw(proposalID, reason string) (Proposal, error) {
+	prop, _, err := s.withdraw(proposalID, reason)
+	return prop, err
+}
+
+func (s *Service) withdraw(proposalID, reason string) (Proposal, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now().UTC()
+	s.expirePendingLocked(now)
+
+	prop, ok := s.proposals[proposalID]
+	if !ok {
+		return Proposal{}, false, ErrNotFound
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "cancelled by requesting session"
+	}
+	if len(reason) > MaxNoteItemLen {
+		reason = reason[:MaxNoteItemLen]
+	}
+
+	clearActive := func() {
+		delete(s.readyGrants, proposalID)
+		if s.activeMission != nil &&
+			(s.activeMission.ProposalID == proposalID ||
+				(prop.CapabilityID != "" && s.activeMission.CapabilityID == prop.CapabilityID)) {
+			s.activeMission = nil
+		}
+	}
+
+	switch prop.Status {
+	case StatusPending:
+		prev := prop
+		prop.Status = StatusCancelled
+		prop.DecidedAt = &now
+		prop.DecisionReason = reason
+		s.proposals[proposalID] = prop
+		clearActive()
+		if err := s.saveLocked(); err != nil {
+			s.proposals[proposalID] = prev
+			return Proposal{}, false, err
+		}
+		s.wakeLocked(proposalID)
+		return prop, true, nil
+
+	case StatusApproved, StatusConsumed:
+		if prop.CapabilityID != "" && s.revocation != nil {
+			if err := s.revocation.RevokeCapability(prop.CapabilityID, reason); err != nil {
+				return Proposal{}, false, fmt.Errorf("approval: revoke withdrawn capability: %w", err)
+			}
+		}
+		clearActive()
+		prev := prop
+		prop.Status = StatusCancelled
+		prop.DecisionReason = reason
+		s.proposals[proposalID] = prop
+		if err := s.saveLocked(); err != nil {
+			s.proposals[proposalID] = prev
+			return Proposal{}, false, err
+		}
+		s.wakeLocked(proposalID)
+		return prop, true, nil
+
+	default:
+		clearActive()
+		return prop, false, nil
+	}
+}
+
 // Consume retrieves the minted Biscuit grant for an approved proposal exactly
 // once and immediately transitions the proposal to StatusConsumed (anti-replay).
 func (s *Service) Consume(proposalID string) (IssuedGrant, Proposal, error) {
@@ -545,6 +621,8 @@ func (s *Service) Consume(proposalID string) (IssuedGrant, Proposal, error) {
 		return IssuedGrant{}, prop, ErrAlreadyConsumed
 	case StatusDenied:
 		return IssuedGrant{}, prop, ErrDenied
+	case StatusCancelled:
+		return IssuedGrant{}, prop, ErrCancelled
 	case StatusExpired:
 		return IssuedGrant{}, prop, ErrExpired
 	case StatusPending:

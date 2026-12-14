@@ -138,9 +138,10 @@ func (s *HTTPServer) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 
-	// Gateway-only API (submit, wait/consume, active mission). Cannot approve or revoke.
+	// Gateway-only API (submit, wait/consume, withdraw, active mission). Cannot approve.
 	mux.Handle("POST /api/v1/proposals", s.requireGateway(http.HandlerFunc(s.handleSubmit)))
 	mux.Handle("POST /api/v1/proposals/{id}/wait", s.requireGateway(http.HandlerFunc(s.handleWait)))
+	mux.Handle("POST /api/v1/proposals/{id}/withdraw", s.requireGateway(http.HandlerFunc(s.handleWithdraw)))
 	mux.Handle("GET /api/v1/active-mission", s.requireGateway(http.HandlerFunc(s.handleActiveMission)))
 
 	// Human operator login, one-time magic auto-login, & Mission Control UI.
@@ -263,6 +264,23 @@ func (s *HTTPServer) isHostUI(r *http.Request) bool {
 		subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.hostUISecret)) == 1
 }
 
+func (s *HTTPServer) writeAuditEvent(ev audit.Event) error {
+	if s.auditLogPath == "" {
+		line, _ := json.Marshal(ev)
+		log.Print(string(line))
+		return nil
+	}
+	f, err := os.OpenFile(s.auditLogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	err = audit.NewJSONSink(f).Record(ev)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
 // Record the authenticated action, never the credential, raw body or user text.
 func (s *HTTPServer) auditHostUI(w http.ResponseWriter, r *http.Request, params map[string]any) bool {
 	id, err := randomID("ui_")
@@ -272,17 +290,7 @@ func (s *HTTPServer) auditHostUI(w http.ResponseWriter, r *http.Request, params 
 	}
 	ev := audit.Event{Principal: "host-ui", RequestID: id, Time: s.svc.now().UTC(), Endpoint: r.URL.Path,
 		Tool: strings.TrimPrefix(r.URL.Path, "/operator/"), Params: params, Category: "HOST_UI_ACCESS", Outcome: audit.Allow}
-	if s.auditLogPath == "" {
-		line, _ := json.Marshal(ev)
-		log.Print(string(line))
-		return true
-	}
-	f, err := os.OpenFile(s.auditLogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err == nil {
-		err = audit.NewJSONSink(f).Record(ev)
-		_ = f.Close()
-	}
-	if err != nil {
+	if err := s.writeAuditEvent(ev); err != nil {
 		writeJSONError(w, 500, "AUDIT_UNAVAILABLE", "could not record native UI access")
 		return false
 	}
@@ -371,6 +379,12 @@ func (s *HTTPServer) handleWait(w http.ResponseWriter, r *http.Request) {
 				Reason:   prop.DecisionReason,
 				Proposal: prop,
 			})
+		case errors.Is(err, ErrCancelled):
+			writeJSON(w, http.StatusOK, WaitResponse{
+				Status:   StatusCancelled,
+				Reason:   prop.DecisionReason,
+				Proposal: prop,
+			})
 		case errors.Is(err, ErrExpired):
 			writeJSON(w, http.StatusOK, WaitResponse{
 				Status:   StatusExpired,
@@ -388,6 +402,70 @@ func (s *HTTPServer) handleWait(w http.ResponseWriter, r *http.Request) {
 		Proposal: prop,
 		Grant:    &grant,
 	})
+}
+
+type withdrawRequest struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+func (s *HTTPServer) handleWithdraw(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", "proposal id is required")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxAPIBodyBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", "failed to read request body")
+		return
+	}
+	if len(body) > maxAPIBodyBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE", "withdraw body exceeds size limit")
+		return
+	}
+	var req withdrawRequest
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := strictjson.Decode(body, &req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+			return
+		}
+	}
+	prop, changed, err := s.svc.withdraw(id, req.Reason)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			writeJSONError(w, http.StatusNotFound, "PROPOSAL_NOT_FOUND", err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "WITHDRAW_FAILED", err.Error())
+		return
+	}
+	if changed {
+		reqID, rerr := randomID("wd_")
+		if rerr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "AUDIT_UNAVAILABLE", "could not create audit record")
+			return
+		}
+		ev := audit.Event{
+			Principal:    "gateway",
+			RequestID:    reqID,
+			Time:         s.svc.now().UTC(),
+			Endpoint:     "/api/v1/proposals/withdraw",
+			Tool:         "withdraw_proposal",
+			Category:     audit.ApprovalCancelled,
+			Outcome:      audit.Deny,
+			Reason:       prop.DecisionReason,
+			ContextID:    prop.ContextID,
+			SessionID:    prop.SessionID,
+			CapabilityID: prop.CapabilityID,
+			Params:       map[string]any{"proposal_id": prop.ID},
+			Contract:     audit.Contract{Status: "not_checked"},
+		}
+		if err := s.writeAuditEvent(ev); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "AUDIT_UNAVAILABLE", "could not record proposal withdrawal")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, WithdrawResponse{Proposal: prop})
 }
 
 func (s *HTTPServer) handleActiveMission(w http.ResponseWriter, r *http.Request) {

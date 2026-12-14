@@ -584,3 +584,172 @@ func TestOperatorCanRenewMagicLoginLink(t *testing.T) {
 		t.Fatalf("renewed link was reusable: loc=%q", r2.Header.Get("Location"))
 	}
 }
+
+func TestWithdrawPendingAndApprovedProposals(t *testing.T) {
+	_, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := revocation.New("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceConfig{
+		IssuerKey:  priv,
+		Audience:   "scopelock-lab-gateway",
+		Ceiling:    testCeiling(),
+		Revocation: rev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditPath := filepath.Join(t.TempDir(), "audit.log")
+	gwSec := strings.Repeat("e", 64)
+	opSec := strings.Repeat("f", 64)
+	uiSec := strings.Repeat("a", 64)
+	srv, err := NewHTTPServer(ServerConfig{
+		Service:        svc,
+		GatewaySecret:  gwSec,
+		OperatorSecret: opSec,
+		HostUISecret:   uiSec,
+		AuditLogPath:   auditPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	client, err := NewClient(ts.URL, gwSec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Submit a pending proposal; verify non-gateway principals cannot withdraw it.
+	sub, err := client.Submit(context.Background(), ProposalInput{
+		TaskSummary: "Check port 22 on .110",
+		Targets:     []string{"192.168.56.110"},
+		Ports:       []int{22},
+		TTLSeconds:  300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, badBearer := range []string{"", opSec, uiSec} {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/proposals/"+sub.Proposal.ID+"/withdraw", nil)
+		if badBearer != "" {
+			req.Header.Set("Authorization", "Bearer "+badBearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("withdraw with non-gateway bearer got %d, want 401", resp.StatusCode)
+		}
+	}
+
+	// 2. Gateway withdraws pending proposal -> status cancelled, audit + activity entry,
+	//    disappears from console pending list, and Decide afterwards fails with 409.
+	withdrawn, err := client.Withdraw(context.Background(), sub.Proposal.ID, "cancelled by test")
+	if err != nil {
+		t.Fatalf("Withdraw failed: %v", err)
+	}
+	if withdrawn.Status != StatusCancelled {
+		t.Fatalf("withdrawn status = %q, want %q", withdrawn.Status, StatusCancelled)
+	}
+
+	// Decide afterwards must fail with 409 PROPOSAL_NOT_PENDING.
+	decBody := bytes.NewBufferString(`{"proposal_id":"` + sub.Proposal.ID + `","approve":true}`)
+	decReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/operator/decide", decBody)
+	decReq.Header.Set("Authorization", "Bearer "+opSec)
+	decResp, err := http.DefaultClient.Do(decReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decResp.Body.Close()
+	if decResp.StatusCode != http.StatusConflict {
+		t.Fatalf("decide after withdraw got %d, want 409", decResp.StatusCode)
+	}
+
+	// Console list must have zero pending proposals and no active mission.
+	listReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/operator/proposals", nil)
+	listReq.Header.Set("Authorization", "Bearer "+opSec)
+	listResp, err := http.DefaultClient.Do(listReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listData OperatorListResponse
+	if err := json.NewDecoder(listResp.Body).Decode(&listData); err != nil {
+		t.Fatal(err)
+	}
+	listResp.Body.Close()
+	if listData.ActiveMission.Active {
+		t.Fatal("withdrawn proposal became active mission")
+	}
+	for _, p := range listData.Proposals {
+		if p.ID == sub.Proposal.ID && p.Status == StatusPending {
+			t.Fatalf("withdrawn proposal still pending in console list: %+v", p)
+		}
+	}
+
+	// Activity endpoint must include the APPROVAL_CANCELLED entry.
+	actReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/operator/activity", nil)
+	actReq.Header.Set("Authorization", "Bearer "+opSec)
+	actResp, err := http.DefaultClient.Do(actReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actData struct {
+		Items []ActivityItem `json:"items"`
+	}
+	if err := json.NewDecoder(actResp.Body).Decode(&actData); err != nil {
+		t.Fatal(err)
+	}
+	actResp.Body.Close()
+	foundAct := false
+	for _, it := range actData.Items {
+		if it.Category == "APPROVAL_CANCELLED" && strings.Contains(it.Summary, sub.Proposal.ID) {
+			foundAct = true
+			break
+		}
+	}
+	if !foundAct {
+		t.Fatalf("missing APPROVAL_CANCELLED activity item for %s: %+v", sub.Proposal.ID, actData.Items)
+	}
+
+	// 3. Approve-then-withdraw (legacy proposal promoted to activeMission):
+	//    Withdraw must revoke the capability AND clear activeMission.
+	sub2, err := client.Submit(context.Background(), ProposalInput{
+		TaskSummary: "Race test legacy mission",
+		Targets:     []string{"192.168.56.110"},
+		Ports:       []int{80},
+		TTLSeconds:  300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := svc.Decide(sub2.Proposal.ID, DecisionInput{Approve: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.CapabilityID == "" {
+		t.Fatal("approved proposal missing capability id")
+	}
+	if _, active := svc.ActiveMission(); !active {
+		t.Fatal("expected legacy approved proposal to set activeMission")
+	}
+	if _, err := client.Withdraw(context.Background(), sub2.Proposal.ID, "race cancel"); err != nil {
+		t.Fatalf("Withdraw approved proposal failed: %v", err)
+	}
+	if _, active := svc.ActiveMission(); active {
+		t.Fatal("activeMission was not cleared by Withdraw")
+	}
+	if !svc.IsRevoked(approved.CapabilityID, approved.ContextID) {
+		t.Fatalf("capability %s was not revoked by Withdraw", approved.CapabilityID)
+	}
+	if _, _, err := svc.Consume(sub2.Proposal.ID); !errors.Is(err, ErrCancelled) {
+		t.Fatalf("Consume after Withdraw = %v, want ErrCancelled", err)
+	}
+}

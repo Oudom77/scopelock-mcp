@@ -1,5 +1,7 @@
 # Classroom demonstration
 
+> For the new in-OpenCode experience (mission cards, Mission Control), see [DEMO-FLOW.md](DEMO-FLOW.md). This page is the classic demo, and Track A stays the no-model fallback.
+
 About fifteen minutes end to end, including two minutes of setup; the eight steps take about thirteen. Two tracks:
 
 - **Track A (deterministic)** needs only Go. `./bin/scopelock demo` runs the full 18-step scenario in-process on loopback with no model, no setup and no external network, and is the fallback for any step that depends on what a model decides.
