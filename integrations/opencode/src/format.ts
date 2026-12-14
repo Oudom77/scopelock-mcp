@@ -1,11 +1,11 @@
 import type { AllowedSummary, ContextState, GrantView, ProposalView, ScopeDiff, ScopeFields } from "./types.ts"
 
 const ID_PATTERN = /\b(?:ctx|cap|grant|slsess|prop|sess)_[a-zA-Z0-9_-]+\b/g
-const LONG_HEX_PATTERN = /\b[0-9a-fA-F]{32,}\b/g
-const LONG_B64_MIXED_PATTERN =
-  /(?<![A-Za-z0-9+/=_-])(?=[A-Za-z0-9+/_-]*[0-9])(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9+/=_-])/g
-const LONG_B64_SYMBOL_PATTERN =
-  /(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{31,}[+/=][A-Za-z0-9+/=_-]*(?![A-Za-z0-9+/=_-])/g
+// Pure hex runs >= 40 chars, preserving explicit sha256:/sha-256: hashes in artifact text
+const LONG_HEX_PATTERN = /(?<!sha256:|sha-256:)\b[0-9a-fA-F]{40,}\b/g
+// High-entropy opaque tokens (>= 32 chars, no '/', must contain upper + lower + digits)
+const HIGH_ENTROPY_TOKEN_PATTERN =
+  /(?<![A-Za-z0-9+_=/-])(?=[A-Za-z0-9+_=-]*[A-Z])(?=[A-Za-z0-9+_=-]*[a-z])(?=[A-Za-z0-9+_=-]*[0-9])[A-Za-z0-9+_=-]{32,}={0,2}(?![A-Za-z0-9+_=/-])/g
 
 /**
  * Strip single-host CIDR suffixes (/32 for IPv4, /128 for IPv6) for
@@ -41,14 +41,14 @@ export function redactIdentifiers(text: string, extraSecrets?: string[]): string
 }
 
 /**
- * Redact identifiers, known secrets (adapter/host-ui/session), and long
- * hex or base64/base64url token-like runs (>= 32 chars) from tool result text.
+ * Redact identifiers, known secrets (adapter/host-ui/session), and high-entropy
+ * opaque tokens (pure hex >= 40 chars or mixed-case+digit tokens >= 32 chars
+ * without '/') from tool result text while leaving paths and sha256: hashes intact.
  */
 export function redactToolResult(text: string, extraSecrets?: string[]): string {
   let out = redactIdentifiers(text, extraSecrets)
   out = out.replace(LONG_HEX_PATTERN, "[redacted]")
-  out = out.replace(LONG_B64_SYMBOL_PATTERN, "[redacted]")
-  out = out.replace(LONG_B64_MIXED_PATTERN, "[redacted]")
+  out = out.replace(HIGH_ENTROPY_TOKEN_PATTERN, "[redacted]")
   return out
 }
 

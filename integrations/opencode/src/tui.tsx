@@ -86,8 +86,9 @@ export default Plugin.define({
     }
 
     function describeContextState(contextId: string): string {
+      if (!connected()) return "unknown (offline)"
       const c = contexts().find((x) => x.context_id === contextId)
-      if (!c) return connected() ? "unknown" : "offline"
+      if (!c) return "unknown"
       const ms = getContextMissionState(c)
       if (ms.isRevoked) return "REVOKED"
       if (c.paused) return "PAUSED"
