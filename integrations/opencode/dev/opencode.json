@@ -1,0 +1,33 @@
+{
+  "default_agent": "build",
+  "model": "mock/mock-a",
+  "update": "disable",
+  "share": "disabled",
+  "providers": {
+    "mock": {
+      "name": "Mock LLM",
+      "package": "@ai-sdk/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:18080/v1",
+        "apiKey": "mock-key"
+      },
+      "models": {
+        "mock-a": {
+          "name": "Mock A",
+          "capabilities": {
+            "tools": true
+          }
+        },
+        "mock-b": {
+          "name": "Mock B",
+          "capabilities": {
+            "tools": true
+          }
+        }
+      }
+    }
+  },
+  "plugins": [
+    ".."
+  ]
+}
