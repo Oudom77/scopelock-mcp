@@ -1,0 +1,38 @@
+ ⠏ [mock-a] user messages: 1; to +
+                                                                                                ┃                    ┃
+     Build · Mock A · 67ms · 268.3 tok/s                                                        ┃  ScopeLock      x  ┃
+                                                                                                ┃                    ┃
+  ┃                                                                                             ┃  Mission approved  ┃
+  ┃  CALL_TOOL scan_tcp {"target":"10.0.0.5","ports":[22,443]}                                  ┃                    ┃
+  ┃
+
+     ✓ scopelock
+                  🛡  Expand ScopeLock Mission [+ NEW AUTHORITY]                      expires in 2m 59s
+     mock-a tool                                                                                        "state":
+     "open"}, "s  ╭──────────────────────────────────────────────────────────────────────────────────╮
+                  │  Expand mission so Main Agent can scan 10.0.0.5 on port 8080                     │
+     Build · Moc  ╰──────────────────────────────────────────────────────────────────────────────────╯
+
+  ┃               ╭──────────────────────────────────────────────────────────────────────────────────╮
+  ┃  CALL_TOOL s  │  NEW AUTHORITY ONLY                                                              │
+  ┃               │  + Port 8080 on 10.0.0.5                                                         │
+                  │  Already approved: 10.0.0.5 (ports 22, 80, 443)                                  │
+     ✓ scopelock  │  Approving signs a fresh mission and supersedes the previous one.                │
+                  ╰──────────────────────────────────────────────────────────────────────────────────╯
+     mock-a tool                                                                                        rue}
+                  NEW MISSION SCOPE (editable)
+     Build · Moc     Targets:   10.0.0.5
+                     Ports:     22, 80, 443, 8080
+  ┃                  Duration:    5m     15m    [30m]    1h
+  ┃  CALL_TOOL s
+  ┃               ▸ Technical details [d]
+
+     ⠇ scopelock
+                  Tab edit · ←/→ ttl · d details · Esc deny              Deny      Approve & Replace
+  ┃
+  ┃
+  ┃
+  ┃  Build · Mock A Mock LLM
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝⬝■■ esc interrupt                                        🛡 ScopeLock · PENDING (1)  5.5K (3%)  ctrl+p commands
+

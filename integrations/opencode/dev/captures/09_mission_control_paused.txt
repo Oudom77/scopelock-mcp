@@ -1,0 +1,38 @@
+   [mock-a] user messages: 1; to +
+  ┃                                                                                               ┃                  ┃
+                                                                                                  ┃  ScopeLock    x  ┃
+     ✓ scopelock_scan_tcp [target=10.0.0.5]                                                       ┃                  ┃
+                                                                                                  ┃  Mission paused  ┃
+     mock-a tool                                                                                                     ┃
+
+     Build · Moc  🛡 ScopeLock Mission Control  ● connected                                 [Esc] Close
+
+  ┃               ╭──────────────────────────────────────────────────────────────────────────────────╮
+  ┃  CALL_TOOL s  │  ⏸ PAUSED                                                    time left: 29m 55s  │
+  ┃               │  Allowed scope: 10.0.0.5 (ports 22, 80, 443, 8080)                               │
+                  │                                                                                  │
+     ✓ scopelock  │   [p] Resume    [r] Revoke    [d] Details                                        │
+                  ╰──────────────────────────────────────────────────────────────────────────────────╯
+     mock-a tool                                                                                         true}
+                  SESSION TREE
+     Build · Moc  ╭──────────────────────────────────────────────────────────────────────────────────╮
+                  │   ● Main Agent (root)      mission: 10.0.0.5 (ports 22, 80, 443, 8080) · 29m 55s │
+  ┃               │ └─  ● Port Check Helper (helper)         narrowed: 10.0.0.5 (ports 22) · 29m 55s │
+  ┃  CALL_TOOL r  ╰──────────────────────────────────────────────────────────────────────────────────╯
+  ┃
+                  ACTIVITY TIMELINE                                             1-6 of 14 (↑/↓ scroll)
+     ✗ scopelock  ╭──────────────────────────────────────────────────────────────────────────────────╮
+                  │ 23:40:10  ⏸  Mission paused by operator                                          │
+     mock-a tool  │ 23:40:08  ⚡ Executed: scan 10.0.0.5 (22/open)                                   │  _lab_artifact\
+     ",\"reason\  │ 23:40:08  ↳  Auto-narrowed helper scope: scan 10.0.0.5 ports 22                  │  gets\":\"10.0.
+     0.5\",\"por  │ 23:40:08  ·  Helper joined: Port Check Helper                                    │
+                  │ 23:40:08  ✗  Declined: read artifact web-access-01                               │
+     Build · Moc  │ 23:40:07  🛡  Approval requested: read artifact web-access-01                     │
+                  ╰──────────────────────────────────────────────────────────────────────────────────╯
+  ┃
+  ┃               p pause/resume · r revoke · d details · j/k scroll · Esc close    Alt+M / /scopelock
+  ┃
+  ┃  Build · Mock A Mock LLM
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  …/scopelock-mcp…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · PAUSED  5.7K (3%)  ctrl+p commands
+

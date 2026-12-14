@@ -1,0 +1,148 @@
+import { resolveHomeRealpath } from "./config.ts"
+import type { ScopeLockPluginConfig } from "./types.ts"
+
+const SECRET_FILENAMES = [
+  "adapter.secret",
+  "host-ui.secret",
+  "approval.secret",
+  "gateway.secret",
+  "issuer.key",
+  "scopelock.secret",
+]
+
+const SENSITIVE_PATHS = [
+  "/adapter/v1/",
+  "/operator/decide",
+  "/operator/revoke",
+  "/operator/proposals",
+  "/operator/mission",
+  "/api/v1/proposals",
+]
+
+const BUILTIN_TOOLS = new Set([
+  "shell",
+  "bash",
+  "read",
+  "edit",
+  "write",
+  "patch",
+  "apply_patch",
+  "grep",
+  "glob",
+  "ls",
+  "list",
+  "find",
+  "view",
+  "webfetch",
+  "web_fetch",
+  "fetch",
+])
+
+function collectStrings(value: unknown, out: string[], depth = 0): void {
+  if (depth > 8 || value === null || value === undefined) return
+  if (typeof value === "string") {
+    if (value) out.push(value)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out, depth + 1)
+    return
+  }
+  if (typeof value === "object") {
+    for (const v of Object.values(value as Record<string, unknown>)) {
+      collectStrings(v, out, depth + 1)
+    }
+  }
+}
+
+export interface GuardResult {
+  blocked: boolean
+  category?: "secrets_dir" | "secret_file" | "control_port" | "control_api"
+  detail?: string
+}
+
+/**
+ * Best-effort defense-in-depth guard for Threat Model A.
+ * Blocks built-in tool calls whose arguments reference the ScopeLock secrets
+ * directory, secret filenames, or ScopeLock local service ports / control APIs.
+ */
+export function checkBuiltinToolGuard(
+  toolName: string,
+  input: unknown,
+  cfg: ScopeLockPluginConfig,
+): GuardResult {
+  const normalizedTool = (toolName || "").toLowerCase()
+  if (normalizedTool.startsWith("scopelock_")) {
+    return { blocked: false }
+  }
+  if (!BUILTIN_TOOLS.has(normalizedTool)) {
+    return { blocked: false }
+  }
+
+  const strings: string[] = []
+  collectStrings(input, strings)
+  if (strings.length === 0) return { blocked: false }
+
+  const joined = strings.join("\n")
+  const joinedLower = joined.toLowerCase()
+
+  // 1. Check secrets directory references
+  const homeNormalized = cfg.home.replace(/\/+$/, "")
+  const homeReal = resolveHomeRealpath(cfg.home).replace(/\/+$/, "")
+  const dirNeedles = Array.from(
+    new Set([
+      homeNormalized.toLowerCase(),
+      homeReal.toLowerCase(),
+      ".config/scopelock",
+      "scopelock_home",
+    ]),
+  ).filter(Boolean)
+
+  for (const needle of dirNeedles) {
+    if (joinedLower.includes(needle)) {
+      return {
+        blocked: true,
+        category: "secrets_dir",
+        detail: "References to the ScopeLock secrets directory are blocked.",
+      }
+    }
+  }
+
+  // 2. Check known ScopeLock secret filenames
+  for (const fname of SECRET_FILENAMES) {
+    if (joinedLower.includes(fname)) {
+      return {
+        blocked: true,
+        category: "secret_file",
+        detail: "Access to ScopeLock secret files is blocked.",
+      }
+    }
+  }
+
+  // 3. Check ScopeLock control API paths
+  for (const apiPath of SENSITIVE_PATHS) {
+    if (joinedLower.includes(apiPath)) {
+      return {
+        blocked: true,
+        category: "control_api",
+        detail: "Direct calls to ScopeLock control endpoints are blocked.",
+      }
+    }
+  }
+
+  // 4. Check ScopeLock service ports (configured + default 8090/8095/18090/18095)
+  const ports = Array.from(new Set([cfg.adapterPort, cfg.approvalPort, 8090, 8095, 18090, 18095]))
+  for (const port of ports) {
+    // Match :PORT (URL/host:port), localhost PORT, 127.0.0.1 PORT, -p PORT, --port PORT
+    const re = new RegExp(`(?::|localhost\\s+|127\\.0\\.0\\.1\\s+|\\[::1\\]:?|-p\\s+|--port[=\\s]+)${port}(?:\\b|[^0-9])`, "i")
+    if (re.test(joined)) {
+      return {
+        blocked: true,
+        category: "control_port",
+        detail: "Direct network access to ScopeLock service ports is blocked.",
+      }
+    }
+  }
+
+  return { blocked: false }
+}
