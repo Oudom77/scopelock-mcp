@@ -876,7 +876,7 @@ Environment overrides:
 
 Examples:
   scopelock opencode
-  scopelock opencode -- --model scripted/mock-a
+  OPENCODE_CONFIG_CONTENT='{"model":"scripted/mock-a"}' scopelock opencode
 
 For OpenCode's own flags and version, run "opencode --help" or "opencode --version".`)
 }
@@ -1018,37 +1018,22 @@ func strippedScopeLockEnv(base []string) []string {
 	return out
 }
 
-func envLookup(base []string, key string) (string, bool) {
-	prefix := key + "="
-	var val string
-	var found bool
-	for _, kv := range base {
-		if strings.HasPrefix(kv, prefix) {
-			val = kv[len(prefix):]
-			found = true
-		}
-	}
-	return val, found
-}
-
 // filteredEnvForOpenCode strips every SCOPELOCK_* variable from the caller's
-// environment and injects only non-secret Flow configuration (SCOPELOCK_HOME,
-// SCOPELOCK_ADAPTER_URL, SCOPELOCK_APPROVAL_URL). Caller-supplied
-// SCOPELOCK_ADAPTER_URL / SCOPELOCK_APPROVAL_URL are preserved if non-empty.
-// No ScopeLock secret or bearer token is ever placed in OpenCode's environment.
+// environment and injects only non-secret Flow configuration derived from the
+// launcher's own loopback addresses (SCOPELOCK_HOME, SCOPELOCK_ADAPTER_URL,
+// SCOPELOCK_APPROVAL_URL). Caller-supplied SCOPELOCK_* URL overrides are
+// ignored so an untrusted environment cannot redirect plugin credentials off
+// loopback. No ScopeLock secret or bearer token is ever placed in OpenCode's
+// environment.
 func filteredEnvForOpenCode(base []string, home string, a addresses) []string {
 	out := strippedScopeLockEnv(base)
 	if home != "" {
 		out = append(out, "SCOPELOCK_HOME="+home)
 	}
-	if v, ok := envLookup(base, "SCOPELOCK_ADAPTER_URL"); ok && strings.TrimSpace(v) != "" {
-		out = append(out, "SCOPELOCK_ADAPTER_URL="+v)
-	} else if a.gateway != "" {
+	if a.gateway != "" {
 		out = append(out, "SCOPELOCK_ADAPTER_URL=http://"+a.gateway)
 	}
-	if v, ok := envLookup(base, "SCOPELOCK_APPROVAL_URL"); ok && strings.TrimSpace(v) != "" {
-		out = append(out, "SCOPELOCK_APPROVAL_URL="+v)
-	} else if a.approval != "" {
+	if a.approval != "" {
 		out = append(out, "SCOPELOCK_APPROVAL_URL=http://"+a.approval)
 	}
 	return out

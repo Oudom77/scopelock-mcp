@@ -95,6 +95,19 @@ func (s *server) proposal(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, view)
 }
 
+func (s *server) revokeCancelled(ids ...string) {
+	if s.broker == nil || s.broker.Revocation == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			_ = s.broker.Revocation.RevokeCapability(id, "cancelled")
+		}
+	}
+}
+
 func (s *server) cancelProposal(w http.ResponseWriter, r *http.Request, caller session.Session) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, strictjson.MaxBytes+1))
 	if err != nil || (len(bytes.TrimSpace(raw)) > 0 && strictjson.Decode(raw, &struct{}{}) != nil) {
@@ -116,12 +129,13 @@ func (s *server) cancelProposal(w http.ResponseWriter, r *http.Request, caller s
 	}
 	p.cancelled = true
 	p.reason = "cancelled"
-	p.view.Status = "cancelled"
+	p.view.Status = approval.StatusCancelled
 	if s.open[p.key] == p {
 		delete(s.open, p.key)
 	}
 	p.closeDoneLocked()
 	cancelWait := p.cancelWait
+	capID := p.view.CapabilityID
 	tool, rawArgs, ctxID := p.key.tool, p.rawArgs, p.view.ContextID
 	s.events.add(ctxID, caller.ID, "cancelled", message("cancelled"), object{"proposal_id": p.view.ID})
 	s.mu.Unlock()
@@ -129,6 +143,21 @@ func (s *server) cancelProposal(w http.ResponseWriter, r *http.Request, caller s
 	if cancelWait != nil {
 		cancelWait()
 	}
+	var withdrawnCapID string
+	if s.client != nil {
+		withdrawCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		withdrawn, werr := s.client.Withdraw(withdrawCtx, id, "cancelled by requesting session")
+		cancel()
+		if werr == nil && withdrawn.CapabilityID != "" {
+			withdrawnCapID = withdrawn.CapabilityID
+			s.mu.Lock()
+			if p.view.CapabilityID == "" {
+				p.view.CapabilityID = withdrawnCapID
+			}
+			s.mu.Unlock()
+		}
+	}
+	s.revokeCancelled(capID, withdrawnCapID)
 	s.gateway.HostCall(r.Context(), r.Header.Get(firewall.HeaderSessionToken), tool, rawArgs, func(policy.Request) firewall.Selection {
 		return blocked("cancelled")
 	})
@@ -216,15 +245,20 @@ func (s *server) submit(tree *mission, p *proposal, in approval.ProposalInput) {
 	s.mu.Unlock()
 
 	wait, err := s.client.WaitAndConsume(waitCtx, sub.Proposal.ID)
+	var revokeIDs []string
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if p.cancelled {
-		if err == nil && wait.Grant != nil && wait.Grant.CapabilityID != "" {
-			_ = s.broker.Revocation.RevokeCapability(wait.Grant.CapabilityID, "cancelled")
+		revokeIDs = append(revokeIDs, p.view.CapabilityID)
+		if err == nil {
+			if wait.Grant != nil {
+				revokeIDs = append(revokeIDs, wait.Grant.CapabilityID)
+			}
+			revokeIDs = append(revokeIDs, wait.Proposal.CapabilityID)
 		}
+		s.mu.Unlock()
+		s.revokeCancelled(revokeIDs...)
 		return
 	}
-	defer p.closeDoneLocked()
 	if s.open[p.key] == p {
 		delete(s.open, p.key)
 	}
@@ -236,8 +270,19 @@ func (s *server) submit(tree *mission, p *proposal, in approval.ProposalInput) {
 			p.reason = "declined"
 		case approval.StatusExpired:
 			p.reason = "expired"
+		case approval.StatusCancelled:
+			p.reason = "cancelled"
 		case approval.StatusApproved:
 			p.reason = s.bindLocked(tree, p, wait.Grant)
+		}
+	}
+	if p.reason == "cancelled" {
+		revokeIDs = append(revokeIDs, p.view.CapabilityID)
+		if err == nil {
+			if wait.Grant != nil {
+				revokeIDs = append(revokeIDs, wait.Grant.CapabilityID)
+			}
+			revokeIDs = append(revokeIDs, wait.Proposal.CapabilityID)
 		}
 	}
 	if p.reason != "" {
@@ -247,6 +292,9 @@ func (s *server) submit(tree *mission, p *proposal, in approval.ProposalInput) {
 		}
 		s.events.add(tree.id, p.key.caller, p.reason, message(p.reason), object{"proposal_id": p.view.ID})
 	}
+	p.closeDoneLocked()
+	s.mu.Unlock()
+	s.revokeCancelled(revokeIDs...)
 }
 
 // bindLocked serializes mission replacement. A decision for a stale difference

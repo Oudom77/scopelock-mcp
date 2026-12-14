@@ -755,7 +755,7 @@ func TestProposalCancel(t *testing.T) {
 		}
 	}
 
-	// Event timeline and audit log both record cancellation.
+	// Event timeline and audit log both record cancellation with ApprovalCancelled.
 	countCancelEvents := func() int {
 		var hist struct{ Events []event }
 		l.request(t, "events?history=50", "", nil, &hist)
@@ -773,7 +773,7 @@ func TestProposalCancel(t *testing.T) {
 	countCancelAudits := func() int {
 		n := 0
 		for _, ev := range l.log.Events() {
-			if ev.SessionID == who.ID && ev.Outcome == audit.Deny && ev.Reason == message("cancelled") && !ev.BackendAttempted {
+			if ev.SessionID == who.ID && ev.Category == audit.ApprovalCancelled && ev.Outcome == audit.Deny && ev.Reason == message("cancelled") && !ev.BackendAttempted {
 				n++
 			}
 		}
@@ -781,7 +781,16 @@ func TestProposalCancel(t *testing.T) {
 	}
 	auditsBeforeRepeat := countCancelAudits()
 	if auditsBeforeRepeat < 1 {
-		t.Fatalf("expected cancellation audit event, got %+v", l.log.Events())
+		t.Fatalf("expected APPROVAL_CANCELLED audit event, got %+v", l.log.Events())
+	}
+
+	// Approval console list must no longer show the cancelled proposal as pending.
+	var consoleList approval.OperatorListResponse
+	l.request(t, "operator/proposals", "", nil, &consoleList)
+	for _, cp := range consoleList.Proposals {
+		if cp.ID == p.ID && cp.Status == approval.StatusPending {
+			t.Fatalf("cancelled proposal still pending in approval console: %+v", cp)
+		}
 	}
 
 	// Idempotent no-op on already-cancelled proposal (no extra event or audit).
@@ -796,9 +805,12 @@ func TestProposalCancel(t *testing.T) {
 		t.Fatalf("repeat cancel emitted duplicate audit event (%d vs %d)", n, auditsBeforeRepeat)
 	}
 
-	// A later approval on the cancelled proposal must bind nothing.
-	l.request(t, "operator/decide", "", object{"proposal_id": p.ID, "approve": true}, nil)
-	time.Sleep(30 * time.Millisecond)
+	// A later approval on the cancelled proposal must fail (409) and bind nothing.
+	code, raw, err = send(l.operator, "http://127.0.0.1/operator/decide", ui, "", object{"proposal_id": p.ID, "approve": true})
+	check(t, err)
+	if code != 409 || !bytes.Contains(raw, []byte(`PROPOSAL_NOT_PENDING`)) {
+		t.Fatalf("decide after cancel got %d %s, want 409 PROPOSAL_NOT_PENDING", code, raw)
+	}
 	if grants := l.grants(t, who.Context); len(grants) != 0 {
 		t.Fatalf("approval of cancelled proposal bound grants: %+v", grants)
 	}
@@ -823,4 +835,71 @@ func TestProposalCancel(t *testing.T) {
 		t.Fatal("cancel on decided proposal did not return ok:true")
 	}
 	l.call(t, who, scan(a, 22), "ok")
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Deterministic approve-then-cancel race: the operator approves the proposal
+// and the approval service consumes the grant on /wait, but the adapter cancels
+// before receiving the /wait response. The capability must end revoked and
+// never bound.
+func TestProposalCancelApproveRaceRevokesCapability(t *testing.T) {
+	l := setup(t)
+	waitConsumed := make(chan struct{})
+	releaseWait := make(chan struct{})
+	baseRT := l.operator.Transport
+	var once sync.Once
+	l.operator.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := baseRT.RoundTrip(r)
+		if strings.HasSuffix(r.URL.Path, "/wait") {
+			once.Do(func() {
+				close(waitConsumed)
+				<-releaseWait
+			})
+		}
+		return resp, err
+	})
+
+	who := l.register(t, "root", "")
+	p := l.call(t, who, scan(a, 22), "needs_approval")
+
+	// Approve on the approval service: /wait consumes the minted Biscuit on the
+	// server, then blocks on releaseWait before returning to adapter.submit().
+	decided, err := l.svc.Decide(p.ID, approval.DecisionInput{Approve: true})
+	check(t, err)
+	if decided.CapabilityID == "" {
+		t.Fatal("expected capability id from approval")
+	}
+	select {
+	case <-waitConsumed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for /wait to consume approval")
+	}
+
+	// Cancel arrives while adapter still considers the proposal pending.
+	var okResp struct{ OK bool }
+	l.request(t, "proposals/"+p.ID+"/cancel", who.Token, "{}", &okResp)
+	if !okResp.OK {
+		t.Fatal("cancel did not return ok:true")
+	}
+	close(releaseWait)
+	time.Sleep(30 * time.Millisecond)
+
+	// Zero grants bound, capability revoked in both revocation store and approval service.
+	if grants := l.grants(t, who.Context); len(grants) != 0 {
+		t.Fatalf("raced approval bound grants: %+v", grants)
+	}
+	revoked, _, err := l.br.Revocation.Check([]string{decided.CapabilityID}, "", "")
+	check(t, err)
+	if !revoked {
+		t.Fatalf("capability %s not revoked in broker revocation store after approve/cancel race", decided.CapabilityID)
+	}
+	if !l.svc.IsRevoked(decided.CapabilityID, who.Context) {
+		t.Fatalf("capability %s not revoked in approval service after approve/cancel race", decided.CapabilityID)
+	}
+	if l.mock.TotalExecutions() != 0 {
+		t.Fatalf("unexpected execution after raced cancel: %d", l.mock.TotalExecutions())
+	}
 }

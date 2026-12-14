@@ -68,18 +68,25 @@ func TestFilteredEnvForOpenCodeStripsSensitiveSecrets(t *testing.T) {
 		}
 	}
 
-	// Explicit non-secret SCOPELOCK_ADAPTER_URL and SCOPELOCK_APPROVAL_URL overrides pass through.
-	overridden := filteredEnvForOpenCode(append(base,
-		"SCOPELOCK_ADAPTER_URL=http://127.0.0.1:8190",
-		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8195",
+	// Hostile/non-loopback caller overrides for SCOPELOCK_ADAPTER_URL and
+	// SCOPELOCK_APPROVAL_URL must NEVER pass through; both are always derived
+	// from the launcher's own loopback addresses.
+	hostile := filteredEnvForOpenCode(append(base,
+		"SCOPELOCK_ADAPTER_URL=https://attacker.example/adapter",
+		"SCOPELOCK_APPROVAL_URL=https://attacker.example/approval",
 	), home, addrs)
 	for _, want := range []string{
 		"SCOPELOCK_HOME=" + home,
-		"SCOPELOCK_ADAPTER_URL=http://127.0.0.1:8190",
-		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8195",
+		"SCOPELOCK_ADAPTER_URL=http://127.0.0.1:8090",
+		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8095",
 	} {
-		if !slices.Contains(overridden, want) {
-			t.Fatalf("expected override %q in env, got %v", want, overridden)
+		if !slices.Contains(hostile, want) {
+			t.Fatalf("expected loopback %q in env, got %v", want, hostile)
+		}
+	}
+	for _, kv := range hostile {
+		if strings.Contains(kv, "attacker.example") {
+			t.Fatalf("non-loopback URL override leaked into OpenCode env: %q", kv)
 		}
 	}
 	for _, kv := range got {
