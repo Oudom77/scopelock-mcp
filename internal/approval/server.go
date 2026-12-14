@@ -9,12 +9,16 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/strictjson"
 )
 
@@ -40,6 +44,8 @@ type ServerConfig struct {
 	// OperatorSecret authenticates the human operator on /login and /operator/*.
 	// It MUST NEVER be shared with OpenCode or scopelock-gateway.
 	OperatorSecret string
+	// HostUISecret optionally authenticates the trusted native approval UI.
+	HostUISecret string
 	// OperatorPIN is an optional shorter out-of-band passcode printed only in
 	// the approval terminal so a human can sign in conveniently.
 	OperatorPIN string
@@ -56,6 +62,7 @@ type HTTPServer struct {
 	baseURL        string
 	gatewaySecret  string
 	operatorSecret string
+	hostUISecret   string
 	operatorPIN    string
 	auditLogPath   string
 	execLogPath    string
@@ -69,12 +76,17 @@ type HTTPServer struct {
 
 // NewHTTPServer validates cfg and constructs the approval HTTP server.
 func NewHTTPServer(cfg ServerConfig) (*HTTPServer, error) {
+	cfg.GatewaySecret = strings.TrimSpace(cfg.GatewaySecret)
+	cfg.OperatorSecret = strings.TrimSpace(cfg.OperatorSecret)
+	cfg.HostUISecret = strings.TrimSpace(cfg.HostUISecret)
 	switch {
+	case cfg.HostUISecret != "" && (cfg.HostUISecret == cfg.GatewaySecret || cfg.HostUISecret == cfg.OperatorSecret || cfg.HostUISecret == strings.TrimSpace(cfg.OperatorPIN)):
+		return nil, errors.New("approval server: host UI secret must be distinct")
 	case cfg.Service == nil:
 		return nil, errors.New("approval server: service is required")
-	case strings.TrimSpace(cfg.GatewaySecret) == "":
+	case cfg.GatewaySecret == "":
 		return nil, errors.New("approval server: gateway secret is required")
-	case strings.TrimSpace(cfg.OperatorSecret) == "":
+	case cfg.OperatorSecret == "":
 		return nil, errors.New("approval server: operator secret is required")
 	case subtle.ConstantTimeCompare([]byte(cfg.GatewaySecret), []byte(cfg.OperatorSecret)) == 1:
 		return nil, errors.New("approval server: gateway secret and operator secret must be distinct")
@@ -90,8 +102,9 @@ func NewHTTPServer(cfg ServerConfig) (*HTTPServer, error) {
 	return &HTTPServer{
 		svc:            cfg.Service,
 		baseURL:        baseURL,
-		gatewaySecret:  strings.TrimSpace(cfg.GatewaySecret),
-		operatorSecret: strings.TrimSpace(cfg.OperatorSecret),
+		gatewaySecret:  cfg.GatewaySecret,
+		operatorSecret: cfg.OperatorSecret,
+		hostUISecret:   cfg.HostUISecret,
 		operatorPIN:    strings.TrimSpace(cfg.OperatorPIN),
 		auditLogPath:   strings.TrimSpace(cfg.AuditLogPath),
 		execLogPath:    strings.TrimSpace(cfg.ExecLogPath),
@@ -138,11 +151,11 @@ func (s *HTTPServer) Handler() http.Handler {
 	mux.HandleFunc("GET /", s.handleDashboard)
 
 	// Human operator JSON endpoints (authenticated via session cookie OR Bearer OperatorSecret).
-	mux.Handle("GET /operator/proposals", s.requireOperator(http.HandlerFunc(s.handleOperatorList)))
-	mux.Handle("GET /operator/activity", s.requireOperator(http.HandlerFunc(s.handleOperatorActivity)))
+	mux.Handle("GET /operator/proposals", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorList)))
+	mux.Handle("GET /operator/activity", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorActivity)))
 	mux.Handle("POST /operator/mission", s.requireOperator(http.HandlerFunc(s.handleOperatorMission)))
-	mux.Handle("POST /operator/decide", s.requireOperator(http.HandlerFunc(s.handleOperatorDecide)))
-	mux.Handle("POST /operator/revoke", s.requireOperator(http.HandlerFunc(s.handleOperatorRevoke)))
+	mux.Handle("POST /operator/decide", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorDecide)))
+	mux.Handle("POST /operator/revoke", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorRevoke)))
 	mux.Handle("POST /operator/magic-link", s.requireOperator(http.HandlerFunc(s.handleOperatorMagicLink)))
 
 	cop := http.NewCrossOriginProtection()
@@ -225,6 +238,55 @@ func (s *HTTPServer) requireOperator(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Only the four explicitly registered routes accept the native UI bearer.
+// It is never accepted for a browser login, magic link or direct mission.
+func (s *HTTPServer) operatorOrHostUI(next http.Handler) http.Handler {
+	operator := s.requireOperator(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.isHostUI(r) {
+			operator.ServeHTTP(w, r)
+			return
+		}
+		// Writes are audited after decoding, before changing authority.
+		if r.Method == http.MethodGet && !s.auditHostUI(w, r, nil) {
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *HTTPServer) isHostUI(r *http.Request) bool {
+	return s.hostUISecret != "" && (r.Method == http.MethodPost || r.Method == http.MethodGet) &&
+		len(r.Header.Values("Authorization")) == 1 &&
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.hostUISecret)) == 1
+}
+
+// Record the authenticated action, never the credential, raw body or user text.
+func (s *HTTPServer) auditHostUI(w http.ResponseWriter, r *http.Request, params map[string]any) bool {
+	id, err := randomID("ui_")
+	if err != nil {
+		writeJSONError(w, 500, "AUDIT_UNAVAILABLE", "could not create audit record")
+		return false
+	}
+	ev := audit.Event{Principal: "host-ui", RequestID: id, Time: s.svc.now().UTC(), Endpoint: r.URL.Path,
+		Tool: strings.TrimPrefix(r.URL.Path, "/operator/"), Params: params, Category: "HOST_UI_ACCESS", Outcome: audit.Allow}
+	if s.auditLogPath == "" {
+		line, _ := json.Marshal(ev)
+		log.Print(string(line))
+		return true
+	}
+	f, err := os.OpenFile(s.auditLogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err == nil {
+		err = audit.NewJSONSink(f).Record(ev)
+		_ = f.Close()
+	}
+	if err != nil {
+		writeJSONError(w, 500, "AUDIT_UNAVAILABLE", "could not record native UI access")
+		return false
+	}
+	return true
 }
 
 func (s *HTTPServer) verifyOperatorCredential(cred string) (ok bool, lockedOut bool) {
@@ -586,6 +648,15 @@ func (s *HTTPServer) handleOperatorDecide(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if s.isHostUI(r) {
+		params := map[string]any{"approve": req.Approve, "use_edited_scope": req.UseEditedScope}
+		if p, ok := s.svc.Get(req.ProposalID); ok {
+			params["proposal_id"] = p.ID
+		}
+		if !s.auditHostUI(w, r, params) {
+			return
+		}
+	}
 	prop, err := s.svc.Decide(req.ProposalID, DecisionInput{
 		Approve:            req.Approve,
 		Reason:             req.Reason,
@@ -620,8 +691,8 @@ type revokeRequest struct {
 }
 
 func (s *HTTPServer) handleOperatorRevoke(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
-	if err != nil {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024+1))
+	if err != nil || len(body) > 16*1024 {
 		writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", "failed to read body")
 		return
 	}
@@ -637,6 +708,20 @@ func (s *HTTPServer) handleOperatorRevoke(w http.ResponseWriter, r *http.Request
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
 		reason = "revoked by human operator via approval UI"
+	}
+	if s.isHostUI(r) {
+		params := map[string]any{}
+		if id := strings.TrimSpace(req.ContextID); strings.HasPrefix(id, "ctx_") && policy.ValidIdentifier(id) {
+			params["context_id"] = id
+		}
+		if id := strings.TrimSpace(req.CapabilityID); len(id) >= 16 {
+			if _, err := hex.DecodeString(id[:16]); err == nil {
+				params["capability_id"] = id[:16]
+			}
+		}
+		if !s.auditHostUI(w, r, params) {
+			return
+		}
 	}
 	if err := s.svc.RevokeCapability(strings.TrimSpace(req.CapabilityID), strings.TrimSpace(req.ContextID), reason); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "REVOKE_FAILED", err.Error())

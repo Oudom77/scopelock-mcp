@@ -2,6 +2,7 @@ package revocation
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,5 +71,49 @@ func TestCorruptOrDeletedRevocationFileFailsClosed(t *testing.T) {
 	}
 	if _, _, err := s.Check([]string{"0123456789abcdef"}, "", ""); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("missing revocation file must fail closed with ErrUnavailable, got %v", err)
+	}
+}
+
+func TestConcurrentSupersessionAndOperatorRevocation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "revoked.json")
+	gateway, err := New(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := New(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	go func() {
+		<-start
+		for i := range 10 {
+			if err := gateway.RevokeCapability(fmt.Sprintf("%016x", i), "superseded"); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	go func() {
+		<-start
+		for i := range 10 {
+			if err := operator.RevokeContext(fmt.Sprintf("ctx_%d", i), "operator revoked"); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	close(start)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	entries, err := operator.List()
+	if err != nil || len(entries) != 20 {
+		t.Fatalf("expected all 20 revocations, got %d: %v", len(entries), err)
 	}
 }

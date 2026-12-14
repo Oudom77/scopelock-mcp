@@ -56,15 +56,16 @@ func main() {
 	execLog := flag.String("exec-log", env("SCOPELOCK_EXEC_LOG", "state/backend-exec.jsonl"), "independent backend execution JSONL log for timeline correlation")
 	gatewaySecretFile := flag.String("gateway-secret-file", env("SCOPELOCK_GATEWAY_APPROVAL_SECRET_FILE", "secrets/gateway-approval.secret"), "bearer secret shared ONLY with scopelock-gateway")
 	operatorSecretFile := flag.String("operator-secret-file", env("SCOPELOCK_APPROVAL_SECRET_FILE", "secrets/approval.secret"), "out-of-band human operator approval secret")
+	hostUIFile := flag.String("host-ui-secret", "", "optional native approval UI bearer secret file")
 	openBrowser := flag.Bool("open-browser", false, "automatically open the one-time unlocked Mission Control dashboard in the browser")
 	flag.Parse()
 
-	if err := run(*listen, *keyFile, *ceilingFile, *audience, *stateFile, *revFile, *auditLog, *execLog, *gatewaySecretFile, *operatorSecretFile, *openBrowser); err != nil {
+	if err := run(*listen, *keyFile, *ceilingFile, *audience, *stateFile, *revFile, *auditLog, *execLog, *gatewaySecretFile, *operatorSecretFile, *hostUIFile, *openBrowser); err != nil {
 		log.Fatalf("scopelock-approval: %v", err)
 	}
 }
 
-func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile string, openBrowser bool) error {
+func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile, hostUIFile string, openBrowser bool) error {
 	priv, err := auth.LoadPrivateKey(keyFile)
 	if err != nil {
 		return fmt.Errorf("issuer private key: %w", err)
@@ -76,6 +77,14 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, e
 	opSecret, err := loadSecret("SCOPELOCK_APPROVAL_SECRET", operatorSecretFile)
 	if err != nil {
 		return fmt.Errorf("operator approval secret (run \"scopelock-admin secrets\" first?): %w", err)
+	}
+
+	var hostUISecret string
+	if hostUIFile != "" {
+		hostUISecret, err = auth.LoadHostSecret(hostUIFile)
+		if err != nil {
+			return fmt.Errorf("host UI secret: %w", err)
+		}
 	}
 
 	var ceil *approval.Ceiling
@@ -131,6 +140,7 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, e
 		PublicBaseURL:  baseURL,
 		GatewaySecret:  gwSecret,
 		OperatorSecret: opSecret,
+		HostUISecret:   hostUISecret,
 		OperatorPIN:    pin,
 		AuditLogPath:   auditLog,
 		ExecLogPath:    execLog,

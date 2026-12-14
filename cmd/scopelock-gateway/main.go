@@ -13,13 +13,16 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"scopelock-mcp/internal/adapter"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
@@ -71,15 +74,16 @@ func main() {
 	audience := flag.String("audience", env("SCOPELOCK_AUDIENCE", "scopelock-lab-gateway"), "audience this gateway accepts capabilities for")
 	auditFile := flag.String("audit-log", env("SCOPELOCK_AUDIT_LOG", ""), "also append audit events to this file")
 	maxTTL := flag.Duration("max-delegation-ttl", 5*time.Minute, "maximum lifetime of delegated capabilities")
+	hostAdapter := flag.Bool("host-adapter", false, "enable authenticated host API on loopback")
 	implicitGrant := flag.Bool("implicit-worker-grant", envBool("SCOPELOCK_IMPLICIT_WORKER_GRANT"), "implicit grant mode: no capability handle enters model context; worker calls without a capability use the newest delegated child (requires a worker bearer token)")
 	flag.Parse()
 
-	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL, *implicitGrant); err != nil {
+	if err := run(*listen, *upstream, *pubFile, *pinsFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *backendSecretFile, *audience, *auditFile, *maxTTL, *implicitGrant, *hostAdapter); err != nil {
 		log.Fatalf("scopelock-gateway: %v", err)
 	}
 }
 
-func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration, implicitGrant bool) error {
+func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, backendSecretFile, audience, auditFile string, maxTTL time.Duration, implicitGrant, hostAdapter bool) error {
 	var pub ed25519.PublicKey
 	var err error
 	if hexKey := os.Getenv("SCOPELOCK_ISSUER_PUBLIC_KEY"); hexKey != "" {
@@ -173,21 +177,40 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approv
 		return err
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var hostHandler http.Handler
+	if hostAdapter {
+		host, _, err := net.SplitHostPort(listen)
+		if err != nil || (!net.ParseIP(host).IsLoopback() && host != "localhost") {
+			return errors.New("--host-adapter requires a loopback listener")
+		}
+		home, err := auth.HostHome()
+		if err != nil {
+			return err
+		}
+		secret, err := auth.EnsureHostSecret(filepath.Join(home, "adapter.secret"))
+		if err != nil {
+			return fmt.Errorf("adapter secret: %w", err)
+		}
+		hostHandler, err = adapter.New(ctx, gw, secret)
+		if err != nil {
+			return err
+		}
+	}
 	writeTimeout := 30 * time.Second
 	if approvalClient != nil {
 		writeTimeout = approval.MaxProposalTTL + 30*time.Second
 	}
 	srv := &http.Server{
 		Addr:              listen,
-		Handler:           gw.Handler(),
+		Handler:           gw.HandlerWithAdapter(hostHandler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	go func() {
 		ticker := time.NewTicker(2 * time.Minute)
 		defer ticker.Stop()

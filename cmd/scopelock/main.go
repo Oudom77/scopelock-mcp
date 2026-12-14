@@ -11,10 +11,9 @@
 //   - scopelock-approval, scopelock-gateway, and mock-tool-server run as
 //     separate OS processes with least-privilege flags and stripped SCOPELOCK_*
 //     environments.
-//   - OpenCode receives ONLY SCOPELOCK_ORCH_TOKEN and SCOPELOCK_WORKER_TOKEN
-//     (endpoint bearer tokens; the gateway runs in implicit-grant mode so no
-//     capability handle ever enters model context) — never issuer.key,
-//     approval.secret, gateway-approval.secret, backend.secret, or control.secret.
+//   - Native approvals trust the OpenCode runtime and plugin. Only the
+//     approval service receives the host UI file flag. The gateway reads
+//     its separate adapter credential from SCOPELOCK_HOME.
 package main
 
 import (
@@ -42,6 +41,7 @@ import (
 	"time"
 
 	"scopelock-mcp/internal/approval"
+	"scopelock-mcp/internal/auth"
 )
 
 type addresses struct {
@@ -528,7 +528,16 @@ func tailLog(path string, maxLines int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh bool) (*stack, error) {
+// Keep native and legacy launch flags separate. In particular the gateway
+// must never receive the UI credential, even as a command-line argument.
+func hostFlags(home string) (gateway, approval []string) {
+	if home == "" {
+		return []string{"--implicit-worker-grant"}, nil
+	}
+	return []string{"--host-adapter"}, []string{"--host-ui-secret", filepath.Join(home, "host-ui.secret")}
+}
+
+func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh bool, hostHome string) (*stack, error) {
 	if err := ensureBootstrapped(root); err != nil {
 		return nil, err
 	}
@@ -594,6 +603,9 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 	startProc := func(name string, cmd *exec.Cmd, logPath string) (*managedProc, error) {
 		cmd.Dir = root
 		cmd.Env = strippedScopeLockEnv(os.Environ())
+		if name == "scopelock-gateway" && hostHome != "" {
+			cmd.Env = append(cmd.Env, "SCOPELOCK_HOME="+hostHome)
+		}
 		mp, err := launchManaged(name, cmd, logPath)
 		if err != nil {
 			return nil, err
@@ -630,16 +642,15 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 		"--issuer-pub", filepath.Join(root, "secrets", "issuer.pub"),
 		"--pins", filepath.Join(root, "state", "contracts.pinned.json"),
 		"--orch-token-file", filepath.Join(root, "secrets", "orch.secret"),
-		// Implicit grant mode: no capability handle ever enters model context.
-		// It requires the worker endpoint to be authenticated.
 		"--worker-token-file", filepath.Join(root, "secrets", "worker.secret"),
-		"--implicit-worker-grant",
 		"--backend-secret-file", filepath.Join(root, "secrets", "backend.secret"),
 		"--revocations", filepath.Join(root, "state", "revoked.json"),
 		"--sessions", filepath.Join(root, "state", "sessions.json"),
 		"--audit-log", filepath.Join(root, "audit.log"),
 	}
 
+	gatewayFlags, approvalFlags := hostFlags(hostHome)
+	gwArgs = append(gwArgs, gatewayFlags...)
 	if staticMode {
 		issueCmd := exec.Command(adminBin, "issue",
 			"--key", filepath.Join(root, "secrets", "issuer.key"),
@@ -668,6 +679,7 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 			"--gateway-secret-file", filepath.Join(root, "secrets", "gateway-approval.secret"),
 			"--operator-secret-file", filepath.Join(root, "secrets", "approval.secret"),
 		}
+		appArgs = append(appArgs, approvalFlags...)
 		if openBrowser {
 			appArgs = append(appArgs, "--open-browser")
 		}
@@ -800,7 +812,7 @@ func (a addresses) cmdUp(args []string) error {
 		return err
 	}
 
-	st, err := a.startStack(root, *staticMode, !*noBrowser, false, *fresh)
+	st, err := a.startStack(root, *staticMode, !*noBrowser, false, *fresh, "")
 	if err != nil {
 		return err
 	}
@@ -836,10 +848,25 @@ func (a addresses) cmdOpenCode(args []string) error {
 	if err != nil {
 		return errors.New("opencode binary not found on PATH")
 	}
+	home, err := auth.HostHome()
+	if err != nil {
+		return err
+	}
+	adapterSecret, err := auth.EnsureHostSecret(filepath.Join(home, "adapter.secret"))
+	if err != nil {
+		return err
+	}
+	uiSecret, err := auth.EnsureHostSecret(filepath.Join(home, "host-ui.secret"))
+	if err != nil {
+		return err
+	}
+	if adapterSecret == uiSecret {
+		return errors.New("adapter and host UI secrets must be distinct")
+	}
 	var managed *stack
 	if !isHealthy("http://" + a.gateway + "/healthz") {
 		fmt.Printf("[scopelock] Starting backend (%s), Mission Control (%s), and gateway (%s)...\n", a.backend, a.approval, a.gateway)
-		st, err := a.startStack(root, false, true, true, false)
+		st, err := a.startStack(root, false, true, true, false, home)
 		if err != nil {
 			return err
 		}
@@ -863,6 +890,7 @@ func (a addresses) cmdOpenCode(args []string) error {
 
 	ocArgs := buildOpenCodeArgs(args)
 	env := filteredEnvForOpenCode(os.Environ(), orchToken, workerToken)
+	env = append(env, "SCOPELOCK_HOME="+home)
 
 	c := exec.Command(ocBin, ocArgs...)
 	c.Dir = root
