@@ -71,7 +71,7 @@ func setup(t *testing.T) *lab {
 	l.br, err = broker.New(v, reg, rev, 5*time.Minute, nil)
 	check(t, err)
 	l.svc, err = approval.NewService(approval.ServiceConfig{IssuerKey: priv, Audience: "test", Revocation: rev,
-		Ceiling: &approval.Ceiling{Networks: []string{"192.168.56.0/24"}, Ports: []int{22, 80, 443}, Artifacts: []string{"auth-log-01"}}})
+		Ceiling: &approval.Ceiling{Networks: []string{"192.168.56.0/24"}, Ports: []int{22, 80, 443, 8080}, Artifacts: []string{"auth-log-01"}}})
 	check(t, err)
 	app, err := approval.NewHTTPServer(approval.ServerConfig{Service: l.svc, GatewaySecret: "gateway", OperatorSecret: "console", HostUISecret: ui, AuditLogPath: l.uiLog})
 	check(t, err)
@@ -359,8 +359,8 @@ func TestProposalReuseAndEditedDecisions(t *testing.T) {
 				t.Fatal("resumed another caller's proposal")
 			}
 			if tc.name == "accepted" {
-				if got := l.call(t, who, scan(a, 80), "needs_approval"); got.ID != id {
-					t.Fatal("stacked proposals for same target")
+				if got := l.call(t, who, scan(a, 22), "needs_approval"); got.ID != id {
+					t.Fatal("stacked proposals for same target and port")
 				}
 				resume.Wait = 1
 				if got := l.call(t, who, resume, "needs_approval"); got.ID != id {
@@ -648,4 +648,179 @@ func TestParentDelegationLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProposalReuseKeyIncludesPorts(t *testing.T) {
+	l := setup(t)
+	who := l.register(t, "root", "")
+
+	p22 := l.call(t, who, scan(a, 22), "needs_approval")
+	if p22.ID == "" {
+		t.Fatal("missing port-22 proposal id")
+	}
+	if again := l.call(t, who, scan(a, 22), "needs_approval"); again.ID != p22.ID {
+		t.Fatalf("repeat port-22 call did not reuse %s, got %s", p22.ID, again.ID)
+	}
+
+	p8080 := l.call(t, who, scan(a, 8080), "needs_approval")
+	if p8080.ID == "" || p8080.ID == p22.ID {
+		t.Fatalf("port-8080 call reused port-22 proposal %s (got %+v)", p22.ID, p8080)
+	}
+	if !slices.Equal(p8080.Diff.Add.Ports, []int{8080}) {
+		t.Fatalf("port-8080 diff = %+v", p8080.Diff)
+	}
+
+	pMultiA := l.call(t, who, scan(a, 80, 443), "needs_approval")
+	pMultiB := l.call(t, who, scan(a, 443, 80), "needs_approval")
+	if pMultiA.ID == p22.ID || pMultiA.ID == p8080.ID || pMultiA.ID != pMultiB.ID {
+		t.Fatalf("multi-port reuse mismatch: a=%s b=%s p22=%s p8080=%s", pMultiA.ID, pMultiB.ID, p22.ID, p8080.ID)
+	}
+}
+
+func TestProposalCancel(t *testing.T) {
+	l := setup(t)
+	who := l.register(t, "root", "")
+	other := l.register(t, "other", "")
+
+	p := l.call(t, who, scan(a, 22), "needs_approval")
+	if p.ID == "" {
+		t.Fatal("expected pending proposal")
+	}
+
+	// Missing session token -> 401.
+	code, raw, err := send(l.http, base+"proposals/"+p.ID+"/cancel", secret, "", "{}")
+	check(t, err)
+	if code != 401 || !bytes.Contains(raw, []byte(`"invalid_session"`)) {
+		t.Fatalf("cancel without session token: %d %s", code, raw)
+	}
+
+	// Different session -> 404 unknown_proposal.
+	code, raw, err = send(l.http, base+"proposals/"+p.ID+"/cancel", secret, other.Token, "{}")
+	check(t, err)
+	if code != 404 || !bytes.Contains(raw, []byte(`"unknown_proposal"`)) {
+		t.Fatalf("cancel by another session: %d %s", code, raw)
+	}
+
+	// Unknown proposal ID -> 404 unknown_proposal.
+	code, raw, err = send(l.http, base+"proposals/does-not-exist/cancel", secret, who.Token, "{}")
+	check(t, err)
+	if code != 404 || !bytes.Contains(raw, []byte(`"unknown_proposal"`)) {
+		t.Fatalf("cancel unknown proposal: %d %s", code, raw)
+	}
+
+	// Start a long-poll waiting on the pending proposal so we verify cancel wakes it immediately.
+	pollIn := scan(a, 22)
+	pollIn.ProposalID = p.ID
+	pollIn.Wait = 5
+	pollDone := make(chan result, 1)
+	go func() {
+		var got result
+		l.request(t, "call", who.Token, pollIn, &got)
+		pollDone <- got
+	}()
+	time.Sleep(30 * time.Millisecond)
+
+	// Requesting session cancels the pending proposal.
+	var okResp struct{ OK bool }
+	l.request(t, "proposals/"+p.ID+"/cancel", who.Token, "{}", &okResp)
+	if !okResp.OK {
+		t.Fatal("cancel did not return ok:true")
+	}
+
+	select {
+	case got := <-pollDone:
+		if got.Status != "denied" || got.Reason != "cancelled" {
+			t.Fatalf("waiting poll after cancel = %+v, want denied/cancelled", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiting poll did not unblock after cancel")
+	}
+
+	// Proposal view is cancelled, and card disappears from /state pending list.
+	var view proposalView
+	l.request(t, "proposals/"+p.ID, "", nil, &view)
+	if view.Status != "cancelled" {
+		t.Fatalf("proposal view status = %q, want cancelled", view.Status)
+	}
+	var stateResp struct {
+		Contexts []struct {
+			ID      string `json:"context_id"`
+			Pending []proposalView
+		}
+	}
+	l.request(t, "state", "", nil, &stateResp)
+	for _, c := range stateResp.Contexts {
+		if c.ID == who.Context && len(c.Pending) != 0 {
+			t.Fatalf("cancelled proposal still in pending: %+v", c.Pending)
+		}
+	}
+
+	// Event timeline and audit log both record cancellation.
+	countCancelEvents := func() int {
+		var hist struct{ Events []event }
+		l.request(t, "events?history=50", "", nil, &hist)
+		n := 0
+		for _, ev := range hist.Events {
+			if ev.Kind == "cancelled" && ev.Detail["proposal_id"] == p.ID && ev.SessionID == who.ID {
+				n++
+			}
+		}
+		return n
+	}
+	if n := countCancelEvents(); n != 1 {
+		t.Fatalf("expected 1 cancelled timeline event, got %d", n)
+	}
+	countCancelAudits := func() int {
+		n := 0
+		for _, ev := range l.log.Events() {
+			if ev.SessionID == who.ID && ev.Outcome == audit.Deny && ev.Reason == message("cancelled") && !ev.BackendAttempted {
+				n++
+			}
+		}
+		return n
+	}
+	auditsBeforeRepeat := countCancelAudits()
+	if auditsBeforeRepeat < 1 {
+		t.Fatalf("expected cancellation audit event, got %+v", l.log.Events())
+	}
+
+	// Idempotent no-op on already-cancelled proposal (no extra event or audit).
+	l.request(t, "proposals/"+p.ID+"/cancel", who.Token, "", &okResp)
+	if !okResp.OK {
+		t.Fatal("repeat cancel did not return ok:true")
+	}
+	if n := countCancelEvents(); n != 1 {
+		t.Fatalf("repeat cancel emitted duplicate timeline event (%d)", n)
+	}
+	if n := countCancelAudits(); n != auditsBeforeRepeat {
+		t.Fatalf("repeat cancel emitted duplicate audit event (%d vs %d)", n, auditsBeforeRepeat)
+	}
+
+	// A later approval on the cancelled proposal must bind nothing.
+	l.request(t, "operator/decide", "", object{"proposal_id": p.ID, "approve": true}, nil)
+	time.Sleep(30 * time.Millisecond)
+	if grants := l.grants(t, who.Context); len(grants) != 0 {
+		t.Fatalf("approval of cancelled proposal bound grants: %+v", grants)
+	}
+	if l.mock.TotalExecutions() != 0 {
+		t.Fatalf("unexpected backend execution after cancel: %d", l.mock.TotalExecutions())
+	}
+
+	// Resuming the cancelled proposal ID is denied; a fresh call starts a new proposal.
+	resume := scan(a, 22)
+	resume.ProposalID = p.ID
+	if got := l.call(t, who, resume, "denied"); got.Reason != "cancelled" {
+		t.Fatalf("resuming cancelled proposal = %+v", got)
+	}
+	fresh := l.approve(t, who, scan(a, 22))
+	if fresh.ID == p.ID {
+		t.Fatal("fresh call reused cancelled proposal id")
+	}
+
+	// Idempotent no-op on an already-decided (approved) proposal.
+	l.request(t, "proposals/"+fresh.ID+"/cancel", who.Token, "{}", &okResp)
+	if !okResp.OK {
+		t.Fatal("cancel on decided proposal did not return ok:true")
+	}
+	l.call(t, who, scan(a, 22), "ok")
 }

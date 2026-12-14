@@ -1,36 +1,38 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "default_agent": "scopelock-orchestrator",
-  "permissions": [
-    {
-      "action": "scopelock_orch_*",
-      "resource": "*",
-      "effect": "deny"
-    },
-    {
-      "action": "scopelock_tools_*",
-      "resource": "*",
-      "effect": "deny"
-    }
-  ],
-  "mcp": {
-    "servers": {
-      "scopelock_orch": {
-        "type": "remote",
-        "url": "http://127.0.0.1:8090/orchestrator/mcp",
-        "oauth": false,
-        "codemode": false,
-        "headers": {
-          "Authorization": "Bearer {env:SCOPELOCK_ORCH_TOKEN}"
-        }
+  "default_agent": "scopelock",
+  "model": "local/local",
+  "plugins": ["./integrations/opencode"],
+  "providers": {
+    "local": {
+      "name": "Local llama-server",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "apiKey": "local"
       },
-      "scopelock_tools": {
-        "type": "remote",
-        "url": "http://127.0.0.1:8090/worker/mcp",
-        "oauth": false,
-        "codemode": false,
-        "headers": {
-          "Authorization": "Bearer {env:SCOPELOCK_WORKER_TOKEN}"
+      "models": {
+        "local": {
+          "name": "Local Model",
+          "capabilities": {
+            "tools": true
+          }
+        }
+      }
+    },
+    "scripted": {
+      "name": "Scripted Rehearsal",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:18080/v1",
+        "apiKey": "scripted"
+      },
+      "models": {
+        "mock-a": {
+          "name": "Scripted Model",
+          "capabilities": {
+            "tools": true
+          }
         }
       }
     }

@@ -18,27 +18,34 @@ import (
 )
 
 func TestFilteredEnvForOpenCodeStripsSensitiveSecrets(t *testing.T) {
+	secrets := []string{
+		"orch-secret-value-111",
+		"worker-secret-value-222",
+		"approval-secret-value-333",
+		"gw-approval-secret-value-444",
+		"backend-secret-value-555",
+		"control-secret-value-666",
+		"adapter-secret-value-777",
+		"host-ui-secret-value-888",
+	}
 	base := []string{
 		"PATH=/usr/bin",
 		"HOME=/home/user",
-		"SCOPELOCK_ORCH_TOKEN=old-token",
-		"SCOPELOCK_APPROVAL_SECRET=must-not-leak",
-		"SCOPELOCK_GATEWAY_APPROVAL_SECRET=must-not-leak-2",
-		"SCOPELOCK_BACKEND_SECRET=must-not-leak-3",
-		"SCOPELOCK_CONTROL_SECRET=must-not-leak-4",
-		"SCOPELOCK_WORKER_TOKEN=old-worker-token",
+		"SCOPELOCK_ORCH_TOKEN=" + secrets[0],
+		"SCOPELOCK_WORKER_TOKEN=" + secrets[1],
+		"SCOPELOCK_APPROVAL_SECRET=" + secrets[2],
+		"SCOPELOCK_GATEWAY_APPROVAL_SECRET=" + secrets[3],
+		"SCOPELOCK_BACKEND_SECRET=" + secrets[4],
+		"SCOPELOCK_CONTROL_SECRET=" + secrets[5],
+		"SCOPELOCK_ADAPTER_SECRET=" + secrets[6],
+		"SCOPELOCK_HOST_UI_SECRET=" + secrets[7],
 		"SCOPELOCK_IMPLICIT_WORKER_GRANT=1",
 		"SCOPELOCK_ISSUER_KEY_FILE=/secret/issuer.key",
 	}
-	got := filteredEnvForOpenCode(base, "fresh-orch-token", "fresh-worker-token")
+	home := "/tmp/scopelock-home-test"
+	addrs := addresses{gateway: "127.0.0.1:8090", approval: "127.0.0.1:8095"}
+	got := filteredEnvForOpenCode(base, home, addrs)
 
-	if !slices.Contains(got, "SCOPELOCK_ORCH_TOKEN=fresh-orch-token") {
-		t.Fatalf("expected fresh SCOPELOCK_ORCH_TOKEN, got %v", got)
-	}
-	if !slices.Contains(got, "SCOPELOCK_WORKER_TOKEN=fresh-worker-token") {
-		t.Fatalf("expected fresh SCOPELOCK_WORKER_TOKEN, got %v", got)
-	}
-	// Exactly these two SCOPELOCK_ variables may reach OpenCode.
 	var scopelockVars []string
 	for _, kv := range got {
 		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "SCOPELOCK_") {
@@ -46,23 +53,33 @@ func TestFilteredEnvForOpenCodeStripsSensitiveSecrets(t *testing.T) {
 		}
 	}
 	slices.Sort(scopelockVars)
-	if !slices.Equal(scopelockVars, []string{"SCOPELOCK_ORCH_TOKEN", "SCOPELOCK_WORKER_TOKEN"}) {
-		t.Fatalf("only SCOPELOCK_ORCH_TOKEN and SCOPELOCK_WORKER_TOKEN may reach OpenCode, got %v", scopelockVars)
+	wantVars := []string{"SCOPELOCK_APPROVAL_URL", "SCOPELOCK_GATEWAY_URL", "SCOPELOCK_HOME"}
+	if !slices.Equal(scopelockVars, wantVars) {
+		t.Fatalf("unexpected SCOPELOCK_* vars for OpenCode: got %v, want %v", scopelockVars, wantVars)
 	}
-	if !slices.Contains(got, "PATH=/usr/bin") {
-		t.Fatalf("expected PATH preserved, got %v", got)
+	for _, want := range []string{
+		"PATH=/usr/bin",
+		"SCOPELOCK_HOME=" + home,
+		"SCOPELOCK_GATEWAY_URL=http://127.0.0.1:8090",
+		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8095",
+	} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("expected %q in env, got %v", want, got)
+		}
 	}
 	for _, kv := range got {
-		for _, forbidden := range []string{
-			"old-token",
-			"old-worker-token",
+		for _, forbidden := range append([]string{
+			"SCOPELOCK_ORCH_TOKEN",
+			"SCOPELOCK_WORKER_TOKEN",
 			"SCOPELOCK_IMPLICIT_WORKER_GRANT",
 			"SCOPELOCK_APPROVAL_SECRET",
 			"SCOPELOCK_GATEWAY_APPROVAL_SECRET",
 			"SCOPELOCK_BACKEND_SECRET",
 			"SCOPELOCK_CONTROL_SECRET",
+			"SCOPELOCK_ADAPTER_SECRET",
+			"SCOPELOCK_HOST_UI_SECRET",
 			"SCOPELOCK_ISSUER_KEY_FILE",
-		} {
+		}, secrets...) {
 			if strings.Contains(kv, forbidden) {
 				t.Fatalf("environment leaked forbidden entry %q in %q", forbidden, kv)
 			}
@@ -571,6 +588,17 @@ func TestOpenCodeURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 	const gateway = "127.0.0.1:8181"
+
+	// Flow plugin config (no legacy MCP servers) works with any gateway port.
+	flowCfg := `{"default_agent":"scopelock","plugins":["./integrations/opencode"]}`
+	if err := os.WriteFile(filepath.Join(root, "opencode.json"), []byte(flowCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOpenCodeURLs(root, gateway); err != nil {
+		t.Fatalf("Flow opencode.json rejected on custom port: %v", err)
+	}
+
+	// Legacy MCP config still validates both URLs when port is overridden.
 	const orch = "http://" + gateway + "/orchestrator/mcp"
 	const worker = "http://" + gateway + "/worker/mcp"
 	write := func(o, w string) {
@@ -592,6 +620,211 @@ func TestOpenCodeURLs(t *testing.T) {
 	write(orch, worker)
 	if err := checkOpenCodeURLs(root, gateway); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOpenCodeHelpAndVersionDoNotStartServices(t *testing.T) {
+	// Point to an empty dir (no workspace) and empty PATH (no opencode binary)
+	// so any attempt to start services or exec opencode would fail.
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	t.Setenv("PATH", "")
+
+	for _, args := range [][]string{
+		{"--help"},
+		{"-h"},
+		{"--version"},
+		{"-v"},
+		{"--", "--help"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := (addresses{}).runOpenCode(args, &buf); err != nil {
+				t.Fatalf("runOpenCode(%v) returned error: %v", args, err)
+			}
+			out := buf.String()
+			for _, want := range []string{"scopelock opencode", "opencode --help"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("help output missing %q:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckHostAdapterAndOpenCodeMissingAdapter(t *testing.T) {
+	t.Run("404 without adapter", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/healthz" {
+				_, _ = w.Write([]byte("ok\n"))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		err := checkHostAdapter(addr, "test-secret")
+		if err == nil || !strings.Contains(err.Error(), "host adapter") || !strings.Contains(err.Error(), "404") {
+			t.Fatalf("unexpected error for 404: %v", err)
+		}
+	})
+
+	t.Run("401 wrong adapter secret", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		err := checkHostAdapter(addr, "wrong-secret")
+		if err == nil || !strings.Contains(err.Error(), "401") {
+			t.Fatalf("unexpected error for 401: %v", err)
+		}
+	})
+
+	t.Run("200 with adapter", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/adapter/v1/tools" && r.Header.Get("Authorization") == "Bearer test-secret" {
+				_, _ = w.Write([]byte(`{"tools":[]}`))
+				return
+			}
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		if err := checkHostAdapter(addr, "test-secret"); err != nil {
+			t.Fatalf("expected nil for healthy adapter, got %v", err)
+		}
+	})
+}
+
+func TestOpenCodeLaunchEnvContainsNoSecretsAndRejectsLegacyGateway(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "configs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "configs", "root-policy.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "opencode.json"), []byte(`{"plugins":["./integrations/opencode"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Seed fake workspace secrets that must NEVER enter OpenCode's environment.
+	if err := os.MkdirAll(filepath.Join(root, "secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orchVal := "super-secret-orch-token-aaaa1111"
+	workerVal := "super-secret-worker-token-bbbb2222"
+	for name, val := range map[string]string{
+		"orch.secret":             orchVal,
+		"worker.secret":           workerVal,
+		"approval.secret":         "super-secret-approval-cccc3333",
+		"backend.secret":          "super-secret-backend-dddd4444",
+		"gateway-approval.secret": "super-secret-gwapp-eeee5555",
+	} {
+		if err := os.WriteFile(filepath.Join(root, "secrets", name), []byte(val+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	home := filepath.Join(t.TempDir(), "scopelock-home")
+	t.Setenv("SCOPELOCK_HOME", home)
+	t.Setenv("SCOPELOCK_ORCH_TOKEN", orchVal)
+	t.Setenv("SCOPELOCK_WORKER_TOKEN", workerVal)
+
+	// Fake opencode binary that records its full environment to envOut.
+	binDir := t.TempDir()
+	envOut := filepath.Join(t.TempDir(), "opencode.env")
+	script := fmt.Sprintf("#!/bin/sh\nenv > %q\n", envOut)
+	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	// 1. Healthy gateway WITHOUT host adapter (/adapter/v1/tools -> 404) must fail before launching opencode.
+	legacyGW := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			_, _ = w.Write([]byte("ok\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer legacyGW.Close()
+	legacyAddr := strings.TrimPrefix(legacyGW.URL, "http://")
+	var out bytes.Buffer
+	err = (addresses{gateway: legacyAddr, approval: "127.0.0.1:8095"}).runOpenCode(nil, &out)
+	if err == nil || !strings.Contains(err.Error(), "host adapter") || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("expected host-adapter 404 error, got: %v", err)
+	}
+	if _, statErr := os.Stat(envOut); statErr == nil {
+		t.Fatal("opencode was launched despite gateway lacking host adapter")
+	}
+
+	// 2. Healthy gateway WITH host adapter launches opencode with zero secrets in its env.
+	flowGW := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			_, _ = w.Write([]byte("ok\n"))
+		case "/adapter/v1/tools":
+			_, _ = w.Write([]byte(`{"tools":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer flowGW.Close()
+	flowAddr := strings.TrimPrefix(flowGW.URL, "http://")
+	if err := (addresses{gateway: flowAddr, approval: "127.0.0.1:8095"}).runOpenCode(nil, &out); err != nil {
+		t.Fatalf("runOpenCode against Flow gateway failed: %v", err)
+	}
+	captured, err := os.ReadFile(envOut)
+	if err != nil {
+		t.Fatalf("read captured opencode env: %v", err)
+	}
+	adapterSecretBytes, err := os.ReadFile(filepath.Join(home, "adapter.secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiSecretBytes, err := os.ReadFile(filepath.Join(home, "host-ui.secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	envText := string(captured)
+	for _, secretVal := range []string{
+		orchVal,
+		workerVal,
+		"super-secret-approval-cccc3333",
+		"super-secret-backend-dddd4444",
+		"super-secret-gwapp-eeee5555",
+		strings.TrimSpace(string(adapterSecretBytes)),
+		strings.TrimSpace(string(uiSecretBytes)),
+	} {
+		if strings.Contains(envText, secretVal) {
+			t.Fatalf("OpenCode environment leaked secret value %q", secretVal)
+		}
+	}
+	for _, want := range []string{
+		"SCOPELOCK_HOME=" + home,
+		"SCOPELOCK_GATEWAY_URL=http://" + flowAddr,
+		"SCOPELOCK_APPROVAL_URL=http://127.0.0.1:8095",
+	} {
+		if !strings.Contains(envText, want) {
+			t.Fatalf("OpenCode environment missing %q", want)
+		}
 	}
 }
 
