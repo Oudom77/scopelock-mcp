@@ -126,7 +126,17 @@ def normalize_target(raw: str) -> str:
         net = ipaddress.ip_network(t, strict=False)
         return str(net)
     ip = ipaddress.ip_address(t)
-    return str(ip)
+    bits = 32 if isinstance(ip, ipaddress.IPv4Address) else 128
+    return f"{ip}/{bits}"
+
+
+def plain_target(raw: str) -> str:
+    t = raw.strip()
+    if t.endswith("/32") and ":" not in t:
+        return t[:-3]
+    if t.endswith("/128") and ":" in t:
+        return t[:-4]
+    return t
 
 
 def target_to_network(raw: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
@@ -171,7 +181,7 @@ def validate_against_ceiling(targets: list[str], ports: list[int], artifacts: li
 def describe_scope(targets: list[str], ports: list[int], artifacts: list[str], ttl_s: int | None = None) -> str:
     parts: list[str] = []
     if targets:
-        t_str = ", ".join(targets)
+        t_str = ", ".join(plain_target(t) for t in targets)
         if ports:
             p_str = ", ".join(str(p) for p in ports)
             parts.append(f"scan {t_str} ports {p_str}")
@@ -187,7 +197,7 @@ def describe_scope(targets: list[str], ports: list[int], artifacts: list[str], t
 
 def describe_call(tool: str, args: dict[str, Any]) -> str:
     if tool == "scan_tcp":
-        target = str(args.get("target", ""))
+        target = plain_target(str(args.get("target", "")))
         ports = args.get("ports") or []
         if isinstance(ports, int):
             ports = [ports]
@@ -304,7 +314,7 @@ class ScopeLockState:
             if g["status"] == "active" and now >= g["expires_at_ts"]:
                 g["status"] = "expired"
                 self._emit(
-                    "grant_expired",
+                    "expired",
                     g["context_id"],
                     f"Mission expired ({describe_scope(g['scope']['targets'], g['scope']['ports'], g['scope']['artifacts'])})",
                     session_id=g["owner_session_id"],
@@ -317,7 +327,7 @@ class ScopeLockState:
                 p["decided_at"] = utc_iso(now)
                 p["decision_reason"] = "proposal timed out"
                 self._emit(
-                    "proposal_expired",
+                    "expired",
                     p["context_id"],
                     f"Request expired: {p['summary']}",
                     session_id=p["session_id"],
@@ -387,6 +397,7 @@ class ScopeLockState:
                 self.contexts[context_id] = {
                     "context_id": context_id,
                     "paused": False,
+                    "revoked": False,
                     "root_session": sid,
                     "created_at": utc_iso(),
                 }
@@ -406,7 +417,7 @@ class ScopeLockState:
             self.by_host_session[host_session_id] = sid
             self.by_token_hash[tok_hash] = sid
             self._emit(
-                "session_registered",
+                "session",
                 context_id,
                 f"{'Helper' if role == 'worker' else 'Session'} joined: {default_title}",
                 session_id=sid,
@@ -443,7 +454,7 @@ class ScopeLockState:
                     if other["parent_session_id"] == cur and other["session_id"] not in to_close:
                         to_close.append(other["session_id"])
             self._emit(
-                "session_closed",
+                "closed",
                 sess["context_id"],
                 f"Session closed: {sess['title']}",
                 session_id=sess["session_id"],
@@ -536,7 +547,7 @@ class ScopeLockState:
     def _execute_tool_locked(self, sess: dict[str, Any], grant: dict[str, Any], tool: str, args: dict[str, Any]) -> dict[str, Any]:
         req_id = "req_" + secrets.token_hex(6)
         if tool == "scan_tcp":
-            target = normalize_target(str(args["target"]))
+            target = plain_target(normalize_target(str(args["target"])))
             raw_ports = args.get("ports") if args.get("ports") is not None else [args.get("port")]
             ports = sorted({int(p) for p in raw_ports})
             fixture = PORT_FIXTURES.get(target, {})
@@ -544,7 +555,7 @@ class ScopeLockState:
             payload = {"target": target, "results": results, "simulated": True}
             summary_lines = ", ".join(f"{r['port']}/{r['state']}" for r in results)
             self._emit(
-                "tool_executed",
+                "executed",
                 sess["context_id"],
                 f"Executed: scan {target} ({summary_lines})",
                 session_id=sess["session_id"],
@@ -560,7 +571,7 @@ class ScopeLockState:
             content = ARTIFACTS.get(art, f"(synthetic fixture for {art})")
             payload = {"artifact_id": art, "content": content, "synthetic": True}
             self._emit(
-                "tool_executed",
+                "executed",
                 sess["context_id"],
                 f"Executed: read artifact {art}",
                 session_id=sess["session_id"],
@@ -608,7 +619,7 @@ class ScopeLockState:
         }
         self.grants[gid] = child_grant
         self._emit(
-            "child_attenuated",
+            "delegated",
             child_sess["context_id"],
             f"Auto-narrowed helper scope: {describe_scope(req_targets, req_ports, req_artifacts)}",
             session_id=child_sess["session_id"],
@@ -690,9 +701,23 @@ class ScopeLockState:
                     "allowed": {"targets": [], "ports": [], "artifacts": []},
                 }
             ctx = self.contexts[sess["context_id"]]
+            if ctx.get("revoked"):
+                self._emit(
+                    "denied",
+                    sess["context_id"],
+                    f"Blocked (revoked): {describe_call(tool, args)}",
+                    session_id=sess["session_id"],
+                    detail={"reason": "revoked", "tool": tool},
+                )
+                return {
+                    "status": "denied",
+                    "reason": "revoked",
+                    "message": "Authorization has been revoked.",
+                    "allowed": {"targets": [], "ports": [], "artifacts": []},
+                }
             if ctx["paused"]:
                 self._emit(
-                    "call_denied",
+                    "denied",
                     sess["context_id"],
                     f"Blocked (paused): {describe_call(tool, args)}",
                     session_id=sess["session_id"],
@@ -734,7 +759,7 @@ class ScopeLockState:
             ceil_err = validate_against_ceiling(req_targets, req_ports, req_artifacts, 1800)
             if ceil_err:
                 self._emit(
-                    "call_denied",
+                    "denied",
                     sess["context_id"],
                     f"Blocked (outside ceiling): {describe_call(tool, args)}",
                     session_id=sess["session_id"],
@@ -833,7 +858,7 @@ class ScopeLockState:
                 }
                 self.proposals[pid] = prop
                 self._emit(
-                    "proposal_created",
+                    "pending",
                     sess["context_id"],
                     f"Approval requested: {describe_call(tool, args)}",
                     session_id=sess["session_id"],
@@ -931,7 +956,7 @@ class ScopeLockState:
                 prop["decided_at"] = utc_iso(now)
                 prop["decision_reason"] = reason or "Declined by operator."
                 self._emit(
-                    "proposal_denied",
+                    "declined",
                     prop["context_id"],
                     f"Declined: {describe_call(prop['tool'], prop['args'])}",
                     session_id=prop["session_id"],
@@ -1029,7 +1054,7 @@ class ScopeLockState:
 
             verb = "Expanded mission" if prop["kind"] == "expand" else "Approved"
             self._emit(
-                "proposal_approved",
+                "approved",
                 prop["context_id"],
                 f"{verb}: {describe_scope(targets, ports, artifacts, ttl_s)}",
                 session_id=prop["session_id"],
@@ -1044,23 +1069,26 @@ class ScopeLockState:
             self.cond.notify_all()
             return self._proposal_view_locked(prop), None
 
-    def cancel_proposal(self, pid: str) -> bool:
+    def cancel_proposal(self, pid: str, requester_session_id: str) -> tuple[bool, tuple[int, str, str] | None]:
         with self.lock:
             prop = self.proposals.get(pid)
-            if not prop or prop["status"] != "pending":
-                return False
+            if not prop or prop["session_id"] != requester_session_id:
+                return False, (404, "unknown_proposal", "Unknown proposal.")
+            # Cancelling a decided or already-cancelled proposal is a no-op {ok} per FLOW.md
+            if prop["status"] != "pending":
+                return True, None
             prop["status"] = "cancelled"
             prop["decided_at"] = utc_iso()
             prop["decision_reason"] = "Cancelled by user interrupt."
             self._emit(
-                "proposal_cancelled",
+                "cancelled",
                 prop["context_id"],
                 f"Cancelled: {describe_call(prop['tool'], prop['args'])}",
                 session_id=prop["session_id"],
                 detail={"proposal_id": pid},
             )
             self.cond.notify_all()
-            return True
+            return True, None
 
     def set_paused(self, context_id: str, paused: bool) -> tuple[bool, str | None]:
         with self.lock:
@@ -1069,7 +1097,7 @@ class ScopeLockState:
                 return False, f"unknown context {context_id}"
             ctx["paused"] = paused
             self._emit(
-                "context_paused" if paused else "context_resumed",
+                "paused" if paused else "resumed",
                 context_id,
                 "Mission paused by operator" if paused else "Mission resumed by operator",
                 session_id=ctx["root_session"],
@@ -1105,8 +1133,9 @@ class ScopeLockState:
                 ctx = self.contexts.get(cid)
                 if ctx:
                     ctx["paused"] = False
+                    ctx["revoked"] = True
                 self._emit(
-                    "mission_revoked",
+                    "revoked",
                     cid,
                     f"Mission revoked ({count} grant{'s' if count != 1 else ''} cancelled)",
                     session_id=ctx["root_session"] if ctx else None,
@@ -1261,7 +1290,7 @@ def make_adapter_handler(state: ScopeLockState):
                         n = 200
                     with state.lock:
                         items = list(state.events[-n:])
-                    send_json(200, items)
+                    send_json(200, {"events": items})
                     return
 
                 # SSE stream
@@ -1353,9 +1382,15 @@ def make_adapter_handler(state: ScopeLockState):
                 return
 
             if path.startswith("/adapter/v1/proposals/") and path.endswith("/cancel"):
+                sess = self._require_session(send_err)
+                if not sess:
+                    return
                 pid = path[len("/adapter/v1/proposals/"):-len("/cancel")].strip("/")
-                ok = state.cancel_proposal(pid)
-                send_json(200, {"ok": ok, "proposal_id": pid})
+                ok, err_tup = state.cancel_proposal(pid, requester_session_id=sess["session_id"])
+                if err_tup:
+                    send_err(*err_tup)
+                    return
+                send_json(200, {"ok": ok})
                 return
 
             if path in ("/adapter/v1/pause", "/adapter/v1/resume"):

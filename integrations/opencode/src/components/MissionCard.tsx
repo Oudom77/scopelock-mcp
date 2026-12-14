@@ -6,6 +6,7 @@ import {
   formatDurationLabel,
   formatProposalHeadline,
   formatScopePlain,
+  normalizeTargetPlain,
   remainingSecondsFromIso,
   scopeArtifacts,
   scopePorts,
@@ -13,7 +14,7 @@ import {
 } from "../format.ts"
 import type { DecisionPayload, ProposalView } from "../types.ts"
 
-const DURATION_OPTIONS = [
+const BASE_DURATION_OPTIONS = [
   { label: "5m", seconds: 300 },
   { label: "15m", seconds: 900 },
   { label: "30m", seconds: 1800 },
@@ -62,16 +63,24 @@ export function MissionCard(props: MissionCardProps) {
   const initialTargets = scopeTargets(p().proposed_scope)
   const initialPorts = scopePorts(p().proposed_scope)
   const initialArtifacts = scopeArtifacts(p().proposed_scope)
-  const initialTTL = p().proposed_scope?.ttl_seconds ?? 1800
+  const rawProposedTTL = p().proposed_scope?.ttl_seconds
+  const initialTTL = typeof rawProposedTTL === "number" && rawProposedTTL > 0 ? rawProposedTTL : 1800
+
+  // Ensure the proposed TTL always has an exact option so an untouched card never appears edited
+  const durationOptions = BASE_DURATION_OPTIONS.some((d) => d.seconds === initialTTL)
+    ? BASE_DURATION_OPTIONS
+    : [...BASE_DURATION_OPTIONS, { label: formatDurationLabel(initialTTL), seconds: initialTTL }].sort(
+        (a, b) => a.seconds - b.seconds,
+      )
   const initialDurationIdx = Math.max(
     0,
-    DURATION_OPTIONS.findIndex((d) => d.seconds >= initialTTL),
+    durationOptions.findIndex((d) => d.seconds === initialTTL),
   )
 
   const [targetsText, setTargetsText] = createSignal(initialTargets.join(", "))
   const [portsText, setPortsText] = createSignal(initialPorts.join(", "))
   const [artifactsText, setArtifactsText] = createSignal(initialArtifacts.join(", "))
-  const [durationIdx, setDurationIdx] = createSignal(initialDurationIdx === -1 ? 2 : initialDurationIdx)
+  const [durationIdx, setDurationIdx] = createSignal(initialDurationIdx)
   const [showDetails, setShowDetails] = createSignal(false)
   const [activeAction, setActiveAction] = createSignal<"approve" | "deny">("approve")
   const [focus, setFocus] = createSignal<FocusField>("actions")
@@ -104,13 +113,17 @@ export function MissionCard(props: MissionCardProps) {
   })
 
   const isEdited = createMemo(() => {
-    const curTargets = parseList(targetsText()).sort().join(",")
-    const origTargets = [...initialTargets].sort().join(",")
+    const curTargets = Array.from(new Set(parseList(targetsText()).map(normalizeTargetPlain).filter(Boolean)))
+      .sort()
+      .join(",")
+    const origTargets = Array.from(new Set(initialTargets.map(normalizeTargetPlain).filter(Boolean)))
+      .sort()
+      .join(",")
     const curPorts = parsePorts(portsText()).ports.join(",")
     const origPorts = [...initialPorts].sort((a, b) => a - b).join(",")
-    const curArts = parseList(artifactsText()).sort().join(",")
-    const origArts = [...initialArtifacts].sort().join(",")
-    const curTTL = DURATION_OPTIONS[durationIdx()]?.seconds ?? 1800
+    const curArts = Array.from(new Set(parseList(artifactsText()))).sort().join(",")
+    const origArts = Array.from(new Set(initialArtifacts)).sort().join(",")
+    const curTTL = durationOptions[durationIdx()]?.seconds ?? initialTTL
     return (
       curTargets !== origTargets ||
       curPorts !== origPorts ||
@@ -177,7 +190,7 @@ export function MissionCard(props: MissionCardProps) {
     if (busy()) return
     setErrorMsg(null)
 
-    const targets = showNetworkFields() ? parseList(targetsText()) : initialTargets
+    const targets = showNetworkFields() ? parseList(targetsText()).map(normalizeTargetPlain).filter(Boolean) : initialTargets
     const parsedPorts = showNetworkFields() ? parsePorts(portsText()) : { ports: initialPorts, error: null }
     if (parsedPorts.error) {
       setErrorMsg(parsedPorts.error)
@@ -185,7 +198,7 @@ export function MissionCard(props: MissionCardProps) {
       return
     }
     const artifacts = showArtifactField() ? parseList(artifactsText()) : initialArtifacts
-    const ttlSeconds = DURATION_OPTIONS[durationIdx()]?.seconds ?? 1800
+    const ttlSeconds = durationOptions[durationIdx()]?.seconds ?? initialTTL
 
     if (!((targets.length > 0 && parsedPorts.ports.length > 0) || artifacts.length > 0)) {
       setErrorMsg("At least one target+port or artifact is required to approve.")
@@ -196,13 +209,13 @@ export function MissionCard(props: MissionCardProps) {
     const payload: DecisionPayload = {
       proposal_id: p().proposal_id,
       approve: true,
-      ttl_seconds: ttlSeconds,
       ...(edited
         ? {
             use_edited_scope: true,
             targets,
             ports: parsedPorts.ports,
             artifact_ids: artifacts,
+            ttl_seconds: ttlSeconds,
           }
         : {}),
     }
@@ -344,7 +357,7 @@ export function MissionCard(props: MissionCardProps) {
         return
       }
       if (name === "right" || name === "l") {
-        setDurationIdx((i) => Math.min(DURATION_OPTIONS.length - 1, i + 1))
+        setDurationIdx((i) => Math.min(durationOptions.length - 1, i + 1))
         return
       }
     }
@@ -363,10 +376,10 @@ export function MissionCard(props: MissionCardProps) {
       }
     }
 
-    // Quick duration selection with 1-4 when not typing in a text field
-    if (["1", "2", "3", "4"].includes(name)) {
+    // Quick duration selection with 1-5 when not typing in a text field
+    if (["1", "2", "3", "4", "5"].includes(name)) {
       const idx = Number.parseInt(name, 10) - 1
-      if (idx >= 0 && idx < DURATION_OPTIONS.length) {
+      if (idx >= 0 && idx < durationOptions.length) {
         setDurationIdx(idx)
       }
     }
@@ -538,7 +551,7 @@ export function MissionCard(props: MissionCardProps) {
             {focus() === "duration" ? "▸ Duration:" : "  Duration:"}
           </text>
           <box flexDirection="row" gap={1}>
-            <For each={DURATION_OPTIONS}>
+            <For each={durationOptions}>
               {(opt, idx) => {
                 const selected = () => durationIdx() === idx()
                 return (
@@ -597,7 +610,7 @@ export function MissionCard(props: MissionCardProps) {
               <text fg={colors().muted}>{`Tool:         ${p().tool}`}</text>
             </Show>
             <text fg={colors().muted}>
-              {`Duration:     ${formatDurationLabel(DURATION_OPTIONS[durationIdx()]?.seconds ?? 1800)} · Edited scope: ${isEdited() ? "yes" : "no"}`}
+              {`Duration:     ${formatDurationLabel(durationOptions[durationIdx()]?.seconds ?? initialTTL)} · Edited scope: ${isEdited() ? "yes" : "no"}`}
             </text>
           </box>
         </Show>

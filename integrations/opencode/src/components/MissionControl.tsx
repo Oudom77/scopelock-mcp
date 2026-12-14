@@ -4,6 +4,7 @@ import {
   formatCountdown,
   formatScopePlain,
   formatTimeShort,
+  getContextMissionState,
   remainingSecondsFromIso,
 } from "../format.ts"
 import type { ContextState, GrantView, ProposalView, SessionView, TimelineEvent } from "../types.ts"
@@ -27,18 +28,44 @@ export interface MissionControlProps {
 
 function eventIcon(kind: string): { glyph: string; tone: "success" | "warning" | "error" | "info" | "muted" } {
   switch (kind) {
+    case "approved":
     case "proposal_approved":
       return { glyph: "✓", tone: "success" }
+    case "executed":
     case "tool_executed":
       return { glyph: "⚡", tone: "info" }
+    case "pending":
     case "proposal_created":
       return { glyph: "🛡", tone: "warning" }
+    case "delegated":
+    case "attenuated":
     case "child_attenuated":
       return { glyph: "↳", tone: "info" }
+    case "superseded":
+      return { glyph: "↻", tone: "info" }
+    case "paused":
     case "context_paused":
       return { glyph: "⏸", tone: "warning" }
+    case "resumed":
     case "context_resumed":
       return { glyph: "▶", tone: "success" }
+    case "session":
+    case "registered":
+    case "session_registered":
+      return { glyph: "●", tone: "info" }
+    case "closed":
+    case "session_closed":
+      return { glyph: "○", tone: "muted" }
+    case "denied":
+    case "declined":
+    case "revoked":
+    case "expired":
+    case "cancelled":
+    case "outside_ceiling":
+    case "outside_scope":
+    case "approval_unavailable":
+    case "invalid_grant":
+    case "revocation_unavailable":
     case "proposal_denied":
     case "proposal_cancelled":
     case "call_denied":
@@ -48,6 +75,10 @@ function eventIcon(kind: string): { glyph: string; tone: "success" | "warning" |
     default:
       return { glyph: "·", tone: "muted" }
   }
+}
+
+function cleanEventSummary(summary: string): string {
+  return String(summary ?? "").replace(/\b(\d{1,3}(?:\.\d{1,3}){3})\/32\b/g, "$1")
 }
 
 interface TreeNode {
@@ -147,13 +178,9 @@ export function MissionControl(props: MissionControlProps) {
     return list[Math.max(0, i)]
   })
 
-  const activeRootGrant = createMemo<GrantView | undefined>(() => {
-    const ctx = selectedContext()
-    if (!ctx) return undefined
-    return ctx.grants.find(
-      (g) => g.owner_session_id === ctx.root_session && g.status === "active",
-    )
-  })
+  const missionState = createMemo(() => getContextMissionState(selectedContext()))
+
+  const activeRootGrant = createMemo<GrantView | undefined>(() => missionState().activeRootGrant)
 
   const rootRemaining = createMemo(() => {
     nowTick()
@@ -185,15 +212,17 @@ export function MissionControl(props: MissionControlProps) {
   const missionStatusBadge = createMemo(() => {
     const ctx = selectedContext()
     if (!ctx) return { label: "○ NO SESSION", color: colors().muted }
+    if (missionState().isRevoked) return { label: "✗ REVOKED", color: colors().error }
     if (ctx.paused) return { label: "⏸ PAUSED", color: colors().warning }
     if (ctx.pending.length > 0) return { label: `⏳ PENDING (${ctx.pending.length})`, color: colors().warning }
     if (activeRootGrant()) return { label: `● ACTIVE · ${formatCountdown(rootRemaining())}`, color: colors().success }
+    if (missionState().isExpired) return { label: "○ EXPIRED", color: colors().muted }
     return { label: "○ NO MISSION", color: colors().muted }
   })
 
   async function togglePause() {
     const ctx = selectedContext()
-    if (!ctx || actionBusy()) return
+    if (!ctx || actionBusy() || missionState().isRevoked) return
     setActionBusy(true)
     try {
       if (ctx.paused) {
@@ -208,7 +237,7 @@ export function MissionControl(props: MissionControlProps) {
 
   async function doRevoke() {
     const ctx = selectedContext()
-    if (!ctx || actionBusy()) return
+    if (!ctx || actionBusy() || missionState().isRevoked) return
     setConfirmRevoke(false)
     setActionBusy(true)
     try {
@@ -258,12 +287,14 @@ export function MissionControl(props: MissionControlProps) {
       return
     }
     if (name === "p") {
-      void togglePause()
+      if (!missionState().isRevoked) {
+        void togglePause()
+      }
       return
     }
     if (name === "r") {
       const ctx = selectedContext()
-      if (ctx && (activeRootGrant() || ctx.pending.length > 0)) {
+      if (ctx && !missionState().isRevoked && (activeRootGrant() || ctx.pending.length > 0)) {
         setConfirmRevoke(true)
       }
       return
@@ -378,7 +409,15 @@ export function MissionControl(props: MissionControlProps) {
               backgroundColor={colors().bgRaised}
               border
               borderStyle="rounded"
-              borderColor={ctx().paused ? colors().warning : activeRootGrant() ? colors().success : colors().border}
+              borderColor={
+                missionState().isRevoked
+                  ? colors().error
+                  : ctx().paused
+                    ? colors().warning
+                    : activeRootGrant()
+                      ? colors().success
+                      : colors().border
+              }
             >
               <box flexDirection="row" justifyContent="space-between" alignItems="center">
                 <text fg={missionStatusBadge().color} attributes={BOLD}>
@@ -391,10 +430,12 @@ export function MissionControl(props: MissionControlProps) {
                 </Show>
               </box>
 
-              <text fg={colors().text}>
-                {activeRootGrant()
-                  ? `Allowed scope: ${formatScopePlain(activeRootGrant()!.scope)}`
-                  : "Allowed scope: none (agent will ask before using protected tools)"}
+              <text fg={missionState().isRevoked ? colors().error : colors().text}>
+                {missionState().isRevoked
+                  ? "Revoked. Start a new OpenCode session to begin a new mission."
+                  : activeRootGrant()
+                    ? `Allowed scope: ${formatScopePlain(activeRootGrant()!.scope)}`
+                    : "Allowed scope: none (agent will ask before using protected tools)"}
               </text>
 
               <Show when={ctx().pending.length > 0}>
@@ -443,17 +484,19 @@ export function MissionControl(props: MissionControlProps) {
                 }
               >
                 <box flexDirection="row" gap={2} paddingTop={1}>
-                  <box
-                    paddingLeft={1}
-                    paddingRight={1}
-                    backgroundColor={ctx().paused ? colors().accentBg : colors().bgHigh}
-                    onMouseUp={() => void togglePause()}
-                  >
-                    <text fg={ctx().paused ? colors().accentFg : colors().warning} attributes={BOLD}>
-                      {ctx().paused ? "[p] Resume" : "[p] Pause"}
-                    </text>
-                  </box>
-                  <Show when={activeRootGrant() || ctx().pending.length > 0}>
+                  <Show when={!missionState().isRevoked}>
+                    <box
+                      paddingLeft={1}
+                      paddingRight={1}
+                      backgroundColor={ctx().paused ? colors().accentBg : colors().bgHigh}
+                      onMouseUp={() => void togglePause()}
+                    >
+                      <text fg={ctx().paused ? colors().accentFg : colors().warning} attributes={BOLD}>
+                        {ctx().paused ? "[p] Resume" : "[p] Pause"}
+                      </text>
+                    </box>
+                  </Show>
+                  <Show when={!missionState().isRevoked && (activeRootGrant() || ctx().pending.length > 0)}>
                     <box
                       paddingLeft={1}
                       paddingRight={1}
@@ -591,7 +634,7 @@ export function MissionControl(props: MissionControlProps) {
                     <text fg={iconColor} width={2} attributes={BOLD}>
                       {icon.glyph}
                     </text>
-                    <text fg={colors().text}>{ev.summary}</text>
+                    <text fg={colors().text}>{cleanEventSummary(ev.summary)}</text>
                   </box>
                 )
               }}

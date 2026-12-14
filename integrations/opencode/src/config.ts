@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import type { ScopeLockPluginConfig } from "./types.ts"
 
 const SRC_DIR = dirname(fileURLToPath(import.meta.url))
-const DEFAULT_FAKE_SCRIPT = resolve(SRC_DIR, "../dev/fake_scopelock.py")
+const DEV_FAKE_SCRIPT = resolve(SRC_DIR, "../dev/fake_scopelock.py")
 
 function parsePort(urlStr: string, fallback: number): number {
   try {
@@ -29,6 +29,11 @@ function parseCommand(raw: unknown): string[] | null {
     return raw.trim().split(/\s+/)
   }
   return null
+}
+
+function parsePositiveInt(raw: unknown, fallback: number): number {
+  const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number.parseInt(raw, 10) : Number.NaN
+  return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
 export function loadConfig(options?: Record<string, unknown>): ScopeLockPluginConfig {
@@ -64,23 +69,40 @@ export function loadConfig(options?: Record<string, unknown>): ScopeLockPluginCo
       ? opts.nativeApprovals
       : process.env.SCOPELOCK_NATIVE_APPROVALS !== "0" && process.env.SCOPELOCK_NATIVE_APPROVALS !== "false"
 
+  // Autostart NEVER defaults to the dev fake. It only runs an explicit
+  // SCOPELOCK_START_CMD / options.startCommand, or the dev fake when explicitly
+  // opted in via SCOPELOCK_DEV_FAKE=1 (or options.devFake: true).
+  const devFake =
+    typeof opts.devFake === "boolean"
+      ? opts.devFake
+      : process.env.SCOPELOCK_DEV_FAKE === "1" || process.env.SCOPELOCK_DEV_FAKE === "true"
+
   const customCmd = parseCommand(opts.startCommand) ?? parseCommand(process.env.SCOPELOCK_START_CMD)
-  const startCommand = customCmd ?? [
-    "python3",
-    "-I",
-    DEFAULT_FAKE_SCRIPT,
-    "--home",
-    home,
-    "--adapter-port",
-    String(adapterPort),
-    "--approval-port",
-    String(approvalPort),
-  ]
+  const startCommand =
+    customCmd ??
+    (devFake
+      ? [
+          "python3",
+          "-I",
+          DEV_FAKE_SCRIPT,
+          "--home",
+          home,
+          "--adapter-port",
+          String(adapterPort),
+          "--approval-port",
+          String(approvalPort),
+        ]
+      : [])
 
   const auditLogPath =
     (typeof opts.auditLog === "string" && opts.auditLog.trim()) ||
     process.env.SCOPELOCK_PLUGIN_AUDIT_LOG?.trim() ||
     ""
+
+  const maxWaitSeconds = parsePositiveInt(
+    opts.maxWaitSeconds ?? process.env.SCOPELOCK_MAX_WAIT_S,
+    15 * 60,
+  )
 
   return {
     home,
@@ -92,6 +114,7 @@ export function loadConfig(options?: Record<string, unknown>): ScopeLockPluginCo
     nativeApprovals,
     startCommand,
     auditLogPath,
+    maxWaitMs: maxWaitSeconds * 1000,
   }
 }
 

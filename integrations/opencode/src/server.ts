@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin"
 import { appendFileSync } from "node:fs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { loadConfig, readAdapterSecret } from "./config.ts"
-import { formatModelDenial } from "./format.ts"
+import { formatModelDenial, redactIdentifiers } from "./format.ts"
 import { checkBuiltinToolGuard } from "./guard.ts"
 import type {
   AdapterCallResponse,
@@ -21,6 +21,15 @@ interface RegisteredSession {
   title: string
 }
 
+class SessionMetaError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "SessionMetaError"
+  }
+}
+
+const POLL_FLOOR_MS = 500
+
 function makeAudit(cfg: ScopeLockPluginConfig) {
   return (entry: Record<string, unknown>) => {
     if (!cfg.auditLogPath) return
@@ -28,6 +37,21 @@ function makeAudit(cfg: ScopeLockPluginConfig) {
       appendFileSync(cfg.auditLogPath, JSON.stringify({ t: Date.now() / 1000, ...entry }) + "\n")
     } catch {}
   }
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
 }
 
 async function isAdapterReachable(cfg: ScopeLockPluginConfig): Promise<boolean> {
@@ -51,8 +75,11 @@ async function ensureServiceStarted(
     audit({ kind: "service_not_running_autostart_off", adapter_url: cfg.adapterUrl })
     return undefined
   }
+  if (cfg.startCommand.length === 0) {
+    audit({ kind: "service_autostart_skipped_no_command", adapter_url: cfg.adapterUrl })
+    return undefined
+  }
   const [cmd, ...args] = cfg.startCommand
-  if (!cmd) return undefined
 
   const child = spawn(cmd, args, {
     stdio: "ignore",
@@ -126,7 +153,7 @@ export default Plugin.define({
     const cfg = loadConfig(ctx.options)
     const audit = makeAudit(cfg)
 
-    // Start ScopeLock services only if configured and not already running
+    // Start ScopeLock services only if autostart is enabled AND an explicit command was configured
     const ownedChild = await ensureServiceStarted(cfg, audit)
     const stopOwnedService = () => {
       if (ownedChild && !ownedChild.killed) {
@@ -141,6 +168,14 @@ export default Plugin.define({
     const sessions = new Map<string, RegisteredSession>()
     const sessionIntents = new Map<string, string>()
     const registering = new Map<string, Promise<RegisteredSession>>()
+
+    function knownSecrets(sessionToken?: string): string[] {
+      const list: string[] = []
+      const adapterSecret = readAdapterSecret(cfg.home)
+      if (adapterSecret) list.push(adapterSecret)
+      if (sessionToken) list.push(sessionToken)
+      return list
+    }
 
     function adapterHeaders(extra?: Record<string, string>): Record<string, string> {
       const secret = readAdapterSecret(cfg.home)
@@ -171,92 +206,141 @@ export default Plugin.define({
       })
     }
 
+    // Fail closed if OpenCode session metadata cannot be loaded — never silently register as root.
     async function getOpenCodeSessionMeta(hostSessionId: string): Promise<{ parentID: string | null; title: string }> {
+      let sess: any
       try {
-        const sess = await ctx.session.get({ sessionID: hostSessionId })
-        const data = sess?.data ?? sess ?? {}
-        const parentID = typeof data.parentID === "string" && data.parentID ? data.parentID : null
-        const title =
-          (typeof data.title === "string" && data.title.trim()) ||
-          (parentID ? "Helper Agent" : "Main Agent")
-        return { parentID, title }
-      } catch {
-        return { parentID: null, title: "Main Agent" }
+        sess = await ctx.session.get({ sessionID: hostSessionId })
+      } catch (err: any) {
+        audit({
+          kind: "session_meta_failed",
+          host_session_id: hostSessionId,
+          error: String(err?.message || err),
+        })
+        throw new SessionMetaError(`Failed to inspect session metadata: ${String(err?.message || err)}`)
       }
+      const data = sess?.data ?? sess
+      if (!data || typeof data !== "object") {
+        audit({ kind: "session_meta_missing", host_session_id: hostSessionId })
+        throw new SessionMetaError("Session metadata unavailable")
+      }
+      const parentID = typeof data.parentID === "string" && data.parentID ? data.parentID : null
+      const title =
+        (typeof data.title === "string" && data.title.trim()) ||
+        (parentID ? "Helper Agent" : "Main Agent")
+      return { parentID, title }
     }
 
+    /**
+     * Serializes both initial registration and forced 401 re-registration through
+     * the `registering` map so concurrent 401s on the same session share one rotation.
+     */
     async function ensureSessionRegistered(
       hostSessionId: string,
-      forceRefresh = false,
+      failedToken?: string,
     ): Promise<RegisteredSession> {
-      if (!forceRefresh) {
+      while (true) {
+        const inFlight = registering.get(hostSessionId)
+        if (inFlight) {
+          const settled = await inFlight
+          if (!failedToken || settled.sessionToken !== failedToken) {
+            return settled
+          }
+          // Another call already finished rotating, yet it produced the failed token; loop to rotate once.
+        }
+
         const existing = sessions.get(hostSessionId)
-        if (existing) return existing
-      }
-      const inFlight = registering.get(hostSessionId)
-      if (inFlight && !forceRefresh) return inFlight
-
-      const promise = (async () => {
-        const meta = await getOpenCodeSessionMeta(hostSessionId)
-        // Parent MUST be registered before child (FLOW.md contract)
-        if (meta.parentID) {
-          await ensureSessionRegistered(meta.parentID, false)
+        if (existing && (!failedToken || existing.sessionToken !== failedToken)) {
+          return existing
         }
 
-        const body: Record<string, unknown> = {
-          host: "opencode",
-          host_session_id: hostSessionId,
-          title: meta.title,
-        }
-        if (meta.parentID) {
-          body.parent_host_session_id = meta.parentID
-        }
+        const promise = (async () => {
+          const meta = await getOpenCodeSessionMeta(hostSessionId)
+          // Parent MUST be registered before child (FLOW.md contract)
+          if (meta.parentID) {
+            await ensureSessionRegistered(meta.parentID)
+          }
 
-        const resp = await adapterFetch("/adapter/v1/sessions", {
-          method: "POST",
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(5000),
-        })
-        if (!resp.ok) {
-          const text = await resp.text().catch(() => "")
-          throw new Error(`ScopeLock session registration failed (${resp.status}): ${text}`)
-        }
-        const data = (await resp.json()) as SessionRegisterResponse
-        const record: RegisteredSession = {
-          hostSessionId,
-          parentHostSessionId: meta.parentID,
-          sessionId: data.session_id,
-          sessionToken: data.session_token,
-          contextId: data.context_id,
-          role: data.role,
-          title: meta.title,
-        }
-        sessions.set(hostSessionId, record)
-        audit({
-          kind: "session_registered",
-          host_session_id: hostSessionId,
-          parent_host_session_id: meta.parentID,
-          role: data.role,
-        })
-        return record
-      })()
+          const body: Record<string, unknown> = {
+            host: "opencode",
+            host_session_id: hostSessionId,
+            title: meta.title,
+          }
+          if (meta.parentID) {
+            body.parent_host_session_id = meta.parentID
+          }
 
-      registering.set(hostSessionId, promise)
-      try {
-        return await promise
-      } finally {
-        registering.delete(hostSessionId)
+          const resp = await adapterFetch("/adapter/v1/sessions", {
+            method: "POST",
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(5000),
+          })
+          if (!resp.ok) {
+            const text = await resp.text().catch(() => "")
+            throw new Error(`ScopeLock session registration failed (${resp.status}): ${text}`)
+          }
+          const data = (await resp.json()) as SessionRegisterResponse
+          const record: RegisteredSession = {
+            hostSessionId,
+            parentHostSessionId: meta.parentID,
+            sessionId: data.session_id,
+            sessionToken: data.session_token,
+            contextId: data.context_id,
+            role: data.role,
+            title: meta.title,
+          }
+          sessions.set(hostSessionId, record)
+          audit({
+            kind: "session_registered",
+            host_session_id: hostSessionId,
+            parent_host_session_id: meta.parentID,
+            role: data.role,
+          })
+          return record
+        })()
+
+        registering.set(hostSessionId, promise)
+        try {
+          return await promise
+        } finally {
+          if (registering.get(hostSessionId) === promise) {
+            registering.delete(hostSessionId)
+          }
+        }
       }
     }
 
-    async function cancelPendingProposal(proposalId: string): Promise<void> {
+    async function cancelPendingProposal(
+      proposalId: string,
+      sessionToken: string,
+      toolName: string,
+    ): Promise<void> {
       try {
-        await adapterFetch(`/adapter/v1/proposals/${encodeURIComponent(proposalId)}/cancel`, {
+        const resp = await adapterFetch(`/adapter/v1/proposals/${encodeURIComponent(proposalId)}/cancel`, {
           method: "POST",
+          sessionToken,
           body: JSON.stringify({}),
-          signal: AbortSignal.timeout(2500),
+          signal: AbortSignal.timeout(3000),
         })
-      } catch {}
+        if (!resp.ok) {
+          const detail = await resp.text().catch(() => "")
+          audit({
+            kind: "proposal_cancel_failed",
+            tool: toolName,
+            status: resp.status,
+            detail: detail.slice(0, 200),
+          })
+        } else {
+          audit({ kind: "proposal_cancelled", tool: toolName })
+        }
+      } catch (err: any) {
+        audit({
+          kind: "proposal_cancel_failed",
+          tool: toolName,
+          status: null,
+          detail: String(err?.message || err).slice(0, 200),
+        })
+      }
     }
 
     async function executeProtectedTool(
@@ -269,8 +353,8 @@ export default Plugin.define({
         throw new Error(
           formatModelDenial({
             tool: toolName,
-            reason: "session_missing",
-            message: "Unable to verify caller session identity.",
+            reason: "session_unavailable",
+            extraSecrets: knownSecrets(),
           }),
         )
       }
@@ -283,11 +367,13 @@ export default Plugin.define({
       let reg: RegisteredSession
       try {
         reg = await ensureSessionRegistered(hostSessionId)
-      } catch {
+      } catch (err: any) {
+        const reason = err instanceof SessionMetaError ? "session_unavailable" : "adapter_unreachable"
         throw new Error(
           formatModelDenial({
             tool: toolName,
-            reason: "adapter_unreachable",
+            reason,
+            extraSecrets: knownSecrets(),
           }),
         )
       }
@@ -309,8 +395,7 @@ export default Plugin.define({
         if (cancelled) return
         cancelled = true
         if (proposalId) {
-          audit({ kind: "proposal_cancel_sent", tool: toolName })
-          await cancelPendingProposal(proposalId)
+          await cancelPendingProposal(proposalId, reg.sessionToken, toolName)
         }
         try {
           await ctx.storage.remove(storageKey)
@@ -324,23 +409,37 @@ export default Plugin.define({
       signal?.addEventListener("abort", onAbort, { once: true })
 
       let retriedAuth = false
+      let retriedStaleProposal = false
+      const waitStartedAt = Date.now()
+
       try {
         while (true) {
+          const secrets = knownSecrets(reg.sessionToken)
+
           if (signal?.aborted) {
             await cancelActive()
-            throw new Error(formatModelDenial({ tool: toolName, reason: "cancelled" }))
+            throw new Error(formatModelDenial({ tool: toolName, reason: "cancelled", extraSecrets: secrets }))
           }
+
+          if (Date.now() - waitStartedAt >= cfg.maxWaitMs) {
+            await cancelActive()
+            audit({ kind: "poll_wait_cap_reached", tool: toolName, host_session_id: hostSessionId })
+            throw new Error(formatModelDenial({ tool: toolName, reason: "expired", extraSecrets: secrets }))
+          }
+
+          const usedProposalId = proposalId
+          const waitS = usedProposalId ? 25 : 0
+          const iterStart = Date.now()
 
           let resp: Response
           try {
-            const waitS = proposalId ? 25 : 0
             const payload: Record<string, unknown> = {
               tool: toolName,
               args: cleanArgs,
               wait_s: waitS,
             }
             if (intent) payload.intent = intent
-            if (proposalId) payload.proposal_id = proposalId
+            if (usedProposalId) payload.proposal_id = usedProposalId
 
             resp = await adapterFetch("/adapter/v1/call", {
               method: "POST",
@@ -351,30 +450,42 @@ export default Plugin.define({
           } catch (err: any) {
             if (signal?.aborted || err?.name === "AbortError") {
               await cancelActive()
-              throw new Error(formatModelDenial({ tool: toolName, reason: "cancelled" }))
+              throw new Error(formatModelDenial({ tool: toolName, reason: "cancelled", extraSecrets: secrets }))
             }
-            throw new Error(formatModelDenial({ tool: toolName, reason: "adapter_unreachable" }))
+            throw new Error(formatModelDenial({ tool: toolName, reason: "adapter_unreachable", extraSecrets: secrets }))
           }
 
-          // If session token rotated (e.g. plugin/adapter restart), re-register once and retry
+          // If session token rotated (e.g. plugin/adapter restart), serialize re-register once and retry
           if (resp.status === 401 && !retriedAuth) {
             retriedAuth = true
             try {
-              reg = await ensureSessionRegistered(hostSessionId, true)
+              reg = await ensureSessionRegistered(hostSessionId, reg.sessionToken)
               continue
-            } catch {
-              throw new Error(formatModelDenial({ tool: toolName, reason: "adapter_unreachable" }))
+            } catch (err: any) {
+              const reason = err instanceof SessionMetaError ? "session_unavailable" : "adapter_unreachable"
+              throw new Error(formatModelDenial({ tool: toolName, reason, extraSecrets: secrets }))
             }
           }
 
+          // Clear stale stored proposal_id on any non-OK response (e.g. 404 unknown_proposal / 400 after restart) and retry once
+          if (!resp.ok && usedProposalId && !retriedStaleProposal) {
+            retriedStaleProposal = true
+            proposalId = undefined
+            try {
+              await ctx.storage.remove(storageKey)
+            } catch {}
+            audit({
+              kind: "stale_proposal_cleared",
+              tool: toolName,
+              status: resp.status,
+              host_session_id: hostSessionId,
+            })
+            continue
+          }
+
           if (!resp.ok) {
-            throw new Error(
-              formatModelDenial({
-                tool: toolName,
-                reason: "adapter_error",
-                message: `ScopeLock gateway rejected the request (HTTP ${resp.status}).`,
-              }),
-            )
+            const reason = resp.status === 400 ? "invalid_call" : "adapter_error"
+            throw new Error(formatModelDenial({ tool: toolName, reason, extraSecrets: secrets }))
           }
 
           const result = (await resp.json()) as AdapterCallResponse
@@ -383,8 +494,14 @@ export default Plugin.define({
             try {
               await ctx.storage.remove(storageKey)
             } catch {}
+            const rawText = formatMcpResultContent(result.result)
+            const safeText = redactIdentifiers(rawText, secrets)
+            if (result.result?.isError === true) {
+              audit({ kind: "tool_result_error", tool: toolName, host_session_id: hostSessionId })
+              throw new Error(safeText || "Protected tool returned an error.")
+            }
             audit({ kind: "tool_ok", tool: toolName, host_session_id: hostSessionId })
-            return { content: formatMcpResultContent(result.result) }
+            return { content: safeText }
           }
 
           if (result.status === "needs_approval") {
@@ -398,11 +515,33 @@ export default Plugin.define({
                 })
               } catch {}
             }
-            // Continue long-polling until human decides or execCtx.signal aborts
+            // Floor delay (~500ms) if a long-poll returns early, to avoid tight spin loops
+            if (waitS > 0) {
+              const elapsed = Date.now() - iterStart
+              if (elapsed < POLL_FLOOR_MS) {
+                await abortableSleep(POLL_FLOOR_MS - elapsed, signal)
+              }
+            }
             continue
           }
 
           if (result.status === "denied") {
+            // If a stored proposal_id caused invalid_proposal (e.g. gateway restart/mismatch), clear and retry once
+            if (result.reason === "invalid_proposal" && usedProposalId && !retriedStaleProposal) {
+              retriedStaleProposal = true
+              proposalId = undefined
+              try {
+                await ctx.storage.remove(storageKey)
+              } catch {}
+              audit({
+                kind: "stale_proposal_cleared",
+                tool: toolName,
+                reason: "invalid_proposal",
+                host_session_id: hostSessionId,
+              })
+              continue
+            }
+
             try {
               await ctx.storage.remove(storageKey)
             } catch {}
@@ -413,11 +552,12 @@ export default Plugin.define({
                 reason: result.reason || "declined",
                 message: result.message,
                 allowed: result.allowed,
+                extraSecrets: secrets,
               }),
             )
           }
 
-          throw new Error(formatModelDenial({ tool: toolName, reason: "unknown_response" }))
+          throw new Error(formatModelDenial({ tool: toolName, reason: "adapter_error", extraSecrets: secrets }))
         }
       } finally {
         signal?.removeEventListener("abort", onAbort)
@@ -499,7 +639,13 @@ export default Plugin.define({
         }
         try {
           await ensureSessionRegistered(sid)
-        } catch {}
+        } catch (err: any) {
+          audit({
+            kind: "prompt_register_failed",
+            host_session_id: sid,
+            error: String(err?.message || err),
+          })
+        }
       }
       if (registeredToolNames.size === 0) {
         await syncProtectedTools()
@@ -563,7 +709,7 @@ export default Plugin.define({
           formatModelDenial({
             tool: toolName,
             reason: "builtin_guarded",
-            message: check.detail,
+            extraSecrets: knownSecrets(),
           }),
         )
       }

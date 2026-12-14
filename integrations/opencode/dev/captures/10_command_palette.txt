@@ -1,9 +1,9 @@
    [mock-a] user messages: 1; to +
-     ✓ scopelock_scan_tcp [target=10.0.0.5]                                                       ┃                  ┃
-                                                                                                  ┃  ScopeLock    x  ┃
-     mock-a tool result: {"target": "10.0.0.5", "results": {"port": 8080, "state": "open"}, "simul┃                  ┃
-                                                                                                  ┃  Mission paused  ┃
-     Build · Mock A · 802ms · 1120.0 tok/s                                                        ┃                  ┃
+     ✓ scopelock_scan_tcp [target=10.0.0.5]
+
+     mock-a tool result: {"target": "10.0.0.5", "results": {"port": 8080, "state": "open"}, "simulated": true}
+
+     Build · Mock A · 784ms · 1076.9 tok/s
 
   ┃
   ┃  CALL_TOOL read_lab_artifact {"artifact_id":"web-access-01"}
@@ -15,7 +15,7 @@
      ",\"reason\":\"declined\"                                                            lowed\":{\"targets\":\"10.0.
      0.5\",\"ports\":22,80,443    ScopeLock: Mission Control View ac ScopeLock · alt+m
 
-     Build · Mock A · 664ms ·
+     Build · Mock A · 633ms ·
 
   ┃
   ┃  CALL_TOOL scan_tcp {"target":"10.0.0.5","ports":[22]}
@@ -27,12 +27,12 @@
      "reason\":\"paused\",\"status\":\"The human operator has paused this mission.\",\"allowed\":{\"targets\":\"10.0.
      0.5\",\"ports\":22,80,443,8080,\"artifacts\":[]}}"},"content":[]}
 
-     Build · Mock A · 69ms · 2085.7 tok/s
+     Build · Mock A · 63ms · 2281.3 tok/s
 
   ┃
   ┃
   ┃
   ┃  Build · Mock A Mock LLM
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  …/scopelock-mcp…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · PAUSED  5.9K (3%)  ctrl+p commands
+  …/scopelock-mcp…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · PAUSED  6.1K (3%)  ctrl+p commands
 

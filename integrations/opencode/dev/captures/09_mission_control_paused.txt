@@ -1,8 +1,8 @@
    [mock-a] user messages: 1; to +
-  ┃                                                                                               ┃                  ┃
-                                                                                                  ┃  ScopeLock    x  ┃
-     ✓ scopelock_scan_tcp [target=10.0.0.5]                                                       ┃                  ┃
-                                                                                                  ┃  Mission paused  ┃
+  ┃                                                                          ┃                                       ┃
+                                                                             ┃  ScopeLock                         x  ┃
+     ✓ scopelock_scan_tcp [target=10.0.0.5]                                  ┃                                       ┃
+                                                                             ┃  Mission expanded (new grant issued)  ┃
      mock-a tool                                                                                                     ┃
 
      Build · Moc  🛡 ScopeLock Mission Control  ● connected                                 [Esc] Close
@@ -22,17 +22,17 @@
   ┃
                   ACTIVITY TIMELINE                                             1-6 of 14 (↑/↓ scroll)
      ✗ scopelock  ╭──────────────────────────────────────────────────────────────────────────────────╮
-                  │ 23:40:10  ⏸  Mission paused by operator                                          │
-     mock-a tool  │ 23:40:08  ⚡ Executed: scan 10.0.0.5 (22/open)                                   │  _lab_artifact\
-     ",\"reason\  │ 23:40:08  ↳  Auto-narrowed helper scope: scan 10.0.0.5 ports 22                  │  gets\":\"10.0.
-     0.5\",\"por  │ 23:40:08  ·  Helper joined: Port Check Helper                                    │
-                  │ 23:40:08  ✗  Declined: read artifact web-access-01                               │
-     Build · Moc  │ 23:40:07  🛡  Approval requested: read artifact web-access-01                     │
+                  │ 00:56:51  ⏸  Mission paused by operator                                          │
+     mock-a tool  │ 00:56:50  ⚡ Executed: scan 10.0.0.5 (22/open)                                   │  _lab_artifact\
+     ",\"reason\  │ 00:56:50  ↳  Auto-narrowed helper scope: scan 10.0.0.5 ports 22                  │  gets\":\"10.0.
+     0.5\",\"por  │ 00:56:50  ●  Helper joined: Port Check Helper                                    │
+                  │ 00:56:49  ✗  Declined: read artifact web-access-01                               │
+     Build · Moc  │ 00:56:49  🛡  Approval requested: read artifact web-access-01                     │
                   ╰──────────────────────────────────────────────────────────────────────────────────╯
   ┃
   ┃               p pause/resume · r revoke · d details · j/k scroll · Esc close    Alt+M / /scopelock
   ┃
   ┃  Build · Mock A Mock LLM
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  …/scopelock-mcp…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · PAUSED  5.7K (3%)  ctrl+p commands
+  …/scopelock-mcp…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · PAUSED  6.0K (3%)  ctrl+p commands
 

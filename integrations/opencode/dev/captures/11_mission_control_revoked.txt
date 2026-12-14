@@ -1,17 +1,17 @@
    [mock-a] user messages: 1; to +
-     ✓ scopelock_scan_tcp [target=10.0.0.5]                                                      ┃                   ┃
-                                                                                                 ┃  ScopeLock     x  ┃
-     mock-a tool result: {"target": "10.0.0.5", "results": {"port": 8080, "state": "open"}, "simu┃                   ┃
-                                                                                                 ┃  Mission revoked  ┃
-     Build · Moc                                                                                                     ┃
+     ✓ scopelock_scan_tcp [target=10.0.0.5]
+
+     mock-a tool result: {"target": "10.0.0.5", "results": {"port": 8080, "state": "open"}, "simulated": true}
+
+     Build · Moc
 
   ┃               🛡 ScopeLock Mission Control  ● connected                                 [Esc] Close
   ┃  CALL_TOOL r
   ┃               ╭──────────────────────────────────────────────────────────────────────────────────╮
-                  │  ○ NO MISSION                                                                    │
-     ✗ scopelock  │  Allowed scope: none (agent will ask before using protected tools)               │
+                  │  ✗ REVOKED                                                                       │
+     ✗ scopelock  │  Revoked. Start a new OpenCode session to begin a new mission.                   │
                   │                                                                                  │
-     mock-a tool  │   [p] Pause    [d] Details                                                       │  _lab_artifact\
+     mock-a tool  │   [d] Details                                                                    │  _lab_artifact\
      ",\"reason\  ╰──────────────────────────────────────────────────────────────────────────────────╯  gets\":\"10.0.
      0.5\",\"por
                   SESSION TREE
@@ -22,17 +22,17 @@
   ┃
                   ACTIVITY TIMELINE                                             1-6 of 17 (↑/↓ scroll)
      ✗ scopelock  ╭──────────────────────────────────────────────────────────────────────────────────╮
-                  │ 23:40:13  ✗  Mission revoked (2 grants cancelled)                                │
-     mock-a tool  │ 23:40:12  ▶  Mission resumed by operator                                         │  _tcp\",\
-     "reason\":\  │ 23:40:11  ✗  Blocked (paused): scan 10.0.0.5 on port 22                          │  ets\":\"10.0.
-     0.5\",\"por  │ 23:40:10  ⏸  Mission paused by operator                                          │
-                  │ 23:40:08  ⚡ Executed: scan 10.0.0.5 (22/open)                                   │
-     Build · Moc  │ 23:40:08  ↳  Auto-narrowed helper scope: scan 10.0.0.5 ports 22                  │
+                  │ 00:56:55  ✗  Mission revoked (2 grants cancelled)                                │
+     mock-a tool  │ 00:56:54  ▶  Mission resumed by operator                                         │  _tcp\",\
+     "reason\":\  │ 00:56:52  ✗  Blocked (paused): scan 10.0.0.5 on port 22                          │  ets\":\"10.0.
+     0.5\",\"por  │ 00:56:51  ⏸  Mission paused by operator                                          │
+                  │ 00:56:50  ⚡ Executed: scan 10.0.0.5 (22/open)                                   │
+     Build · Moc  │ 00:56:50  ↳  Auto-narrowed helper scope: scan 10.0.0.5 ports 22                  │
                   ╰──────────────────────────────────────────────────────────────────────────────────╯
   ┃
   ┃               p pause/resume · r revoke · d details · j/k scroll · Esc close    Alt+M / /scopelock
   ┃
   ┃  Build · Mock A Mock LLM
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  …/scopelock…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · no mission  5.9K (3%)  ctrl+p commands
+  …/scopelock-mc…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · REVOKED  6.1K (3%)  ctrl+p commands
 

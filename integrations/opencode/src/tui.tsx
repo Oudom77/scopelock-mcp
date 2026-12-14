@@ -10,7 +10,7 @@ import {
   streamAdapterEvents,
 } from "./api.ts"
 import { loadConfig } from "./config.ts"
-import { formatCountdown, remainingSecondsFromIso } from "./format.ts"
+import { formatCountdown, getContextMissionState, remainingSecondsFromIso } from "./format.ts"
 import { MissionCard } from "./components/MissionCard.tsx"
 import { MissionControl } from "./components/MissionControl.tsx"
 import type { ContextState, DecisionPayload, ProposalView, TimelineEvent } from "./types.ts"
@@ -61,11 +61,15 @@ export default Plugin.define({
       return findContextForSession(contexts(), sid)
     })
 
-    const activeRootGrant = createMemo(() => {
-      const c = activeContext()
-      if (!c) return undefined
-      return c.grants.find((g) => g.owner_session_id === c.root_session && g.status === "active")
-    })
+    const activeMissionState = createMemo(() => getContextMissionState(activeContext()))
+
+    function showToast(opts: { title: string; message: string; variant: "info" | "success" | "warning" | "error" }) {
+      // Suppress toasts while any Mission Card or Mission Control dialog is open so they never overlap
+      if (activeDialogKind !== "none") return
+      try {
+        ctx.ui.toast.show(opts)
+      } catch {}
+    }
 
     function openMissionCard(proposal: ProposalView) {
       if (stopped) return
@@ -94,20 +98,23 @@ export default Plugin.define({
               try {
                 ctx.ui.dialog.clear()
               } catch {}
-              ctx.ui.toast.show({
-                title: "ScopeLock",
-                message: payload.approve
-                  ? proposal.kind === "expand"
-                    ? "Mission expanded (new grant issued)"
-                    : "Mission approved"
-                  : "Request declined",
-                variant: payload.approve ? "success" : "warning",
-              })
+              // Only show a toast when approving (suppress declined toast so it never overlaps a follow-up dialog)
+              if (payload.approve) {
+                showToast({
+                  title: "ScopeLock",
+                  message:
+                    proposal.kind === "expand"
+                      ? "Mission expanded (new grant issued)"
+                      : "Mission approved",
+                  variant: "success",
+                })
+              }
               void refreshState()
               return null
             }}
             onInterrupt={() => {
               decided = true
+              dismissedProposalIds.add(proposal.proposal_id)
               activeDialogKind = "none"
               activeProposalId = null
               try {
@@ -165,19 +172,17 @@ export default Plugin.define({
             onPause={async (contextId: string) => {
               const r = await pauseContext(cfg, contextId)
               if (r.ok) {
-                ctx.ui.toast.show({ title: "ScopeLock", message: "Mission paused", variant: "warning" })
                 await refreshState()
               } else {
-                ctx.ui.toast.show({ title: "ScopeLock", message: r.error || "Pause failed", variant: "error" })
+                showToast({ title: "ScopeLock", message: r.error || "Pause failed", variant: "error" })
               }
             }}
             onResume={async (contextId: string) => {
               const r = await resumeContext(cfg, contextId)
               if (r.ok) {
-                ctx.ui.toast.show({ title: "ScopeLock", message: "Mission resumed", variant: "success" })
                 await refreshState()
               } else {
-                ctx.ui.toast.show({ title: "ScopeLock", message: r.error || "Resume failed", variant: "error" })
+                showToast({ title: "ScopeLock", message: r.error || "Resume failed", variant: "error" })
               }
             }}
             onRevoke={async (contextId: string, capabilityId?: string) => {
@@ -187,10 +192,9 @@ export default Plugin.define({
                 reason: "Revoked via OpenCode Mission Control",
               })
               if (r.ok) {
-                ctx.ui.toast.show({ title: "ScopeLock", message: "Mission revoked", variant: "error" })
                 await refreshState()
               } else {
-                ctx.ui.toast.show({ title: "ScopeLock", message: r.error || "Revoke failed", variant: "error" })
+                showToast({ title: "ScopeLock", message: r.error || "Revoke failed", variant: "error" })
               }
             }}
             onReviewPending={(proposal: ProposalView) => {
@@ -326,6 +330,10 @@ export default Plugin.define({
       if (!c) {
         return { text: "🛡 ScopeLock · no mission", color: muted }
       }
+      const ms = activeMissionState()
+      if (ms.isRevoked) {
+        return { text: "🛡 ScopeLock · REVOKED", color: error }
+      }
       if (c.pending.length > 0) {
         return {
           text: `🛡 ScopeLock · PENDING (${c.pending.length})`,
@@ -335,7 +343,7 @@ export default Plugin.define({
       if (c.paused) {
         return { text: "🛡 ScopeLock · PAUSED", color: warning }
       }
-      const g = activeRootGrant()
+      const g = ms.activeRootGrant
       if (g) {
         const rem = remainingSecondsFromIso(g.expires_at, g.remaining_seconds)
         return {

@@ -1,6 +1,6 @@
  ⠏ [mock-a] user messages: 1; to +
                                                                                                 ┃                    ┃
-     Build · Mock A · 67ms · 268.3 tok/s                                                        ┃  ScopeLock      x  ┃
+     Build · Mock A · 68ms · 255.8 tok/s                                                        ┃  ScopeLock      x  ┃
                                                                                                 ┃                    ┃
   ┃                                                                                             ┃  Mission approved  ┃
   ┃  CALL_TOOL scan_tcp {"target":"10.0.0.5","ports":[22,443]}                                  ┃                    ┃
@@ -34,5 +34,5 @@
   ┃
   ┃  Build · Mock A Mock LLM
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-   ⬝⬝⬝⬝⬝⬝■■ esc interrupt                                        🛡 ScopeLock · PENDING (1)  5.5K (3%)  ctrl+p commands
+   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt                                        🛡 ScopeLock · PENDING (1)  5.8K (3%)  ctrl+p commands
 

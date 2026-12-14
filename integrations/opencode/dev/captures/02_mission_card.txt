@@ -4,15 +4,15 @@
   ┃  Check our lab host 10.0.0.5
   ┃
 
-     mock-a user messages: 1; tools offered: 15
+     mock-a user messages: 1; tools offered: 14
 
-     Build · Mock A · 67ms · 268.3 tok/s
+     Build · Mock A · 68ms · 255.8 tok/s
 
   ┃
   ┃  CALL_TOOL s
   ┃               🛡  Approve ScopeLock Mission [NEW MISSION]                         expires in 2m 59s
 
-     ⠇ scopelock  ╭──────────────────────────────────────────────────────────────────────────────────╮
+     ⠧ scopelock  ╭──────────────────────────────────────────────────────────────────────────────────╮
                   │  Allow Main Agent to scan 10.0.0.5 on ports 22, 443                              │
                   ╰──────────────────────────────────────────────────────────────────────────────────╯
 
@@ -34,5 +34,5 @@
   ┃
   ┃  Build · Mock A Mock LLM
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt                                        🛡 ScopeLock · PENDING (1)  5.4K (3%)  ctrl+p commands
+   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt                                        🛡 ScopeLock · PENDING (1)  5.6K (3%)  ctrl+p commands
 

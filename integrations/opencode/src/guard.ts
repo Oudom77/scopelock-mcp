@@ -38,6 +38,20 @@ const BUILTIN_TOOLS = new Set([
   "fetch",
 ])
 
+// Glob/wildcard patterns that could reach ScopeLock secrets under ~/.config
+const SECRET_GLOB_PATTERNS = [
+  /\.config\/[^\s"'`]*sco[\*\?\[]/i,
+  /\.config\/s[\*\?\[]/i,
+  /\.config\/[^\s"'`]*\*[^\s"'`]*secret/i,
+  /\.config\/[^\s"'`]*\*\.secret/i,
+  /scopelock\/[^\s"'`]*[\*\?\[]/i,
+  /(?:^|[\s/"'`])\*\.secret(?:\b|$|[\s"'`])/i,
+  /\*adapter\*secret/i,
+  /\*host-ui\*secret/i,
+  /\*approval\*secret/i,
+  /\*issuer\*key/i,
+]
+
 function collectStrings(value: unknown, out: string[], depth = 0): void {
   if (depth > 8 || value === null || value === undefined) return
   if (typeof value === "string") {
@@ -62,9 +76,10 @@ export interface GuardResult {
 }
 
 /**
- * Best-effort defense-in-depth guard for Threat Model A.
+ * Best-effort defense-in-depth guard for Threat Model A (not a security boundary).
  * Blocks built-in tool calls whose arguments reference the ScopeLock secrets
- * directory, secret filenames, or ScopeLock local service ports / control APIs.
+ * directory (including common glob forms), secret filenames, or ScopeLock local
+ * service ports / control APIs.
  */
 export function checkBuiltinToolGuard(
   toolName: string,
@@ -108,6 +123,17 @@ export function checkBuiltinToolGuard(
     }
   }
 
+  // 1b. Check glob/wildcard patterns targeting ScopeLock secrets under .config
+  for (const pat of SECRET_GLOB_PATTERNS) {
+    if (pat.test(joined)) {
+      return {
+        blocked: true,
+        category: "secrets_dir",
+        detail: "Glob patterns targeting ScopeLock secrets are blocked.",
+      }
+    }
+  }
+
   // 2. Check known ScopeLock secret filenames
   for (const fname of SECRET_FILENAMES) {
     if (joinedLower.includes(fname)) {
@@ -130,16 +156,35 @@ export function checkBuiltinToolGuard(
     }
   }
 
-  // 4. Check ScopeLock service ports (configured + default 8090/8095/18090/18095)
+  // 4. Check ScopeLock service ports (configured + standard 8090/8095/18090/18095)
   const ports = Array.from(new Set([cfg.adapterPort, cfg.approvalPort, 8090, 8095, 18090, 18095]))
+  const hasNetTool =
+    /\/dev\/(?:tcp|udp)\b|\b(?:socket|nc|ncat|netcat|socat|telnet|curl|wget|python3?|perl|ruby|node|bun|urllib|http\.client|requests)\b/i.test(
+      joined,
+    )
+
   for (const port of ports) {
-    // Match :PORT (URL/host:port), localhost PORT, 127.0.0.1 PORT, -p PORT, --port PORT
-    const re = new RegExp(`(?::|localhost\\s+|127\\.0\\.0\\.1\\s+|\\[::1\\]:?|-p\\s+|--port[=\\s]+)${port}(?:\\b|[^0-9])`, "i")
-    if (re.test(joined)) {
+    // Match :PORT (URL/host:port), /dev/tcp/.../PORT, localhost PORT, 127.0.0.1 PORT, -p PORT, --port PORT
+    const explicitRe = new RegExp(
+      `(?::|\\/dev\\/(?:tcp|udp)\\/[^\\s/]+\\/|localhost\\s+|127\\.0\\.0\\.1\\s+|\\[::1\\]:?|-p\\s+|--port[=\\s]+)${port}(?:\\b|[^0-9])`,
+      "i",
+    )
+    if (explicitRe.test(joined)) {
       return {
         blocked: true,
         category: "control_port",
         detail: "Direct network access to ScopeLock service ports is blocked.",
+      }
+    }
+    // Also block bare port numbers (e.g. `nc 127.0.0.1 8090`, `python3 -c "...socket...8090..."`)
+    if (hasNetTool) {
+      const bareRe = new RegExp(`(?:^|[^0-9])${port}(?:$|[^0-9])`)
+      if (bareRe.test(joined)) {
+        return {
+          blocked: true,
+          category: "control_port",
+          detail: "Direct network access to ScopeLock service ports is blocked.",
+        }
       }
     }
   }

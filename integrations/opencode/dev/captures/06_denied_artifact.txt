@@ -1,11 +1,11 @@
    [mock-a] user messages: 1; to +
-  ┃                                                                                             ┃                    ┃
-                                                                                                ┃  ScopeLock      x  ┃
-     ✓ scopelock_scan_tcp [target=10.0.0.5]                                                     ┃                    ┃
-                                                                                                ┃  Request declined  ┃
-     mock-a tool result: {"target": "10.0.0.5", "results": {"port": 22, "state": "open"}, "simul┃                    ┃
+  ┃                                                                          ┃                                       ┃
+                                                                             ┃  ScopeLock                         x  ┃
+     ✓ scopelock_scan_tcp [target=10.0.0.5]                                  ┃                                       ┃
+                                                                             ┃  Mission expanded (new grant issued)  ┃
+     mock-a tool result: {"target": "10.0.0.5", "results": {"port": 22, "stat┃                                       ┃
 
-     Build · Mock A · 73ms · 729.7 tok/s
+     Build · Mock A · 69ms · 794.1 tok/s
 
   ┃
   ┃  CALL_TOOL scan_tcp {"target":"10.0.0.5","ports":[8080]}
@@ -15,7 +15,7 @@
 
      mock-a tool result: {"target": "10.0.0.5", "results": {"port": 8080, "state": "open"}, "simulated": true}
 
-     Build · Mock A · 802ms · 1120.0 tok/s
+     Build · Mock A · 784ms · 1076.9 tok/s
 
   ┃
   ┃  CALL_TOOL read_lab_artifact {"artifact_id":"web-access-01"}
@@ -27,12 +27,12 @@
      ",\"reason\":\"declined\",\"status\":\"A human operator declined this request.\",\"allowed\":{\"targets\":\"10.0.
      0.5\",\"ports\":22,80,443,8080,\"artifacts\":[]}}"},"content":[]}
 
-     Build · Mock A · 664ms · 3125.0 tok/s
+     Build · Mock A · 633ms · 3125.0 tok/s
 
   ┃
   ┃
   ┃
   ┃  Build · Mock A Mock LLM
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  …/scope…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · ACTIVE 29m 57s  5.7K (3%)  ctrl+p commands
+  …/scope…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · ACTIVE 29m 57s  6.0K (3%)  ctrl+p commands
 

@@ -4,9 +4,9 @@
   ┃  Check our lab host 10.0.0.5
   ┃
 
-     mock-a user messages: 1; tools offered: 15
+     mock-a user messages: 1; tools offered: 14
 
-     Build · Mock A · 67ms · 268.3 tok/s
+     Build · Mock A · 68ms · 255.8 tok/s
 
 
 
@@ -34,5 +34,5 @@
   ┃
   ┃  Build · Mock A Mock LLM
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  …/scopelock…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · no mission  5.4K (3%)  ctrl+p commands
+  …/scopelock…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · no mission  5.6K (3%)  ctrl+p commands
 

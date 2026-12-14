@@ -4,9 +4,9 @@
   ┃  Check our lab host 10.0.0.5                                                                ┃                    ┃
   ┃                                                                                             ┃  Mission approved  ┃
                                                                                                 ┃                    ┃
-     mock-a user messages: 1; tools offered: 15
+     mock-a user messages: 1; tools offered: 14
 
-     Build · Mock A · 67ms · 268.3 tok/s
+     Build · Mock A · 68ms · 255.8 tok/s
 
   ┃
   ┃  CALL_TOOL scan_tcp {"target":"10.0.0.5","ports":[22,443]}
@@ -17,7 +17,7 @@
      mock-a tool result: {"target": "10.0.0.5", "results": {"port": 22, "state": "open"}, {"port": 443, "state":
      "open"}, "simulated": true}
 
-     Build · Mock A · 2.3s · 921.1 tok/s
+     Build · Mock A · 2.3s · 760.9 tok/s
 
 
 
@@ -34,5 +34,5 @@
   ┃
   ┃  Build · Mock A Mock LLM
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  …/scope…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · ACTIVE 59m 59s  5.4K (3%)  ctrl+p commands
+  …/scope…/flow-plugin/integrations/opencode/dev:flow-plugin  🛡 ScopeLock · ACTIVE 59m 59s  5.7K (3%)  ctrl+p commands
 

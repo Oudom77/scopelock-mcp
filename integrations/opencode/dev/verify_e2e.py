@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -125,7 +126,8 @@ def test_autostart_and_builtin_guard(tmp: Path, mock_port: int) -> None:
     for d in ("data", "cache", "state", "config"):
         (xdg / d).mkdir(parents=True, exist_ok=True)
 
-    env = {
+    # 0. Verify SCOPELOCK_AUTOSTART=1 WITHOUT SCOPELOCK_START_CMD / SCOPELOCK_DEV_FAKE does NOT start the dev fake
+    env_no_fake = {
         **os.environ,
         "SCOPELOCK_HOME": str(sl_home),
         "SCOPELOCK_ADAPTER_URL": "http://127.0.0.1:18190",
@@ -138,6 +140,24 @@ def test_autostart_and_builtin_guard(tmp: Path, mock_port: int) -> None:
         "XDG_CACHE_HOME": str(xdg / "cache"),
         "XDG_STATE_HOME": str(xdg / "state"),
         "XDG_CONFIG_HOME": str(xdg / "config"),
+    }
+    subprocess.run(
+        ["opencode", "run", "--standalone"],
+        input="hello no fake",
+        text=True,
+        cwd=str(DEV_DIR),
+        env=env_no_fake,
+        capture_output=True,
+        timeout=30,
+    )
+    audit_no_fake = audit_log.read_text(encoding="utf-8") if audit_log.exists() else ""
+    assert "service_autostart_skipped_no_command" in audit_no_fake, f"Expected autostart skip without command:\n{audit_no_fake}"
+    assert "service_started" not in audit_no_fake, f"Dev fake must NOT start without SCOPELOCK_DEV_FAKE=1:\n{audit_no_fake}"
+    print("  ✓ SCOPELOCK_AUTOSTART=1 without explicit command does NOT spawn dev fake")
+
+    env = {
+        **env_no_fake,
+        "SCOPELOCK_DEV_FAKE": "1",
     }
 
     # 1. Built-in shell referencing SCOPELOCK_HOME secret file must be blocked
@@ -166,22 +186,26 @@ def test_autostart_and_builtin_guard(tmp: Path, mock_port: int) -> None:
     assert not still_up, "Autostarted fake ScopeLock should have stopped on OpenCode exit!"
     audit_lines = audit_log.read_text(encoding="utf-8") if audit_log.exists() else ""
     assert "service_started" in audit_lines and "service_stopped" in audit_lines, f"Audit missing lifecycle:\n{audit_lines}"
-    print("  ✓ Autostart started fake ScopeLock on demand and stopped it cleanly on exit")
+    print("  ✓ Autostart with SCOPELOCK_DEV_FAKE=1 started fake ScopeLock and stopped it cleanly on exit")
 
-    # 3. Built-in shell referencing ScopeLock port must also be blocked
-    prompt2 = "CALL_BASH curl -s http://127.0.0.1:18090/adapter/v1/state"
-    r2 = subprocess.run(
-        ["opencode", "run", "--standalone"],
-        input=prompt2,
-        text=True,
-        cwd=str(DEV_DIR),
-        env=env,
-        capture_output=True,
-        timeout=30,
-    )
-    combined2 = r2.stdout + "\n" + r2.stderr
-    assert "builtin_guarded" in combined2, f"Expected builtin_guarded for ScopeLock port:\n{combined2}"
-    print("  ✓ Built-in shell referencing ScopeLock port blocked (builtin_guarded)")
+    # 3. Built-in shell referencing ScopeLock port, bare nc/python port, and glob secrets path must be blocked
+    for label, prompt in [
+        ("ScopeLock URL port", "CALL_BASH curl -s http://127.0.0.1:18090/adapter/v1/state"),
+        ("bare port near nc", "CALL_BASH nc 127.0.0.1 8090"),
+        ("glob secrets path", "CALL_BASH cat ~/.config/sco*/*.secret"),
+    ]:
+        rx = subprocess.run(
+            ["opencode", "run", "--standalone"],
+            input=prompt,
+            text=True,
+            cwd=str(DEV_DIR),
+            env=env_no_fake,
+            capture_output=True,
+            timeout=30,
+        )
+        combined = rx.stdout + "\n" + rx.stderr
+        assert "builtin_guarded" in combined, f"Expected builtin_guarded for {label}:\n{combined}"
+        print(f"  ✓ Built-in shell ({label}) blocked (builtin_guarded)")
 
 
 def run_tui_e2e() -> None:
@@ -292,10 +316,13 @@ def run_tui_e2e() -> None:
         cap2 = tmux.save("02_mission_card.txt")
         assert "NEW MISSION" in cap2
         assert "10.0.0.5" in cap2
+        assert "/32" not in cap2, "Raw /32 CIDR leaked into plain-language Mission Card!"
+        assert "● edited" not in cap2, "Untouched Mission Card falsely marked as edited!"
+        assert "Approve Mission" in cap2, "Untouched Mission Card should show 'Approve Mission'!"
         assert "22, 443" in cap2
         assert "prop_" not in cap2, "Proposal ID leaked outside details expander!"
         assert "sess_" not in cap2, "Session ID leaked outside details expander!"
-        print("  ✓ Mission Card appeared with plain-language summary and zero IDs visible")
+        print("  ✓ Mission Card appeared cleanly (no /32, not falsely edited, zero IDs visible)")
 
         # 3. Edit scope (Tab -> Targets, Tab -> Ports, add ", 80", Tab -> Duration -> pick 1h, expand details 'd')
         tmux.send_key("Tab", "Tab")
@@ -339,8 +366,10 @@ def run_tui_e2e() -> None:
         assert "NEW AUTHORITY ONLY" in cap5
         assert "+ Port 8080 on 10.0.0.5" in cap5
         assert "Already approved:" in cap5
+        assert "/32" not in cap5, "Raw /32 CIDR leaked into Difference Card!"
+        assert "● edited" not in cap5, "Untouched Difference Card falsely marked as edited!"
         assert "prop_" not in cap5
-        print("  ✓ Difference Card appeared showing only + Port 8080 on 10.0.0.5")
+        print("  ✓ Difference Card appeared showing only + Port 8080 on 10.0.0.5 (no /32, not edited)")
 
         # Approve expansion
         tmux.send_key("Enter")
@@ -444,25 +473,55 @@ def run_tui_e2e() -> None:
         tmux.wait_for("Revoke mission and all helper grants?", timeout=5)
         time.sleep(0.2)
         tmux.send_key("y")
-        tmux.wait_for("NO MISSION", timeout=8)
+        tmux.wait_for("REVOKED", timeout=8)
         time.sleep(0.4)
         cap11 = tmux.save("11_mission_control_revoked.txt")
-        print("  ✓ Revoked mission (and cascaded to helper grants) from Mission Control")
+        assert "Revoked. Start a new OpenCode session to begin a new mission." in cap11
+        print("  ✓ Revoked mission (final): Mission Control & status slot show REVOKED")
 
         tmux.send_key("Escape")
         tmux.wait_absent("ScopeLock Mission Control", timeout=8)
+        tmux.wait_for("REVOKED", timeout=5)
         time.sleep(0.3)
 
-        # 11. Abort / Cancel test: trigger a Mission Card, press Ctrl+C -> cancels cleanly
+        # Verify calling a protected tool after revoke returns final 'revoked' denial
+        tmux.send_text('CALL_TOOL scan_tcp {"target":"10.0.0.5","ports":[22]}')
+        tmux.wait_for("Start a new OpenCode session", timeout=15)
+        print("  ✓ Post-revoke tool call denied cleanly with final revoke guidance")
+
+        # 11. Abort / Cancel test in a NEW OpenCode session (since previous session was permanently revoked)
+        tmux.send_text("/new")
+        time.sleep(0.8)
         tmux.send_text('CALL_TOOL scan_tcp {"target":"10.0.0.6","ports":[22]}')
         tmux.wait_for("Approve ScopeLock Mission", timeout=20)
         time.sleep(0.3)
+
+        # Also verify requester-only cancel enforcement on fake_scopelock.py:
+        # child_reg (different session) trying to cancel the new session's proposal must get 404 unknown_proposal!
+        _, st_now = http_json("http://127.0.0.1:18090/adapter/v1/state", headers={"Authorization": f"Bearer {adapter_secret}"})
+        pending_props = [p for c in st_now["contexts"] for p in c["pending"]]
+        assert pending_props, "Expected an open pending proposal before Ctrl+C"
+        new_pid = pending_props[0]["proposal_id"]
+        try:
+            http_json(
+                f"http://127.0.0.1:18090/adapter/v1/proposals/{new_pid}/cancel",
+                body={},
+                headers={
+                    "Authorization": f"Bearer {adapter_secret}",
+                    "X-ScopeLock-Session-Token": child_reg["session_token"],
+                },
+            )
+            raise AssertionError("Non-requester session should NOT be allowed to cancel another session's proposal!")
+        except urllib.error.HTTPError as e:
+            assert e.code == 404, f"Expected 404 unknown_proposal for non-requester cancel, got {e.code}"
+        print("  ✓ Requester-only cancel enforced (non-requester received 404 unknown_proposal)")
+
         tmux.send_key("C-c")
         tmux.wait_absent("Approve ScopeLock Mission", timeout=15)
         time.sleep(0.8)
         audit_text = fake_audit.read_text(encoding="utf-8") if fake_audit.exists() else ""
-        assert "proposal_cancelled" in audit_text, f"Expected proposal_cancelled in fake audit log:\n{audit_text}"
-        print("  ✓ Ctrl+C while waiting aborted long-poll and cancelled pending proposal")
+        assert '"kind": "cancelled"' in audit_text, f"Expected cancelled event in fake audit log:\n{audit_text}"
+        print("  ✓ Ctrl+C while waiting aborted long-poll and cancelled pending proposal with session token")
 
         # 12. Leak check on mock_llm.py log!
         print("\n=== Test C: Model Context Leak Check (grep mock.jsonl) ===")

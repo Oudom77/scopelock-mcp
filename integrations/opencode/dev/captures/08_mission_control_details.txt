@@ -1,16 +1,16 @@
    [mock-a] user messages: 1; to +
-  ┃                                                                                             ┃                    ┃
-                                                                                                        Lock      x  ┃
+  ┃                                                                          ┃                                       ┃
+                                                                                                                  x  ┃
      ✓ scopelock                                                                                                     ┃
-                  🛡 ScopeLock Mission Control  ● connected                                 [Esc] Close  st declined  ┃
+                  🛡 ScopeLock Mission Control  ● connected                                 [Esc] Close  ant issued)  ┃
      mock-a tool                                                                                                     ┃
                   ╭──────────────────────────────────────────────────────────────────────────────────╮
      Build · Moc  │  ● ACTIVE · 29m 56s                                          time left: 29m 56s  │
                   │  Allowed scope: 10.0.0.5 (ports 22, 80, 443, 8080)                               │
   ┃               │                                                                                  │
-  ┃  CALL_TOOL s  │  Context ID:     ctx_18d7370c6ef23ac0                                            │
-  ┃               │  Grant ID:       grant_6e80b71efd184232                                          │
-                  │  Capability ID:  cap_baaa23cae7c9b48a                                            │
+  ┃  CALL_TOOL s  │  Context ID:     ctx_da6218050282b861                                            │
+  ┃               │  Grant ID:       grant_069e7e243878d827                                          │
+                  │  Capability ID:  cap_d8c81a785a2b953c                                            │
      ✓ scopelock  │                                                                                  │
                   │   [p] Pause    [r] Revoke    [d] Hide IDs                                        │
      mock-a tool  ╰──────────────────────────────────────────────────────────────────────────────────╯   true}
@@ -18,19 +18,19 @@
      Build · Moc  SESSION TREE
                   ╭──────────────────────────────────────────────────────────────────────────────────╮
   ┃               │   ● Main Agent (root)      mission: 10.0.0.5 (ports 22, 80, 443, 8080) · 29m 56s │
-  ┃  CALL_TOOL r  │   session=sess_orch_5922c8a976de1c9c grant=grant_6e80b71efd184232                │
+  ┃  CALL_TOOL r  │   session=sess_orch_411013a87ef945ab grant=grant_069e7e243878d827                │
   ┃               │ └─  ● Port Check Helper (helper)         narrowed: 10.0.0.5 (ports 22) · 29m 56s │
-                  │     session=sess_work_2914c88b951ce61b grant=grant_a567a6274c40314b              │
+                  │     session=sess_work_67fb89f078fc8891 grant=grant_1c81bff762a76bed              │
      ✗ scopelock  ╰──────────────────────────────────────────────────────────────────────────────────╯
 
      mock-a tool  ACTIVITY TIMELINE                                             1-6 of 13 (↑/↓ scroll)  _lab_artifact\
      ",\"reason\  ╭──────────────────────────────────────────────────────────────────────────────────╮  gets\":\"10.0.
-     0.5\",\"por  │ 23:40:08  ⚡ Executed: scan 10.0.0.5 (22/open)                                   │
-                  │ 23:40:08  ↳  Auto-narrowed helper scope: scan 10.0.0.5 ports 22                  │
-     Build · Moc  │ 23:40:08  ·  Helper joined: Port Check Helper                                    │
-                  │ 23:40:08  ✗  Declined: read artifact web-access-01                               │
-  ┃               │ 23:40:07  🛡  Approval requested: read artifact web-access-01                     │
-  ┃               │ 23:40:06  ⚡ Executed: scan 10.0.0.5 (8080/open)                                 │
+     0.5\",\"por  │ 00:56:50  ⚡ Executed: scan 10.0.0.5 (22/open)                                   │
+                  │ 00:56:50  ↳  Auto-narrowed helper scope: scan 10.0.0.5 ports 22                  │
+     Build · Moc  │ 00:56:50  ●  Helper joined: Port Check Helper                                    │
+                  │ 00:56:49  ✗  Declined: read artifact web-access-01                               │
+  ┃               │ 00:56:49  🛡  Approval requested: read artifact web-access-01                     │
+  ┃               │ 00:56:47  ⚡ Executed: scan 10.0.0.5 (8080/open)                                 │
   ┃               ╰──────────────────────────────────────────────────────────────────────────────────╯
   ┃  Build · Moc
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀  p pause/resume · r revoke · d details · j/k scroll · Esc close    Alt+M / /scopelock  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀

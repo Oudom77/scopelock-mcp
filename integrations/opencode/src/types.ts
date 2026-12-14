@@ -163,4 +163,5 @@ export interface ScopeLockPluginConfig {
   nativeApprovals: boolean
   startCommand: string[]
   auditLogPath: string
+  maxWaitMs: number
 }
