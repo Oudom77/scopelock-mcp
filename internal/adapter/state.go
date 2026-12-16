@@ -37,10 +37,43 @@ func (s *server) grantStatus(g broker.GrantView) string {
 	}
 }
 
+// Only a mission deadline can reopen approval. In particular, an expired
+// session is not a reason to discard the current root. Check revocation even
+// after the broker has purged the expired credential.
+func (s *server) missionStatusLocked(tree *mission) string {
+	g := tree.current
+	if g.GrantID == "" {
+		return ""
+	}
+	status := s.grantStatus(g)
+	if status == "expired" && !s.broker.Now().Before(g.ExpiresAt) {
+		revoked, _, err := s.broker.Revocation.Check([]string{g.RootRevocationID}, tree.root, tree.id)
+		if err != nil {
+			return "revocation_unavailable"
+		}
+		if revoked {
+			status = "revoked"
+		} else {
+			s.retireProposalsLocked(tree)
+			tree.current = broker.GrantView{}
+			tree.ttlSeconds = 0
+		}
+	}
+	if !tree.ended && (status == "expired" || status == "revoked") {
+		tree.ended = true
+		s.events.add(tree.id, tree.root, status, "Mission "+status+".", object{"grant_id": g.GrantID})
+	}
+	if tree.current.GrantID == "" {
+		return ""
+	}
+	return status
+}
+
 func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	contexts := make([]object, 0, len(s.contexts))
 	for _, tree := range s.contexts {
+		currentStatus := s.missionStatusLocked(tree)
 		sessions := []object{}
 		grants := []grantState{}
 		pending := []proposalView{}
@@ -53,7 +86,11 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 			sessions = append(sessions, object{"session_id": m.id, "host_session_id": m.hostID, "parent_session_id": m.parentID, "title": m.title, "role": m.role, "status": status})
 		}
 		for _, g := range tree.grants {
-			grants = append(grants, grantState{g, s.grantStatus(g)})
+			status := currentStatus
+			if g.GrantID != tree.current.GrantID {
+				status = s.grantStatus(g)
+			}
+			grants = append(grants, grantState{g, status})
 		}
 		for _, p := range s.open {
 			if p.view.ContextID == tree.id && p.view.ID != "" && p.view.Status == "pending" {
@@ -109,11 +146,7 @@ func (s *server) observeMissions() {
 		if tree.current.GrantID == "" || tree.ended {
 			continue
 		}
-		status := s.grantStatus(tree.current)
-		if status == "expired" || status == "revoked" {
-			tree.ended = true
-			s.events.add(tree.id, tree.root, status, "Mission "+status+".", object{"grant_id": tree.current.GrantID})
-		}
+		s.missionStatusLocked(tree)
 	}
 }
 

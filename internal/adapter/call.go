@@ -147,13 +147,8 @@ func (s *server) checkLocked(tree *mission, caller session.Session) string {
 	if revoked {
 		return "revoked"
 	}
-	if tree.current.GrantID != "" {
-		if !s.broker.Now().Before(tree.current.ExpiresAt) {
-			return "expired"
-		}
-		if status := s.grantStatus(tree.current); status != "active" {
-			return status
-		}
+	if status := s.missionStatusLocked(tree); status != "active" {
+		return status
 	}
 	return ""
 }
@@ -178,34 +173,35 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 		s.mu.Unlock()
 		return id, nil, reason
 	}
-	if p == nil {
-		if s.client == nil {
-			s.mu.Unlock()
-			return "", nil, "approval_unavailable"
+	for {
+		if p == nil {
+			if s.client == nil {
+				s.mu.Unlock()
+				return "", nil, "approval_unavailable"
+			}
+			p = s.startLocked(caller, tree, req, in.Intent)
 		}
-		p = s.startLocked(caller, tree, req, in.Intent)
-	}
-	s.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return "", nil, "cancelled"
-	case <-p.ready:
-	}
-	if in.Wait > 0 {
-		timer := time.NewTimer(time.Duration(in.Wait) * time.Second)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
+		s.mu.Unlock()
+		if !p.wait(ctx, in.Wait) {
 			return "", nil, "cancelled"
-		case <-p.done:
-		case <-timer.C:
 		}
+		s.mu.Lock()
+		if reason := s.checkLocked(tree, caller); reason != "" {
+			s.mu.Unlock()
+			return "", nil, reason
+		}
+		// A poll may reference either a retired card or the approval that
+		// issued the expired mission. Preserve declines and cancellations.
+		approved := p.doneClosed && p.reason == ""
+		if tree.current.GrantID != "" || (!p.missionExpired && !approved) {
+			break
+		}
+		// The base expired before or during this poll. Return the fresh
+		// card without spending a second long-poll interval.
+		p = s.open[key]
+		in.Wait = 0
 	}
-	s.mu.Lock()
 	defer s.mu.Unlock()
-	if reason := s.checkLocked(tree, caller); reason != "" {
-		return "", nil, reason
-	}
 	select {
 	case <-p.done:
 		if p.reason != "" {
@@ -225,7 +221,29 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 	}
 }
 
+func (p *proposal) wait(ctx context.Context, seconds int) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-p.ready:
+	}
+	if seconds > 0 {
+		timer := time.NewTimer(time.Duration(seconds) * time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-p.done:
+		case <-timer.C:
+		}
+	}
+	return true
+}
+
 func (s *server) covered(tree *mission, caller session.Session, req policy.Request) bool {
+	if tree.current.GrantID == "" {
+		return false
+	}
 	sc := tree.current.Scope
 	if !delta(sc, req).empty() {
 		return false

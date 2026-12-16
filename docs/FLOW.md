@@ -95,6 +95,15 @@ returns `ok`. An `expand` approval binds the new mission. The old grant is
 superseded (revoked with reason `superseded`), so exactly one mission per context
 is active.
 
+**Expiry asks again. Revocation is final for the context.** At the mission
+deadline the root grant and its helper grants stop authorizing calls. The
+gateway records one “Mission expired.” event and retires pending difference
+cards. The next protected call from a valid session in that context requests
+a full `mission` card with `needs_approval`. It carries over no expired scope.
+Approval signs a new root grant for the same context. A paused context still
+denies calls until resumed, and a revoked context requires a new OpenCode
+session. Expired or unknown session tokens cannot request approval.
+
 ## Approval service: host UI principal (Go)
 When started with `--host-ui-secret <$SCOPELOCK_HOME/host-ui.secret>`, the
 approval service accepts `Authorization: Bearer <host-ui secret>` on:

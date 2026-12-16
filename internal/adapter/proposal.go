@@ -63,16 +63,17 @@ type proposalView struct {
 }
 
 type proposal struct {
-	key         proposalKey
-	view        proposalView
-	ports       []uint16
-	rawArgs     json.RawMessage
-	baseGrant   string
-	ready, done chan struct{}
-	doneClosed  bool
-	cancelled   bool
-	cancelWait  context.CancelFunc
-	reason      string
+	key            proposalKey
+	view           proposalView
+	ports          []uint16
+	rawArgs        json.RawMessage
+	baseGrant      string
+	missionExpired bool
+	ready, done    chan struct{}
+	doneClosed     bool
+	cancelled      bool
+	cancelWait     context.CancelFunc
+	reason         string
 }
 
 func (p *proposal) closeDoneLocked() {
@@ -127,26 +128,54 @@ func (s *server) cancelProposal(w http.ResponseWriter, r *http.Request, caller s
 		respond(w, 200, object{"ok": true})
 		return
 	}
+	s.cancelLocked(p, "cancelled")
+	tool, rawArgs, ctxID := p.key.tool, p.rawArgs, p.view.ContextID
+	s.events.add(ctxID, caller.ID, "cancelled", message("cancelled"), object{"proposal_id": p.view.ID})
+	s.mu.Unlock()
+
+	s.withdraw(p, "cancelled by requesting session")
+	s.gateway.HostCall(r.Context(), r.Header.Get(firewall.HeaderSessionToken), tool, rawArgs, func(policy.Request) firewall.Selection {
+		return blocked("cancelled")
+	})
+	respond(w, 200, object{"ok": true})
+}
+
+func (s *server) cancelLocked(p *proposal, reason string) {
 	p.cancelled = true
-	p.reason = "cancelled"
+	p.reason = reason
 	p.view.Status = approval.StatusCancelled
 	if s.open[p.key] == p {
 		delete(s.open, p.key)
 	}
 	p.closeDoneLocked()
-	cancelWait := p.cancelWait
-	capID := p.view.CapabilityID
-	tool, rawArgs, ctxID := p.key.tool, p.rawArgs, p.view.ContextID
-	s.events.add(ctxID, caller.ID, "cancelled", message("cancelled"), object{"proposal_id": p.view.ID})
-	s.mu.Unlock()
-
-	if cancelWait != nil {
-		cancelWait()
+	if p.cancelWait != nil {
+		p.cancelWait()
 	}
+}
+
+// Retire every pending card in this context before clearing the root. Even a
+// card submitted before this mission would otherwise match an empty base again.
+func (s *server) retireProposalsLocked(tree *mission) {
+	for _, p := range s.open {
+		if p.view.ContextID != tree.id {
+			continue
+		}
+		p.missionExpired = true
+		s.cancelLocked(p, "superseded")
+		if p.view.ID != "" {
+			go s.withdraw(p, "mission expired")
+		}
+	}
+}
+
+func (s *server) withdraw(p *proposal, reason string) {
+	s.mu.Lock()
+	id, capID := p.view.ID, p.view.CapabilityID
+	s.mu.Unlock()
 	var withdrawnCapID string
 	if s.client != nil {
 		withdrawCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
-		withdrawn, werr := s.client.Withdraw(withdrawCtx, id, "cancelled by requesting session")
+		withdrawn, werr := s.client.Withdraw(withdrawCtx, id, reason)
 		cancel()
 		if werr == nil && withdrawn.CapabilityID != "" {
 			withdrawnCapID = withdrawn.CapabilityID
@@ -158,10 +187,6 @@ func (s *server) cancelProposal(w http.ResponseWriter, r *http.Request, caller s
 		}
 	}
 	s.revokeCancelled(capID, withdrawnCapID)
-	s.gateway.HostCall(r.Context(), r.Header.Get(firewall.HeaderSessionToken), tool, rawArgs, func(policy.Request) firewall.Selection {
-		return blocked("cancelled")
-	})
-	respond(w, 200, object{"ok": true})
 }
 
 // Reserve the key before submitting. Only one waiter consumes the grant,
@@ -199,6 +224,7 @@ func (s *server) startLocked(caller session.Session, tree *mission, req policy.R
 	}
 	p := &proposal{key: key, ports: req.Ports, rawArgs: rawArgsFor(req), baseGrant: tree.current.GrantID, ready: make(chan struct{}), done: make(chan struct{}),
 		view: proposalView{Kind: kind, Summary: summary, Diff: d}}
+	p.view.ContextID = tree.id
 	s.open[key] = p
 	go s.submit(tree, p, in)
 	return p
@@ -228,6 +254,14 @@ func (s *server) submit(tree *mission, p *proposal, in approval.ProposalInput) {
 	}
 	p.cancelWait = cancelWait
 	p.view.Proposal = sub.Proposal
+	if p.missionExpired {
+		// The mission ended while Submit was in flight.
+		p.view.Status = approval.StatusCancelled
+		close(p.ready)
+		s.mu.Unlock()
+		s.withdraw(p, "mission expired")
+		return
+	}
 	if len(s.proposals) >= approval.MaxStoredProposals {
 		var oldest *proposal
 		for _, candidate := range s.proposals {
@@ -247,6 +281,11 @@ func (s *server) submit(tree *mission, p *proposal, in approval.ProposalInput) {
 	wait, err := s.client.WaitAndConsume(waitCtx, sub.Proposal.ID)
 	var revokeIDs []string
 	s.mu.Lock()
+	if !p.cancelled && err == nil && wait.Status == approval.StatusApproved {
+		// A decision can be the first observer of expiry. Keep the proposal
+		// in the open set until any stale cards have been retired.
+		s.missionStatusLocked(tree)
+	}
 	if p.cancelled {
 		revokeIDs = append(revokeIDs, p.view.CapabilityID)
 		if err == nil {
