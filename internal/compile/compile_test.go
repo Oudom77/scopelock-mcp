@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,13 @@ import (
 	"scopelock-mcp/internal/profile"
 	"scopelock-mcp/internal/profile/profiletest"
 )
+
+type fakeProfileLookup map[policy.ToolKey]*profile.Profile
+
+func (f fakeProfileLookup) Lookup(key policy.ToolKey) (*profile.Profile, bool) {
+	p, ok := f[key]
+	return p, ok && p != nil
+}
 
 var updateGolden = flag.Bool("update-golden", false, "regenerate golden datalog fixtures")
 
@@ -40,7 +48,7 @@ func testKeys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	return priv.Public().(ed25519.PublicKey), priv
 }
 
-func loadLabProfiles(t *testing.T) (policy.ProfileMap, *profile.Profile, *profile.Profile) {
+func loadLabProfiles(t *testing.T) (*policy.ProfileMap, *profile.Profile, *profile.Profile) {
 	t.Helper()
 	scanP, artP := profiletest.LoadLabProfiles(t, "../..")
 	pm, err := policy.NewProfileMap(scanP, artP)
@@ -734,8 +742,8 @@ func TestFactBudgetRejectionInCompile(t *testing.T) {
 	if _, err := policy.NewProfileMap(badProf); err == nil {
 		t.Fatal("over-budget profile must fail NewProfileMap")
 	}
-	// Even if forcefully placed into a ProfileMap, compile.Authority must fail closed.
-	forcedMap := policy.ProfileMap{
+	// Even if a custom ProfileLookup returns an over-budget profile, compile.Authority must fail closed.
+	forcedLookup := fakeProfileLookup{
 		{Upstream: "lab", Tool: "over_budget"}: badProf,
 	}
 	sc := policy.ScopeV2{
@@ -752,7 +760,7 @@ func TestFactBudgetRejectionInCompile(t *testing.T) {
 		}},
 		NotAfter: fixedExp,
 	}
-	if _, err := compile.Authority(sc, testAudience, forcedMap); err == nil {
+	if _, err := compile.Authority(sc, testAudience, forcedLookup); err == nil {
 		t.Fatal("compile.Authority must reject over-budget profile")
 	}
 	if _, err := compile.AmbientFacts(compile.AmbientRequest{
@@ -1027,7 +1035,7 @@ func TestUnverifiedProfileRefusedByCompile(t *testing.T) {
 	if err := unverified.Validate(); err != nil {
 		t.Fatalf("Validate should succeed: %v", err)
 	}
-	manualMap := policy.ProfileMap{
+	manualLookup := fakeProfileLookup{
 		{Upstream: "lab", Tool: "scan_tcp"}: &unverified,
 	}
 	sc := policy.ScopeV2{
@@ -1039,10 +1047,10 @@ func TestUnverifiedProfileRefusedByCompile(t *testing.T) {
 		})},
 		NotAfter: fixedExp,
 	}
-	if _, err := compile.Authority(sc, testAudience, manualMap); err == nil {
+	if _, err := compile.Authority(sc, testAudience, manualLookup); err == nil {
 		t.Fatal("compile.Authority must refuse unverified Profile")
 	}
-	if _, err := compile.Attenuation(sc, testAudience, manualMap); err == nil {
+	if _, err := compile.Attenuation(sc, testAudience, manualLookup); err == nil {
 		t.Fatal("compile.Attenuation must refuse unverified Profile")
 	}
 
@@ -1061,5 +1069,296 @@ func TestUnverifiedProfileRefusedByCompile(t *testing.T) {
 		Depth:     0,
 	}); err == nil {
 		t.Fatal("compile.AmbientFacts must refuse unverified Profile")
+	}
+}
+
+// TestCompileRejectsMismatchedProfileLookupAndCrossUpstream (F5 regression):
+//   - a ProfileLookup returning tool B's verified profile for tool A's key is rejected;
+//   - same tool name on two different upstreams (lab vs lab2) cannot be substituted
+//     at compile time or at Biscuit authorization time;
+//   - contract and profile digest mismatches are rejected by Authority and Attenuation.
+func TestCompileRejectsMismatchedProfileLookupAndCrossUpstream(t *testing.T) {
+	pub, priv := testKeys(t)
+	pm, scanP, artP := loadLabProfiles(t)
+
+	// 1. Swapped lookup (tool B's profile returned for tool A's ToolKey).
+	swappedLookup := fakeProfileLookup{
+		{Upstream: "lab", Tool: "scan_tcp"}: artP,
+	}
+	artDigest, err := artP.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	swappedScope := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants: []policy.Grant{{
+			Tool:     policy.ToolKey{Upstream: "lab", Tool: "scan_tcp"},
+			Contract: artP.Contract,
+			Profile:  artDigest,
+			Constraints: map[string]policy.Constraint{
+				"artifact_id": {Primitive: "id_set", Values: []string{"auth-log-01"}},
+			},
+		}},
+		NotAfter: fixedExp,
+	}
+	if _, err := compile.Authority(swappedScope, testAudience, swappedLookup); err == nil {
+		t.Fatal("compile.Authority must reject swapped ProfileLookup (tool B for tool A)")
+	}
+	if _, err := compile.Attenuation(swappedScope, testAudience, swappedLookup); err == nil {
+		t.Fatal("compile.Attenuation must reject swapped ProfileLookup (tool B for tool A)")
+	}
+
+	// 2. Cross-upstream collision: identical tool name "scan_tcp" on upstream "lab2".
+	scanSchema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"target": {"type": "string"},
+			"ports": {"type": "array", "items": {"type": "integer"}}
+		},
+		"required": ["target", "ports"]
+	}`)
+	scanLab2, _ := profiletest.MustVerify(t, profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "lab2", Name: "scan_tcp"},
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"target": {Bind: "constrained", Primitive: "cidr", Required: true},
+			"ports":  {Bind: "constrained", Primitive: "int_set", Required: true},
+		},
+		Composites: map[string]profile.CompositeSpec{},
+		Output:     profile.OutputSpec{MaxBytes: 65536},
+		Card:       profile.CardSpec{Verb: "Scan TCP ports", Fields: []string{"target", "ports"}},
+	}, scanSchema)
+
+	// Custom lookup returning lab/scan_tcp for lab2/scan_tcp must fail closed.
+	crossLookup := fakeProfileLookup{
+		{Upstream: "lab2", Tool: "scan_tcp"}: scanP,
+	}
+	crossGrant := grantFor(t, scanP, map[string]policy.Constraint{
+		"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
+		"ports":  {Primitive: "int_set", Values: []string{"80"}},
+	})
+	crossGrant.Tool.Upstream = "lab2"
+	crossScope := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants:   []policy.Grant{crossGrant},
+		NotAfter: fixedExp,
+	}
+	if _, err := compile.Authority(crossScope, testAudience, crossLookup); err == nil {
+		t.Fatal("compile.Authority must reject cross-upstream profile substitution")
+	}
+	if _, err := compile.Attenuation(crossScope, testAudience, crossLookup); err == nil {
+		t.Fatal("compile.Attenuation must reject cross-upstream profile substitution")
+	}
+
+	// Real Biscuit token for lab/scan_tcp MUST allow lab/scan_tcp and MUST DENY lab2/scan_tcp.
+	labScope := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants: []policy.Grant{grantFor(t, scanP, map[string]policy.Constraint{
+			"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
+			"ports":  {Primitive: "int_set", Values: []string{"80"}},
+		})},
+		NotAfter: fixedExp,
+	}
+	tok := issueToken(t, priv, labScope, pm)
+	if err := authorizeCall(t, pub, tok, scanP, `{"target":"192.168.56.10","ports":[80]}`); err != nil {
+		t.Fatalf("lab/scan_tcp should be allowed: %v", err)
+	}
+	if err := authorizeCall(t, pub, tok, scanLab2, `{"target":"192.168.56.10","ports":[80]}`); err == nil {
+		t.Fatal("token for lab/scan_tcp MUST DENY lab2/scan_tcp (cross-upstream isolation)")
+	}
+
+	// 3. Contract-digest and profile-digest mismatches rejected by Authority and Attenuation.
+	badContract := labScope
+	badContract.Grants = []policy.Grant{labScope.Grants[0]}
+	badContract.Grants[0].Contract = "sha256:" + strings.Repeat("0", 64)
+	if _, err := compile.Authority(badContract, testAudience, pm); err == nil {
+		t.Fatal("compile.Authority must reject contract digest mismatch")
+	}
+	if _, err := compile.Attenuation(badContract, testAudience, pm); err == nil {
+		t.Fatal("compile.Attenuation must reject contract digest mismatch")
+	}
+	badProfile := labScope
+	badProfile.Grants = []policy.Grant{labScope.Grants[0]}
+	badProfile.Grants[0].Profile = "sha256:" + strings.Repeat("0", 64)
+	if _, err := compile.Authority(badProfile, testAudience, pm); err == nil {
+		t.Fatal("compile.Authority must reject profile digest mismatch")
+	}
+	if _, err := compile.Attenuation(badProfile, testAudience, pm); err == nil {
+		t.Fatal("compile.Attenuation must reject profile digest mismatch")
+	}
+}
+
+// TestCompileImmutableUnderPostRegistrationAndRetrievalMutation (F6 regression):
+// mutating inputs after NewProfileMap and mutating everything returned by
+// Lookup / accessors leaves compiled output, verification, and authorization
+// completely unchanged.
+func TestCompileImmutableUnderPostRegistrationAndRetrievalMutation(t *testing.T) {
+	pub, priv := testKeys(t)
+	scanP, _ := profiletest.LoadLabProfiles(t, "../..")
+	origDigest, err := scanP.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm, err := policy.NewProfileMap(scanP)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sc := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants: []policy.Grant{grantFor(t, scanP, map[string]policy.Constraint{
+			"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
+			"ports":  {Primitive: "int_set", Values: []string{"80"}},
+		})},
+		NotAfter: fixedExp,
+	}
+	baselineBlock, err := compile.Authority(sc, testAudience, pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baselineGolden := baselineBlock.RenderGolden()
+
+	// Mutate input scanP after registration.
+	scanP.Arguments["target"] = profile.ArgSpec{Bind: "forbidden"}
+	scanP.Arguments["injected"] = profile.ArgSpec{Bind: "constrained", Primitive: "id_set", Required: true}
+	scanP.Card.Fields[0] = "tampered"
+	scanP.Contract = "sha256:" + strings.Repeat("0", 64)
+	if scanP.Verified() {
+		t.Fatal("mutated input profile must fail Verified()")
+	}
+
+	// Retrieve from pm and mutate everything returned by Lookup and accessors.
+	key := policy.ToolKey{Upstream: "lab", Tool: "scan_tcp"}
+	got, ok := pm.Lookup(key)
+	if !ok || !got.Verified() {
+		t.Fatal("pm.Lookup must return verified profile after input mutation")
+	}
+	got.Arguments["ports"] = profile.ArgSpec{Bind: "forbidden"}
+	got.Card.Fields[1] = "tampered"
+	cf := got.ConstrainedFields()
+	cf["target"] = "id_set"
+	scf := got.SortedConstrainedFields()
+	scf[0] = "tampered"
+
+	// Re-compile and re-authorize using pm + freshly retrieved profile.
+	afterBlock, err := compile.Authority(sc, testAudience, pm)
+	if err != nil {
+		t.Fatalf("compile.Authority after mutations: %v", err)
+	}
+	if afterBlock.RenderGolden() != baselineGolden {
+		t.Fatalf("compiled output changed after external mutations:\nwant:\n%s\ngot:\n%s",
+			baselineGolden, afterBlock.RenderGolden())
+	}
+
+	fresh, ok := pm.Lookup(key)
+	if !ok || !fresh.Verified() {
+		t.Fatal("fresh Lookup must still be Verified()")
+	}
+	if d, err := fresh.Digest(); err != nil || d != origDigest {
+		t.Fatalf("fresh Digest = %q (%v), want %q", d, err, origDigest)
+	}
+	tok := issueToken(t, priv, sc, pm)
+	if err := authorizeCall(t, pub, tok, fresh, `{"target":"192.168.56.10","ports":[80]}`); err != nil {
+		t.Fatalf("authorization after mutations should allow valid call: %v", err)
+	}
+	if err := authorizeCall(t, pub, tok, fresh, `{"target":"192.168.56.10","ports":[443]}`); err == nil {
+		t.Fatal("authorization after mutations must still deny out-of-scope port")
+	}
+}
+
+// TestConcurrentLookupExtractAndCompile (F6 race-safety & determinism regression):
+// concurrent Lookup, Extract, Authority, Attenuation, and AmbientFacts must be
+// race-free and produce byte-identical compiled output.
+func TestConcurrentLookupExtractAndCompile(t *testing.T) {
+	pm, scanP, artP := loadLabProfiles(t)
+	sc := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants: []policy.Grant{
+			grantFor(t, scanP, map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{"192.168.56.0/24"}},
+				"ports":  {Primitive: "int_set", Values: []string{"80", "443"}},
+			}),
+			grantFor(t, artP, map[string]policy.Constraint{
+				"artifact_id": {Primitive: "id_set", Values: []string{"auth-log-01"}},
+			}),
+		},
+		NotAfter: fixedExp,
+	}
+	wantAuth, err := compile.Authority(sc, testAudience, pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAuthGolden := wantAuth.RenderGolden()
+	wantAtt, err := compile.Attenuation(sc, testAudience, pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAttGolden := wantAtt.RenderGolden()
+
+	const workers = 16
+	const iters = 25
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*iters)
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				p, ok := pm.Lookup(policy.ToolKey{Upstream: "lab", Tool: "scan_tcp"})
+				if !ok || !p.Verified() {
+					errCh <- os.ErrInvalid
+					return
+				}
+				_ = p.ConstrainedFields()
+				_ = p.SortedConstrainedFields()
+				ext, err := p.Extract(json.RawMessage(`{"target":"192.168.56.110","ports":[443,80]}`))
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if _, err := compile.AmbientFacts(compile.AmbientRequest{
+					Profile:   p,
+					Extracted: ext,
+					Contract:  p.Contract,
+					Now:       fixedNow,
+					Audience:  testAudience,
+					Depth:     0,
+				}); err != nil {
+					errCh <- err
+					return
+				}
+				ab, err := compile.Authority(sc, testAudience, pm)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if ab.RenderGolden() != wantAuthGolden {
+					errCh <- os.ErrInvalid
+					return
+				}
+				at, err := compile.Attenuation(sc, testAudience, pm)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if at.RenderGolden() != wantAttGolden {
+					errCh <- os.ErrInvalid
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent execution failed: %v", err)
 	}
 }

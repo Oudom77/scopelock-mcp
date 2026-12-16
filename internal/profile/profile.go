@@ -120,6 +120,58 @@ type Profile struct {
 	verifiedDigest string
 }
 
+// Clone returns an independent deep copy of p (deep-copying all maps, slices,
+// and pointer bounds) so mutating either copy cannot affect the other.
+func (p *Profile) Clone() *Profile {
+	if p == nil {
+		return nil
+	}
+	cp := &Profile{
+		ProfileVersion: p.ProfileVersion,
+		Tool:           p.Tool,
+		Contract:       p.Contract,
+		Effect:         p.Effect,
+		Output:         p.Output,
+		Card: CardSpec{
+			Verb:   p.Card.Verb,
+			Fields: slices.Clone(p.Card.Fields),
+		},
+		verifiedDigest: p.verifiedDigest,
+	}
+	if cp.Card.Fields == nil {
+		cp.Card.Fields = []string{}
+	}
+	cp.Arguments = make(map[string]ArgSpec, len(p.Arguments))
+	for k, spec := range p.Arguments {
+		sc := spec
+		if spec.MaxLen != nil {
+			v := *spec.MaxLen
+			sc.MaxLen = &v
+		}
+		if spec.Min != nil {
+			v := *spec.Min
+			sc.Min = &v
+		}
+		if spec.Max != nil {
+			v := *spec.Max
+			sc.Max = &v
+		}
+		if spec.Enum != nil {
+			sc.Enum = slices.Clone(spec.Enum)
+		}
+		cp.Arguments[k] = sc
+	}
+	cp.Composites = make(map[string]CompositeSpec, len(p.Composites))
+	for k, cspec := range p.Composites {
+		cc := cspec
+		if cspec.Fields != nil {
+			cc.Fields = slices.Clone(cspec.Fields)
+		}
+		cp.Composites[k] = cc
+	}
+	return cp
+}
+
 // Verified reports whether p was verified by LoadForTool / LoadFileForTool and
 // has not been mutated since verification.
 func (p *Profile) Verified() bool {
@@ -519,8 +571,20 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 	// Reject complex, dynamic, or open JSON Schema constructs at the top level
 	// that could hide extra properties from static binding checks.
 	forbiddenSchemaKeywords := []string{
-		"$ref", "oneOf", "anyOf", "allOf", "not",
-		"patternProperties", "dependentSchemas", "if", "then", "else",
+		"$ref",
+		"oneOf",
+		"anyOf",
+		"allOf",
+		"not",
+		"patternProperties",
+		"dependencies",
+		"dependentRequired",
+		"dependentSchemas",
+		"unevaluatedProperties",
+		"unevaluatedItems",
+		"if",
+		"then",
+		"else",
 	}
 	for _, kw := range forbiddenSchemaKeywords {
 		if _, exists := obj[kw]; exists {

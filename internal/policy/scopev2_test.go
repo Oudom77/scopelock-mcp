@@ -15,7 +15,7 @@ import (
 
 const testScopeV2Audience = "scopelock-lab-gateway"
 
-func loadLabProfiles(t *testing.T) (ProfileMap, *profile.Profile, *profile.Profile) {
+func loadLabProfiles(t *testing.T) (*ProfileMap, *profile.Profile, *profile.Profile) {
 	t.Helper()
 	scanP, artP := profiletest.LoadLabProfiles(t, "../..")
 	pm, err := NewProfileMap(scanP, artP)
@@ -23,6 +23,13 @@ func loadLabProfiles(t *testing.T) (ProfileMap, *profile.Profile, *profile.Profi
 		t.Fatal(err)
 	}
 	return pm, scanP, artP
+}
+
+type fakeLookup map[ToolKey]*profile.Profile
+
+func (f fakeLookup) Lookup(key ToolKey) (*profile.Profile, bool) {
+	p, ok := f[key]
+	return p, ok && p != nil
 }
 
 func makeScanGrant(t *testing.T, p *profile.Profile, targets, ports []string) Grant {
@@ -326,8 +333,8 @@ func TestUnverifiedProfileRefusedByPolicy(t *testing.T) {
 	if _, err := NewProfileMap(&unverified); err == nil {
 		t.Fatal("NewProfileMap must refuse unverified Profile")
 	}
-	// Even if placed directly into a ProfileMap bypassing NewProfileMap, Normalize must refuse it.
-	manualMap := ProfileMap{
+	// Even if a custom ProfileLookup returns an unverified profile, Normalize must refuse it.
+	manualLookup := fakeLookup{
 		{Upstream: "lab", Tool: "scan_tcp"}: &unverified,
 	}
 	sc := ScopeV2{
@@ -336,7 +343,206 @@ func TestUnverifiedProfileRefusedByPolicy(t *testing.T) {
 		Grants:   []Grant{makeScanGrant(t, &unverified, []string{"192.168.56.10/32"}, []string{"80"})},
 		NotAfter: time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC),
 	}
-	if _, err := sc.Normalize(manualMap); err == nil {
+	if _, err := sc.Normalize(manualLookup); err == nil {
 		t.Fatal("ScopeV2.Normalize must refuse unverified Profile")
+	}
+}
+
+// TestProfileMapAndLookupCorrespondence (F5 regression):
+//   - NewProfileMap rejects nil, unverified, and duplicate entries;
+//   - zero-value ProfileMap fails closed;
+//   - a custom ProfileLookup returning tool B's profile for tool A's ToolKey is rejected;
+//   - same tool name on two different upstreams cannot be interchanged;
+//   - contract-digest and profile-digest mismatches are rejected.
+func TestProfileMapAndLookupCorrespondence(t *testing.T) {
+	_, scanP, artP := loadLabProfiles(t)
+	exp := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+
+	// NewProfileMap rejects nil and duplicates.
+	if _, err := NewProfileMap(nil); err == nil {
+		t.Fatal("NewProfileMap(nil) must fail")
+	}
+	if _, err := NewProfileMap(scanP, scanP); err == nil {
+		t.Fatal("NewProfileMap with duplicate ToolKey must fail")
+	}
+	// Zero-value ProfileMap safely fails closed.
+	var empty ProfileMap
+	if p, ok := empty.Lookup(ToolKey{Upstream: "lab", Tool: "scan_tcp"}); ok || p != nil {
+		t.Fatal("zero-value ProfileMap.Lookup must return (nil, false)")
+	}
+
+	// Custom ProfileLookup returning read_lab_artifact profile for scan_tcp key MUST be rejected.
+	swappedLookup := fakeLookup{
+		{Upstream: "lab", Tool: "scan_tcp"}: artP,
+	}
+	artDigest, err := artP.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	swappedScope := ScopeV2{
+		Version:  2,
+		Audience: testScopeV2Audience,
+		Grants: []Grant{{
+			Tool:     ToolKey{Upstream: "lab", Tool: "scan_tcp"},
+			Contract: artP.Contract,
+			Profile:  artDigest,
+			Constraints: map[string]Constraint{
+				"artifact_id": {Primitive: "id_set", Values: []string{"auth-log-01"}},
+			},
+		}},
+		NotAfter: exp,
+	}
+	if _, err := swappedScope.Normalize(swappedLookup); err == nil {
+		t.Fatal("Normalize must reject ProfileLookup returning tool B's profile for tool A's key")
+	}
+
+	// Cross-upstream name collision: same tool name "scan_tcp" on upstream "lab2".
+	scanSchema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"target": {"type": "string"},
+			"ports": {"type": "array", "items": {"type": "integer"}}
+		},
+		"required": ["target", "ports"]
+	}`)
+	scanLab2, _ := profiletest.MustVerify(t, profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "lab2", Name: "scan_tcp"},
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"target": {Bind: "constrained", Primitive: "cidr", Required: true},
+			"ports":  {Bind: "constrained", Primitive: "int_set", Required: true},
+		},
+		Composites: map[string]profile.CompositeSpec{},
+		Output:     profile.OutputSpec{MaxBytes: 65536},
+		Card:       profile.CardSpec{Verb: "Scan TCP ports", Fields: []string{"target", "ports"}},
+	}, scanSchema)
+
+	// Registry accepts both lab/scan_tcp and lab2/scan_tcp without collision.
+	bothPM, err := NewProfileMap(scanP, scanLab2)
+	if err != nil {
+		t.Fatalf("NewProfileMap(lab/scan_tcp, lab2/scan_tcp): %v", err)
+	}
+	got1, ok1 := bothPM.Lookup(ToolKey{Upstream: "lab", Tool: "scan_tcp"})
+	got2, ok2 := bothPM.Lookup(ToolKey{Upstream: "lab2", Tool: "scan_tcp"})
+	if !ok1 || !ok2 || got1.Tool.Upstream != "lab" || got2.Tool.Upstream != "lab2" {
+		t.Fatalf("cross-upstream lookup failed: got1=%v(%v) got2=%v(%v)", got1, ok1, got2, ok2)
+	}
+
+	// Custom lookup returning lab/scan_tcp profile for lab2/scan_tcp grant MUST be rejected.
+	crossUpstreamLookup := fakeLookup{
+		{Upstream: "lab2", Tool: "scan_tcp"}: scanP,
+	}
+	gCross := makeScanGrant(t, scanP, []string{"192.168.56.10/32"}, []string{"80"})
+	gCross.Tool.Upstream = "lab2"
+	if _, err := (ScopeV2{
+		Version:  2,
+		Audience: testScopeV2Audience,
+		Grants:   []Grant{gCross},
+		NotAfter: exp,
+	}).Normalize(crossUpstreamLookup); err == nil {
+		t.Fatal("Normalize must reject cross-upstream profile substitution (lab vs lab2)")
+	}
+
+	// Contract-digest and profile-digest mismatches against valid ProfileMap rejected.
+	gBadContract := makeScanGrant(t, scanLab2, []string{"192.168.56.10/32"}, []string{"80"})
+	gBadContract.Contract = scanP.Contract // wrong contract (from lab instead of lab2)
+	if _, err := (ScopeV2{
+		Version:  2,
+		Audience: testScopeV2Audience,
+		Grants:   []Grant{gBadContract},
+		NotAfter: exp,
+	}).Normalize(bothPM); err == nil {
+		t.Fatal("Normalize must reject contract digest mismatch")
+	}
+	gBadProfile := makeScanGrant(t, scanLab2, []string{"192.168.56.10/32"}, []string{"80"})
+	gBadProfile.Profile, _ = scanP.Digest()
+	if _, err := (ScopeV2{
+		Version:  2,
+		Audience: testScopeV2Audience,
+		Grants:   []Grant{gBadProfile},
+		NotAfter: exp,
+	}).Normalize(bothPM); err == nil {
+		t.Fatal("Normalize must reject profile digest mismatch")
+	}
+}
+
+// TestProfileMapMutationIsolation (F6 regression): mutating input profiles after
+// NewProfileMap or mutating retrieved profiles/accessors cannot affect stored profiles.
+func TestProfileMapMutationIsolation(t *testing.T) {
+	maxLen := 32
+	minVal := int64(1)
+	maxVal := int64(10)
+	schema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"owner": {"type": "string"},
+			"repo": {"type": "string"},
+			"path": {"type": "string"},
+			"mode": {"type": "string"},
+			"limit": {"type": "integer"}
+		},
+		"required": ["owner", "repo", "path"]
+	}`)
+	p, _ := profiletest.MustVerify(t, profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "github", Name: "list_files"},
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"path":  {Bind: "constrained", Primitive: "path_prefix", Required: true},
+			"mode":  {Bind: "passthrough", Type: "string", MaxLen: &maxLen, Enum: []string{"fast", "full"}},
+			"limit": {Bind: "passthrough", Type: "int", Min: &minVal, Max: &maxVal},
+		},
+		Composites: map[string]profile.CompositeSpec{
+			"repo": {Primitive: "repo", Fields: []string{"owner", "repo"}, Required: true},
+		},
+		Output: profile.OutputSpec{MaxBytes: 65536},
+		Card:   profile.CardSpec{Verb: "List files", Fields: []string{"repo", "path"}},
+	}, schema)
+
+	origDigest, err := p.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm, err := NewProfileMap(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Mutate input p after registration.
+	*p.Arguments["mode"].MaxLen = 999
+	p.Arguments["mode"].Enum[0] = "evil"
+	*p.Arguments["limit"].Max = 999
+	p.Composites["repo"].Fields[0] = "evil"
+	p.Card.Fields[0] = "evil"
+	p.Tool.Name = "hacked"
+
+	key := ToolKey{Upstream: "github", Tool: "list_files"}
+	got, ok := pm.Lookup(key)
+	if !ok || !got.Verified() {
+		t.Fatal("ProfileMap must remain intact and Verified after input mutation")
+	}
+	if d, err := got.Digest(); err != nil || d != origDigest {
+		t.Fatalf("stored profile digest changed: %q (%v), want %q", d, err, origDigest)
+	}
+
+	// Mutate retrieved copy and its accessor returns.
+	*got.Arguments["mode"].MaxLen = 1
+	got.Arguments["mode"].Enum[0] = "mutated"
+	got.Composites["repo"].Fields[1] = "mutated"
+	got.Card.Fields[1] = "mutated"
+	cf := got.ConstrainedFields()
+	cf["path"] = "cidr"
+	scf := got.SortedConstrainedFields()
+	scf[0] = "mutated"
+
+	got2, ok := pm.Lookup(key)
+	if !ok || !got2.Verified() {
+		t.Fatal("ProfileMap must remain intact after mutating Lookup result")
+	}
+	if d, err := got2.Digest(); err != nil || d != origDigest {
+		t.Fatalf("second Lookup digest changed: %q (%v), want %q", d, err, origDigest)
 	}
 }

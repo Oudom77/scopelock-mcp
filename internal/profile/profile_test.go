@@ -218,18 +218,22 @@ func TestValidateAgainstSchemaRejectsForbiddenKeywordsAndAdditionalProperties(t 
 		t.Fatalf("schema with additionalProperties=false should pass: %v", err)
 	}
 
-	// Forbidden top-level JSON Schema keywords.
+	// Forbidden top-level JSON Schema keywords (F2 + F7).
 	forbidden := map[string]any{
-		"$ref":              "#/defs/other",
-		"oneOf":             []any{map[string]any{"type": "object"}},
-		"anyOf":             []any{map[string]any{"type": "object"}},
-		"allOf":             []any{map[string]any{"type": "object"}},
-		"not":               map[string]any{"type": "null"},
-		"patternProperties": map[string]any{"^x-": map[string]any{"type": "string"}},
-		"dependentSchemas":  map[string]any{"target": map[string]any{"type": "object"}},
-		"if":                map[string]any{"properties": map[string]any{"target": map[string]any{"const": "1.2.3.4"}}},
-		"then":              map[string]any{"type": "object"},
-		"else":              map[string]any{"type": "object"},
+		"$ref":                  "#/defs/other",
+		"oneOf":                 []any{map[string]any{"type": "object"}},
+		"anyOf":                 []any{map[string]any{"type": "object"}},
+		"allOf":                 []any{map[string]any{"type": "object"}},
+		"not":                   map[string]any{"type": "null"},
+		"patternProperties":     map[string]any{"^x-": map[string]any{"type": "string"}},
+		"dependencies":          map[string]any{"target": []any{"ports"}},
+		"dependentRequired":     map[string]any{"target": []any{"ports"}},
+		"dependentSchemas":      map[string]any{"target": map[string]any{"type": "object"}},
+		"unevaluatedProperties": false,
+		"unevaluatedItems":      false,
+		"if":                    map[string]any{"properties": map[string]any{"target": map[string]any{"const": "1.2.3.4"}}},
+		"then":                  map[string]any{"type": "object"},
+		"else":                  map[string]any{"type": "object"},
 	}
 	for kw, val := range forbidden {
 		schema := map[string]any{
@@ -562,5 +566,94 @@ func TestPassthroughStringRejectsUFFFDAndLoneSurrogates(t *testing.T) {
 		if _, err := p.Extract(json.RawMessage(raw)); err == nil {
 			t.Errorf("Extract(%q) must reject U+FFFD/surrogate/invalid UTF-8", string(raw))
 		}
+	}
+}
+
+// TestProfileDeepImmutability (F6 regression): Clone and accessors must not
+// share maps, slices, or bound pointers with a verified Profile.
+func TestProfileDeepImmutability(t *testing.T) {
+	maxLen := 16
+	minPage := int64(1)
+	maxPage := int64(50)
+	schema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"owner": {"type": "string"},
+			"repo": {"type": "string"},
+			"path": {"type": "string"},
+			"format": {"type": "string"},
+			"page": {"type": "integer"}
+		},
+		"required": ["owner", "repo", "path"]
+	}`)
+	orig, _ := profiletest.MustVerify(t, profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "github", Name: "get_file"},
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"path":   {Bind: "constrained", Primitive: "path_prefix", Required: true},
+			"format": {Bind: "passthrough", Type: "string", MaxLen: &maxLen, Enum: []string{"raw", "html"}},
+			"page":   {Bind: "passthrough", Type: "int", Min: &minPage, Max: &maxPage},
+		},
+		Composites: map[string]profile.CompositeSpec{
+			"repo": {Primitive: "repo", Fields: []string{"owner", "repo"}, Required: true},
+		},
+		Output: profile.OutputSpec{MaxBytes: 65536},
+		Card:   profile.CardSpec{Verb: "Read file", Fields: []string{"repo", "path"}},
+	}, schema)
+
+	origDigest, err := orig.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := orig.Clone()
+
+	// Mutate every map, slice, and pointer on orig after cloning.
+	*orig.Arguments["format"].MaxLen = 9999
+	orig.Arguments["format"].Enum[0] = "evil"
+	*orig.Arguments["page"].Min = -999
+	*orig.Arguments["page"].Max = 999999
+	orig.Arguments["injected"] = profile.ArgSpec{Bind: "forbidden"}
+	orig.Composites["repo"].Fields[0] = "tampered"
+	orig.Card.Fields[0] = "tampered"
+	orig.Contract = "sha256:" + strings.Repeat("0", 64)
+
+	if orig.Verified() {
+		t.Fatal("mutated orig must fail Verified()")
+	}
+	if !clone.Verified() {
+		t.Fatal("clone must remain Verified() after orig is mutated")
+	}
+	gotDigest, err := clone.Digest()
+	if err != nil || gotDigest != origDigest {
+		t.Fatalf("clone Digest = %q (%v), want %q", gotDigest, err, origDigest)
+	}
+
+	// Mutate maps/slices returned by accessors on clone.
+	cf := clone.ConstrainedFields()
+	cf["path"] = "tampered"
+	cf["injected"] = "cidr"
+	scf := clone.SortedConstrainedFields()
+	scf[0] = "tampered"
+
+	if !clone.Verified() {
+		t.Fatal("mutating accessor returns must not affect clone.Verified()")
+	}
+	if clone.ConstrainedFields()["path"] != "path_prefix" {
+		t.Fatal("mutating ConstrainedFields return mutated clone")
+	}
+	if clone.SortedConstrainedFields()[0] != "path" {
+		t.Fatal("mutating SortedConstrainedFields return mutated clone")
+	}
+	// Original bounds still enforced on clone: format="evil" and page=999 must still be rejected.
+	if _, err := clone.Extract(json.RawMessage(`{"owner":"acme","repo":"app","path":"docs","format":"evil"}`)); err == nil {
+		t.Fatal("clone must still reject mutated enum value")
+	}
+	if _, err := clone.Extract(json.RawMessage(`{"owner":"acme","repo":"app","path":"docs","page":999}`)); err == nil {
+		t.Fatal("clone must still enforce original max page bound")
+	}
+	if _, err := clone.Extract(json.RawMessage(`{"owner":"acme","repo":"app","path":"docs","format":"raw","page":10}`)); err != nil {
+		t.Fatalf("clone must still accept valid input: %v", err)
 	}
 }

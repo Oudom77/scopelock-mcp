@@ -3,6 +3,7 @@ package policy
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -74,36 +75,57 @@ type ProfileLookup interface {
 	Lookup(key ToolKey) (*profile.Profile, bool)
 }
 
-// ProfileMap is a map-backed ProfileLookup.
-type ProfileMap map[ToolKey]*profile.Profile
-
-// Lookup implements ProfileLookup.
-func (m ProfileMap) Lookup(key ToolKey) (*profile.Profile, bool) {
-	p, ok := m[key]
-	return p, ok && p != nil
+// ProfileMap is an immutable, opaque registry of verified tool profiles keyed
+// strictly by each profile's own ToolKey. It can only be populated through
+// NewProfileMap; callers cannot construct map literals, convert maps, or mutate
+// entries. Lookup returns an independent deep clone.
+type ProfileMap struct {
+	byKey map[ToolKey]*profile.Profile
 }
 
-// NewProfileMap indexes verified profiles by their ToolKey, rejecting nil,
-// unverified, invalid, or duplicate entries.
-func NewProfileMap(profiles ...*profile.Profile) (ProfileMap, error) {
-	m := make(ProfileMap, len(profiles))
+// Lookup implements ProfileLookup, returning a fresh deep copy of the verified
+// profile registered under key, or (nil, false) on any missing or inconsistent
+// entry.
+func (m *ProfileMap) Lookup(key ToolKey) (*profile.Profile, bool) {
+	if m == nil || m.byKey == nil {
+		return nil, false
+	}
+	p, ok := m.byKey[key]
+	if !ok || p == nil || !p.Verified() {
+		return nil, false
+	}
+	if p.Tool.Upstream != key.Upstream || p.Tool.Name != key.Tool {
+		return nil, false
+	}
+	return p.Clone(), true
+}
+
+// NewProfileMap indexes verified profiles by each profile's own ToolKey,
+// deep-copying every profile on registration and rejecting nil, unverified,
+// invalid, or duplicate entries.
+func NewProfileMap(profiles ...*profile.Profile) (*ProfileMap, error) {
+	byKey := make(map[ToolKey]*profile.Profile, len(profiles))
 	for _, p := range profiles {
 		if p == nil {
 			return nil, errors.New("scopev2: nil profile")
 		}
-		if !p.Verified() {
-			return nil, fmt.Errorf("scopev2: profile %s/%s is not verified via LoadForTool", p.Tool.Upstream, p.Tool.Name)
+		cp := p.Clone()
+		if !cp.Verified() {
+			return nil, fmt.Errorf("scopev2: profile %s/%s is not verified via LoadForTool", cp.Tool.Upstream, cp.Tool.Name)
 		}
-		if err := p.Validate(); err != nil {
+		if err := cp.Validate(); err != nil {
 			return nil, err
 		}
-		key := ToolKey{Upstream: p.Tool.Upstream, Tool: p.Tool.Name}
-		if _, dup := m[key]; dup {
+		key := ToolKey{Upstream: cp.Tool.Upstream, Tool: cp.Tool.Name}
+		if _, err := key.OperationID(); err != nil {
+			return nil, err
+		}
+		if _, dup := byKey[key]; dup {
 			return nil, fmt.Errorf("scopev2: duplicate profile for %s/%s", key.Upstream, key.Tool)
 		}
-		m[key] = p
+		byKey[key] = cp
 	}
-	return m, nil
+	return &ProfileMap{byKey: byKey}, nil
 }
 
 // Normalize validates s against profiles and returns a canonical copy:
@@ -193,23 +215,28 @@ func normalizeGrant(g Grant, profiles ProfileLookup) (Grant, []byte, error) {
 		return Grant{}, nil, err
 	}
 	prof, ok := profiles.Lookup(g.Tool)
-	if !ok {
+	if !ok || prof == nil {
 		return Grant{}, nil, fmt.Errorf("unknown tool %s/%s", g.Tool.Upstream, g.Tool.Tool)
 	}
+	prof = prof.Clone()
 	if !prof.Verified() {
 		return Grant{}, nil, fmt.Errorf("profile for %s/%s is not verified via LoadForTool", g.Tool.Upstream, g.Tool.Tool)
+	}
+	if prof.Tool.Upstream != g.Tool.Upstream || prof.Tool.Name != g.Tool.Tool {
+		return Grant{}, nil, fmt.Errorf("profile tool mismatch: lookup returned %s/%s for grant %s/%s",
+			prof.Tool.Upstream, prof.Tool.Name, g.Tool.Upstream, g.Tool.Tool)
 	}
 	if err := prof.Validate(); err != nil {
 		return Grant{}, nil, fmt.Errorf("invalid profile for %s/%s: %w", g.Tool.Upstream, g.Tool.Tool, err)
 	}
-	if !profile.ValidSHA256Digest(g.Contract) || g.Contract != prof.Contract {
+	if !profile.ValidSHA256Digest(g.Contract) || subtle.ConstantTimeCompare([]byte(g.Contract), []byte(prof.Contract)) != 1 {
 		return Grant{}, nil, errors.New("contract digest missing or does not match profile")
 	}
 	profDigest, err := prof.Digest()
 	if err != nil {
 		return Grant{}, nil, err
 	}
-	if !profile.ValidSHA256Digest(g.Profile) || g.Profile != profDigest {
+	if !profile.ValidSHA256Digest(g.Profile) || subtle.ConstantTimeCompare([]byte(g.Profile), []byte(profDigest)) != 1 {
 		return Grant{}, nil, errors.New("profile digest missing or does not match profile")
 	}
 
