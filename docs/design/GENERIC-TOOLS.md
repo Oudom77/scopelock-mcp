@@ -132,7 +132,7 @@ Child clauses must each be `SubsetOf` some parent clause (sound and conservative
 
 ## 5. Third tool: GitHub, read-only, repository-scoped
 
-Target: the official GitHub MCP server's file-read tool (exact tool name, toolset and read-only mode to be confirmed from the prior-art survey and `tools/list` at review time). Deliverables: an `upstreams.yaml` entry, one profile file, one pin. The GitHub credential is a fine-grained, read-only token bound to the upstream process and never forwarded to the agent. CI uses a local fixture MCP server that mimics the tool's schema (no network); a live run with a real token happens only with the user's explicit OK.
+Target: `get_file_contents` from the official `github/github-mcp-server` (`repos` toolset), run with `--read-only` as defence in depth (prior-art §6). The exact schema is taken from `tools/list` at review time and pinned. Why this tool is the right demo: the published "toxic agent flow" (prior-art §6) shows that read-only mode and a valid token still let an injected agent read *other private repos*; a per-mission `repo` + `path_prefix` clause is exactly what a tool-level gateway cannot express. Search tools (`search_code`, free-text `query` with `repo:`/`org:` qualifiers) are deliberately **not** configuration-only: they need a dedicated qualifier validator (§4.6) and are the P5 validator example. Deliverables: an `upstreams.yaml` entry, one profile file, one pin. The GitHub credential is a fine-grained, read-only token bound to the upstream process and never forwarded to the agent. CI uses a local fixture MCP server that mimics the tool's schema (no network); a live run with a real token happens only with the user's explicit OK.
 
 ## 6. Security claims we will and will not make
 
@@ -151,11 +151,20 @@ Will not: that a reviewed profile captures every semantic risk of a tool; that p
 
 **P4 — GitHub read-only via configuration only.** *Accept:* the commit that adds it touches only `tools/`, `upstreams.yaml` and docs/tests (CI check on changed paths); repo- and path-scoped reads allowed, other repos/paths and all write tools denied with zero upstream calls; token never in agent env, args, results or logs (grep test); fixture CI run passes; optional live run documented.
 
-**P5 — Dedicated validator + evaluation hooks.** *Accept:* one validator example (e.g. URL origin with redirect policy) that can only reject/add facts; evaluation harness can drive the same profiles through baselines (§8).
+**P5 — Dedicated validator + evaluation hooks.** *Accept:* one validator example, GitHub `search_code`: parse the query, reject conflicting or missing `repo:`/`org:`/`user:` qualifiers, emit the scoped repo as a fact; it can only reject or add facts; qualifier-bypass corpus (case, quoting, `OR`, duplicates) all denied; evaluation harness can drive the same profiles through baselines (§8).
 
 ## 8. Capstone implications
 
-The profile layer is the fairness lever: the same reviewed profiles can be compiled to (1) no gateway / host permissions, (2) tool-level allow/deny (typical MCP gateway), (3) a central argument-level PDP (OPA or Cedar, alternative B), and (4) ScopeLock capabilities. Same tools, same semantics, different enforcement models; measure attack-corpus block rate, over-privilege (granted vs exercised), approval burden, delegation correctness, latency, and developer effort (lines of config per tool).
+Prior art (survey §2) shows the field today: tool-level ACLs (Kong `ai-mcp-proxy`, agentgateway CEL, Cloudflare portals), quarantine and hash pinning without argument scope (mcpproxy-go, mcp-scan), and central argument-level policy (ToolHive + Cedar `arg_*`, Envoy `ext_authz` + OPA). None of the surveyed systems combine argument-level scope with offline monotonic delegation; where the survey could not verify a feature it says `UNVERIFIED`, and we must not claim novelty beyond what it verified. We reuse: quarantine-on-add, versioned pin hashes, filtering `tools/list` *and* checking `tools/call`, Cedar-style typed entities as the model for primitives.
+
+The profile layer is the fairness lever: the same reviewed profiles can be compiled to (1) no gateway / host permissions, (2) tool-level allow/deny (typical MCP gateway), (3) a central argument-level PDP (OPA or Cedar, alternative B), and (4) ScopeLock capabilities. Same tools, same semantics, different enforcement models.
+
+Fairness rules (from the independent review of the survey):
+* Baseline (3) is the **strong** comparator and gets its best configuration: per-argument rules generated from the same profiles, signed short-lived JWTs (so it also verifies offline), and its native revocation. Tool-level (2) is kept only to show what argument scope adds, not as the main rival.
+* Measure where ScopeLock may **lose**, not only where it wins: policy authoring and review effort, expressiveness limits (what a profile cannot say), operator effort, token size and verification CPU across attenuation chains, latency, false-deny rate on benign multi-step tasks, approval burden.
+* Ablations: ScopeLock without pinning, without clause correlation (today's cross-product), without attenuation (single root per subagent).
+* Design properties (gateway holds only the public key) are stated as properties, not reported as measured results.
+* Security corpus: attack-block rate on cross-resource exfiltration, widening delegation, cross-session reuse, rug pulls, parser/qualifier bypass, written before results are run.
 
 ## 9. Risks
 
