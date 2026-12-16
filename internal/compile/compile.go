@@ -11,6 +11,7 @@
 package compile
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"regexp"
@@ -112,6 +113,8 @@ func formatTerm(t biscuit.Term) string {
 // Authority compiles a normalized ScopeV2 into an authority block containing
 // right(...) facts, an audience check, expiry/semantics checks, the grant
 // disjunction check, and optional context/role/depth checks.
+// It fails closed unless audience is non-empty and matches scope.Audience
+// (ensuring the signed audience is identical to what ScopeV2.Digest covers).
 func Authority(scope policy.ScopeV2, audience string, profiles policy.ProfileLookup) (CompiledBlock, error) {
 	if audience == "" {
 		return CompiledBlock{}, errors.New("compile: audience is required")
@@ -119,6 +122,9 @@ func Authority(scope policy.ScopeV2, audience string, profiles policy.ProfileLoo
 	norm, err := scope.Normalize(profiles)
 	if err != nil {
 		return CompiledBlock{}, err
+	}
+	if norm.Audience != audience {
+		return CompiledBlock{}, errors.New("compile: scope audience does not match signing audience")
 	}
 	ops, err := norm.Operations()
 	if err != nil {
@@ -136,7 +142,7 @@ func Authority(scope policy.ScopeV2, audience string, profiles policy.ProfileLoo
 		params[key] = biscuit.String(op)
 		fmt.Fprintf(&header, "right({%s});\n", key)
 	}
-	params["aud"] = biscuit.String(audience)
+	params["aud"] = biscuit.String(norm.Audience)
 	header.WriteString("check if audience({aud});\n")
 
 	return CompiledBlock{
@@ -228,13 +234,16 @@ func compileGrant(idx int, g policy.Grant, params parser.ParametersMap) ([]strin
 	}
 	slices.Sort(fields)
 
-	for _, field := range fields {
+	for fieldIdx, field := range fields {
 		c := g.Constraints[field]
 		prim, ok := primitive.Lookup(c.Primitive)
 		if !ok {
 			return nil, fmt.Errorf("unknown primitive %q", c.Primitive)
 		}
-		paramBase := fmt.Sprintf("g%d_%s", idx, field)
+		// Derive parameter and variable names strictly from grant index + sorted
+		// field index (never from the field name) so arbitrary field names like
+		// "op", "contract", "profile", "r", "r_owner" can never collide.
+		paramBase := fmt.Sprintf("g%d_f%d", idx, fieldIdx)
 		branches, err := prim.CompileConstraint(field, paramBase, c.Values)
 		if err != nil {
 			return nil, fmt.Errorf("field %q: %w", field, err)
@@ -306,6 +315,10 @@ func AmbientFacts(req AmbientRequest) ([]biscuit.Fact, error) {
 	profDigest, err := req.Profile.Digest()
 	if err != nil {
 		return nil, err
+	}
+	if !profile.ValidSHA256Digest(req.Extracted.ProfileDigest) ||
+		subtle.ConstantTimeCompare([]byte(req.Extracted.ProfileDigest), []byte(profDigest)) != 1 {
+		return nil, errors.New("compile: extracted arguments profile digest does not match profile")
 	}
 	fieldFacts, err := req.Extracted.Facts(req.Profile)
 	if err != nil {

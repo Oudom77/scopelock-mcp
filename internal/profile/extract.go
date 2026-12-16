@@ -1,12 +1,14 @@
 package profile
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"scopelock-mcp/internal/primitive"
 	"scopelock-mcp/internal/strictjson"
@@ -14,9 +16,11 @@ import (
 )
 
 // ExtractedArgs holds the strictly parsed, canonicalized arguments of one tool
-// call. Only CanonicalJSON (re-serialized from canonical values) is ever
-// forwarded to an upstream tool; raw request bytes are never forwarded.
+// call together with the digest of the Profile used to extract them. Only
+// CanonicalJSON (re-serialized from canonical values) is ever forwarded to an
+// upstream tool; raw request bytes are never forwarded.
 type ExtractedArgs struct {
+	ProfileDigest string
 	Constrained   map[string]primitive.Arg
 	Forward       map[string]any
 	CanonicalJSON []byte
@@ -25,9 +29,10 @@ type ExtractedArgs struct {
 // Extract strictly validates raw JSON tool arguments against p, canonicalizes
 // every constrained and composite argument through its primitive, enforces
 // passthrough bounds and forbidden bindings, and produces canonical forwarded
-// JSON bytes.
+// JSON bytes bound to p.Digest().
 func (p *Profile) Extract(raw json.RawMessage) (*ExtractedArgs, error) {
-	if err := p.Validate(); err != nil {
+	profDigest, err := p.Digest()
+	if err != nil {
 		return nil, err
 	}
 	// 1. Strict JSON validation: UTF-8, size limit, depth limit, no duplicate
@@ -68,8 +73,9 @@ func (p *Profile) Extract(raw json.RawMessage) (*ExtractedArgs, error) {
 	}
 
 	out := &ExtractedArgs{
-		Constrained: make(map[string]primitive.Arg),
-		Forward:     make(map[string]any),
+		ProfileDigest: profDigest,
+		Constrained:   make(map[string]primitive.Arg),
+		Forward:       make(map[string]any),
 	}
 
 	// 2. Direct arguments (sorted for deterministic error reporting).
@@ -179,6 +185,12 @@ func extractPassthrough(name string, spec ArgSpec, raw json.RawMessage) (any, er
 		if !ok {
 			return nil, fmt.Errorf("extract: passthrough %q expects string", name)
 		}
+		if hasLoneSurrogateEscape(raw) {
+			return nil, fmt.Errorf("extract: passthrough %q contains lone UTF-16 surrogate escape", name)
+		}
+		if !utf8.ValidString(s) || strings.ContainsRune(s, utf8.RuneError) {
+			return nil, fmt.Errorf("extract: passthrough %q contains invalid UTF-8 or U+FFFD replacement character", name)
+		}
 		if strings.ContainsRune(s, 0) {
 			return nil, fmt.Errorf("extract: passthrough %q contains NUL byte", name)
 		}
@@ -239,14 +251,68 @@ func isStrictIntLiteral(s string) bool {
 	return true
 }
 
+// hasLoneSurrogateEscape reports whether a raw JSON string token contains any
+// unpaired UTF-16 surrogate escape (\uD800..\uDFFF). Go's encoding/json
+// silently replaces lone surrogates with U+FFFD; checking raw escapes catches
+// them explicitly.
+func hasLoneSurrogateEscape(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
+		return false
+	}
+	body := s[1 : len(s)-1]
+	for i := 0; i < len(body); i++ {
+		if body[i] != '\\' {
+			continue
+		}
+		if i+1 >= len(body) {
+			return true
+		}
+		if body[i+1] != 'u' {
+			i++
+			continue
+		}
+		if i+6 > len(body) {
+			return true
+		}
+		code, err := strconv.ParseUint(body[i+2:i+6], 16, 16)
+		if err != nil {
+			return true
+		}
+		switch {
+		case code >= 0xD800 && code <= 0xDBFF:
+			// High surrogate must be immediately followed by \uDC00..\uDFFF.
+			if i+12 > len(body) || body[i+6] != '\\' || body[i+7] != 'u' {
+				return true
+			}
+			low, err := strconv.ParseUint(body[i+8:i+12], 16, 16)
+			if err != nil || low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			i += 11
+		case code >= 0xDC00 && code <= 0xDFFF:
+			// Unpaired low surrogate.
+			return true
+		default:
+			i += 5
+		}
+	}
+	return false
+}
+
 // Facts emits all primitive ambient facts for e under profile p in
-// deterministic sorted field order.
+// deterministic sorted field order. Fails closed if e.ProfileDigest does not
+// match p.Digest().
 func (e *ExtractedArgs) Facts(p *Profile) ([]primitive.Fact, error) {
 	if e == nil || p == nil {
 		return nil, errors.New("extract: nil args or profile")
 	}
-	if err := p.Validate(); err != nil {
+	profDigest, err := p.Digest()
+	if err != nil {
 		return nil, err
+	}
+	if !ValidSHA256Digest(e.ProfileDigest) || subtle.ConstantTimeCompare([]byte(e.ProfileDigest), []byte(profDigest)) != 1 {
+		return nil, errors.New("extract: extracted arguments profile digest does not match profile")
 	}
 	cf := p.ConstrainedFields()
 	var facts []primitive.Fact

@@ -5,6 +5,7 @@ package profile
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/internal/primitive"
 	"scopelock-mcp/internal/strictjson"
@@ -106,21 +109,60 @@ type Profile struct {
 	Card           CardSpec                 `json:"card"`
 }
 
-// Load reads, strictly parses, and validates a profile JSON file.
-func Load(path string) (*Profile, error) {
+// LoadForTool strictly parses and validates a profile JSON document against a
+// concrete upstream MCP tool definition. It fails closed unless:
+//   - the profile itself is valid (including fact budget <= 200),
+//   - tool is non-nil and tool.Name matches profile.tool.name,
+//   - profile.contract matches toolcontract.Fingerprint(tool), and
+//   - every property of tool.InputSchema is bound (ValidateAgainstSchema).
+//
+// Production callers MUST load profiles through LoadForTool or LoadFileForTool.
+func LoadForTool(profileJSON []byte, tool *mcp.Tool) (*Profile, error) {
+	if tool == nil {
+		return nil, errors.New("profile: tool definition is required")
+	}
+	p, err := loadBytes(profileJSON)
+	if err != nil {
+		return nil, err
+	}
+	if tool.Name != p.Tool.Name {
+		return nil, fmt.Errorf("profile: tool name mismatch (profile=%q, tool=%q)", p.Tool.Name, tool.Name)
+	}
+	fp, err := toolcontract.Fingerprint(tool)
+	if err != nil {
+		return nil, fmt.Errorf("profile: fingerprint tool %q: %w", tool.Name, err)
+	}
+	if subtle.ConstantTimeCompare([]byte(fp), []byte(p.Contract)) != 1 {
+		return nil, fmt.Errorf("profile: contract fingerprint mismatch for %q (profile=%s, tool=%s)", tool.Name, p.Contract, fp)
+	}
+	if err := p.ValidateAgainstSchema(tool.InputSchema); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// LoadFileForTool reads a profile JSON file and validates it against tool via
+// LoadForTool.
+func LoadFileForTool(path string, tool *mcp.Tool) (*Profile, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	p, err := LoadBytes(raw)
+	p, err := LoadForTool(raw, tool)
 	if err != nil {
 		return nil, fmt.Errorf("profile %s: %w", path, err)
 	}
 	return p, nil
 }
 
-// LoadBytes strictly parses and validates a profile JSON document.
-func LoadBytes(raw []byte) (*Profile, error) {
+// LoadBytesUnverifiedForTest parses and validates a profile without verifying
+// it against a live MCP tool definition or inputSchema. Test-only: production
+// code must use LoadForTool or LoadFileForTool.
+func LoadBytesUnverifiedForTest(raw []byte) (*Profile, error) {
+	return loadBytes(raw)
+}
+
+func loadBytes(raw []byte) (*Profile, error) {
 	var p Profile
 	if err := strictjson.Decode(raw, &p); err != nil {
 		return nil, err
@@ -455,12 +497,14 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 	}
 
 	bound := map[string]string{} // prop -> binding kind ("constrained"|"passthrough"|"forbidden"|"composite")
+	compByField := map[string]CompositeSpec{}
 	for k, spec := range p.Arguments {
 		bound[k] = spec.Bind
 	}
 	for _, cspec := range p.Composites {
 		for _, f := range cspec.Fields {
 			bound[f] = "composite"
+			compByField[f] = cspec
 		}
 	}
 
@@ -477,7 +521,8 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 		}
 	}
 
-	// Any schema-required property bound as constrained or passthrough must be marked required.
+	// Any schema-required property bound as constrained, passthrough, or
+	// composite source field must be marked required.
 	if rawReq, ok := obj["required"]; ok && rawReq != nil {
 		reqArr, ok := rawReq.([]any)
 		if !ok {
@@ -488,8 +533,14 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 			if !ok {
 				return errors.New("profile: inputSchema.required entry must be a string")
 			}
+			if _, ok := schemaProps[reqProp]; !ok {
+				return fmt.Errorf("profile: inputSchema.required references unknown property %q", reqProp)
+			}
 			if spec, ok := p.Arguments[reqProp]; ok && spec.Bind != "forbidden" && !spec.Required {
 				return fmt.Errorf("profile: schema-required property %q must have required=true", reqProp)
+			}
+			if cspec, ok := compByField[reqProp]; ok && !cspec.Required {
+				return fmt.Errorf("profile: schema-required composite source field %q must belong to a required composite", reqProp)
 			}
 		}
 	}

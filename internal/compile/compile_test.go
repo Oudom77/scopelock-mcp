@@ -1,10 +1,12 @@
 package compile_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"flag"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +16,11 @@ import (
 	"github.com/eclipse-biscuit/biscuit-go/v2"
 	"github.com/eclipse-biscuit/biscuit-go/v2/datalog"
 	"github.com/eclipse-biscuit/biscuit-go/v2/parser"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"scopelock-mcp/internal/backend"
 	"scopelock-mcp/internal/compile"
+	"scopelock-mcp/internal/mocktool"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/profile"
 )
@@ -41,11 +46,26 @@ func testKeys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 
 func loadLabProfiles(t *testing.T) (policy.ProfileMap, *profile.Profile, *profile.Profile) {
 	t.Helper()
-	scanP, err := profile.Load(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"))
+	const secret = "0123456789abcdef0123456789abcdef"
+	mock := mocktool.New()
+	srv := httptest.NewServer(mock.MCPHandler(secret))
+	defer srv.Close()
+
+	c := backend.New(srv.URL, secret, 3*time.Second)
+	tools, err := c.ListTools(context.Background())
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	byName := make(map[string]*mcp.Tool, len(tools))
+	for _, tool := range tools {
+		byName[tool.Name] = tool
+	}
+
+	scanP, err := profile.LoadFileForTool(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"), byName["scan_tcp"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	artP, err := profile.Load(filepath.Join("..", "..", "configs", "tools", "lab", "read_lab_artifact.json"))
+	artP, err := profile.LoadFileForTool(filepath.Join("..", "..", "configs", "tools", "lab", "read_lab_artifact.json"), byName["read_lab_artifact"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +193,8 @@ func TestGoldenDatalogStableOver100Runs(t *testing.T) {
 					nets = []string{"10.0.0.5/32", "192.168.56.0/24"}
 				}
 				sc := policy.ScopeV2{
-					Version: 2,
+					Version:  2,
+					Audience: testAudience,
 					Grants: []policy.Grant{grantFor(t, scanP, map[string]policy.Constraint{
 						"target": {Primitive: "cidr", Values: nets},
 						"ports":  {Primitive: "int_set", Values: ports},
@@ -192,7 +213,8 @@ func TestGoldenDatalogStableOver100Runs(t *testing.T) {
 					arts = []string{"auth-log-01", "web-access-01", "auth-log-01"}
 				}
 				sc := policy.ScopeV2{
-					Version: 2,
+					Version:  2,
+					Audience: testAudience,
 					Grants: []policy.Grant{grantFor(t, artP, map[string]policy.Constraint{
 						"artifact_id": {Primitive: "id_set", Values: arts},
 					})},
@@ -218,6 +240,7 @@ func TestGoldenDatalogStableOver100Runs(t *testing.T) {
 				}
 				sc := policy.ScopeV2{
 					Version:            2,
+					Audience:           testAudience,
 					Grants:             grants,
 					NotAfter:           fixedExp,
 					ContextID:          "mission-42",
@@ -279,7 +302,8 @@ func TestBiscuitSingleGrantRoundTrip(t *testing.T) {
 	maxDepth := 1
 
 	sc := policy.ScopeV2{
-		Version: 2,
+		Version:  2,
+		Audience: testAudience,
 		Grants: []policy.Grant{
 			grantFor(t, scanP, map[string]policy.Constraint{
 				"target": {Primitive: "cidr", Values: []string{"192.168.56.0/24", "fd00::/64"}},
@@ -358,7 +382,8 @@ func TestBiscuitGrantsNeverCombine(t *testing.T) {
 	const hostB = "192.168.56.20"
 
 	sc := policy.ScopeV2{
-		Version: 2,
+		Version:  2,
+		Audience: testAudience,
 		Grants: []policy.Grant{
 			grantFor(t, scanP, map[string]policy.Constraint{
 				"target": {Primitive: "cidr", Values: []string{hostA + "/32"}},
@@ -433,7 +458,8 @@ func TestBiscuitRepoDisjunctionStaysIsolatedPerGrant(t *testing.T) {
 	}
 
 	sc := policy.ScopeV2{
-		Version: 2,
+		Version:  2,
+		Audience: testAudience,
 		Grants: []policy.Grant{
 			grantFor(t, ghP, map[string]policy.Constraint{
 				"repo": {Primitive: "repo", Values: []string{"acme/*", "gamma/one"}},
@@ -642,16 +668,19 @@ func TestAttenuationNarrowingEveryPrimitive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			parentScope := policy.ScopeV2{
 				Version:  2,
+				Audience: testAudience,
 				Grants:   []policy.Grant{grantFor(t, tc.prof, tc.parentConstraints)},
 				NotAfter: fixedExp,
 			}
 			childScope := policy.ScopeV2{
 				Version:  2,
+				Audience: testAudience,
 				Grants:   []policy.Grant{grantFor(t, tc.prof, tc.childConstraints)},
 				NotAfter: fixedExp.Add(-5 * time.Minute),
 			}
 			wideScope := policy.ScopeV2{
 				Version:  2,
+				Audience: testAudience,
 				Grants:   []policy.Grant{grantFor(t, tc.prof, tc.wideConstraints)},
 				NotAfter: fixedExp.Add(time.Hour),
 			}
@@ -729,7 +758,8 @@ func TestFactBudgetRejectionInCompile(t *testing.T) {
 		{Upstream: "lab", Tool: "over_budget"}: badProf,
 	}
 	sc := policy.ScopeV2{
-		Version: 2,
+		Version:  2,
+		Audience: testAudience,
 		Grants: []policy.Grant{{
 			Tool:     policy.ToolKey{Upstream: "lab", Tool: "over_budget"},
 			Contract: badProf.Contract,
@@ -776,7 +806,8 @@ func TestTwoFieldsSamePrimitiveNoVarCollision(t *testing.T) {
 		t.Fatal(err)
 	}
 	sc := policy.ScopeV2{
-		Version: 2,
+		Version:  2,
+		Audience: testAudience,
 		Grants: []policy.Grant{grantFor(t, p, map[string]policy.Constraint{
 			"src_id": {Primitive: "id_set", Values: []string{"src-1"}},
 			"dst_id": {Primitive: "id_set", Values: []string{"dst-2"}},
@@ -799,7 +830,8 @@ func TestHolderForgedFactsCannotSatisfyAuthorityChecks(t *testing.T) {
 
 	// Root grants ONLY scan_tcp on 192.168.56.10:80.
 	sc := policy.ScopeV2{
-		Version: 2,
+		Version:  2,
+		Audience: testAudience,
 		Grants: []policy.Grant{grantFor(t, scanP, map[string]policy.Constraint{
 			"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
 			"ports":  {Primitive: "int_set", Values: []string{"80"}},
@@ -833,5 +865,124 @@ func TestHolderForgedFactsCannotSatisfyAuthorityChecks(t *testing.T) {
 	}
 	if err := authorizeCall(t, pub, forgedTok, artP, `{"artifact_id":"auth-log-01"}`); err == nil {
 		t.Fatal("forged holder right() fact bypassed authority allow policy")
+	}
+}
+
+// TestCollisionProofParameterAndVariableNames (Item 6 regression): fields named
+// "r", "r_owner", "op", "contract", and "profile" must never collide with grant
+// metadata parameters (g0_op, g0_contract, g0_profile) or repo wildcard params.
+func TestCollisionProofParameterAndVariableNames(t *testing.T) {
+	pub, priv := testKeys(t)
+	p := &profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "lab", Name: "tricky_names"},
+		Contract:       "sha256:" + strings.Repeat("7", 64),
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"r_owner":  {Bind: "constrained", Primitive: "id_set", Required: true},
+			"op":       {Bind: "constrained", Primitive: "id_set", Required: true},
+			"contract": {Bind: "constrained", Primitive: "id_set", Required: true},
+			"profile":  {Bind: "constrained", Primitive: "id_set", Required: true},
+		},
+		Composites: map[string]profile.CompositeSpec{
+			"r": {Primitive: "repo", Fields: []string{"owner", "repo"}, Required: true},
+		},
+		Output: profile.OutputSpec{MaxBytes: 1024},
+		Card:   profile.CardSpec{Verb: "Tricky names", Fields: []string{"r", "r_owner", "op", "contract", "profile"}},
+	}
+	pm, err := policy.NewProfileMap(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants: []policy.Grant{grantFor(t, p, map[string]policy.Constraint{
+			"r":        {Primitive: "repo", Values: []string{"acme/*", "beta/app"}},
+			"r_owner":  {Primitive: "id_set", Values: []string{"owner-1"}},
+			"op":       {Primitive: "id_set", Values: []string{"op-1"}},
+			"contract": {Primitive: "id_set", Values: []string{"contract-1"}},
+			"profile":  {Primitive: "id_set", Values: []string{"profile-1"}},
+		})},
+		NotAfter: fixedExp,
+	}
+	tok := issueToken(t, priv, sc, pm)
+
+	// Allowed: both wildcard and exact branches of "r", with matching tricky field values.
+	for _, args := range []string{
+		`{"owner":"acme","repo":"any","r_owner":"owner-1","op":"op-1","contract":"contract-1","profile":"profile-1"}`,
+		`{"owner":"beta","repo":"app","r_owner":"owner-1","op":"op-1","contract":"contract-1","profile":"profile-1"}`,
+	} {
+		if err := authorizeCall(t, pub, tok, p, args); err != nil {
+			t.Fatalf("expected allow for %s, got %v", args, err)
+		}
+	}
+	// Denied: wrong value on any single one of the 5 fields.
+	for _, args := range []string{
+		`{"owner":"evil","repo":"app","r_owner":"owner-1","op":"op-1","contract":"contract-1","profile":"profile-1"}`,
+		`{"owner":"acme","repo":"any","r_owner":"owner-2","op":"op-1","contract":"contract-1","profile":"profile-1"}`,
+		`{"owner":"acme","repo":"any","r_owner":"owner-1","op":"op-2","contract":"contract-1","profile":"profile-1"}`,
+		`{"owner":"acme","repo":"any","r_owner":"owner-1","op":"op-1","contract":"contract-2","profile":"profile-1"}`,
+		`{"owner":"acme","repo":"any","r_owner":"owner-1","op":"op-1","contract":"contract-1","profile":"profile-2"}`,
+	} {
+		if err := authorizeCall(t, pub, tok, p, args); err == nil {
+			t.Fatalf("expected deny for %s, got allow", args)
+		}
+	}
+}
+
+// TestAuthorityRejectsAudienceMismatch (Item 7 regression): signing audience
+// must match the Audience bound into ScopeV2.Digest().
+func TestAuthorityRejectsAudienceMismatch(t *testing.T) {
+	pm, scanP, _ := loadLabProfiles(t)
+	sc := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants: []policy.Grant{grantFor(t, scanP, map[string]policy.Constraint{
+			"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
+			"ports":  {Primitive: "int_set", Values: []string{"80"}},
+		})},
+		NotAfter: fixedExp,
+	}
+	if _, err := compile.Authority(sc, "different-gateway", pm); err == nil {
+		t.Fatal("compile.Authority must reject mismatch between scope.Audience and signing audience")
+	}
+}
+
+// TestAmbientFactsRejectsExtractedProfileDigestMismatch (Item 8 regression):
+// compile.AmbientFacts must fail closed if ExtractedArgs.ProfileDigest does not
+// match req.Profile.Digest().
+func TestAmbientFactsRejectsExtractedProfileDigestMismatch(t *testing.T) {
+	_, scanP, artP := loadLabProfiles(t)
+	extArt, err := artP.Extract(json.RawMessage(`{"artifact_id":"auth-log-01"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ExtractedArgs from read_lab_artifact passed with scan_tcp profile -> MUST fail.
+	if _, err := compile.AmbientFacts(compile.AmbientRequest{
+		Profile:   scanP,
+		Extracted: extArt,
+		Contract:  scanP.Contract,
+		Now:       fixedNow,
+		Audience:  testAudience,
+		Depth:     0,
+	}); err == nil {
+		t.Fatal("AmbientFacts must reject ExtractedArgs from a different profile")
+	}
+	// Tampered ProfileDigest -> MUST fail.
+	extScan, err := scanP.Extract(json.RawMessage(`{"target":"192.168.56.10","ports":[80]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	extScan.ProfileDigest = "sha256:" + strings.Repeat("0", 64)
+	if _, err := compile.AmbientFacts(compile.AmbientRequest{
+		Profile:   scanP,
+		Extracted: extScan,
+		Contract:  scanP.Contract,
+		Now:       fixedNow,
+		Audience:  testAudience,
+		Depth:     0,
+	}); err == nil {
+		t.Fatal("AmbientFacts must reject tampered ExtractedArgs.ProfileDigest")
 	}
 }

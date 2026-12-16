@@ -11,8 +11,19 @@ import (
 )
 
 // CIDR authorizes literal IPv4/IPv6 addresses against masked CIDR prefixes
-// (never /0). IPv4-mapped IPv6 addresses are unmapped to IPv4 so ::ffff:a.b.c.d
-// cannot bypass IPv4 restrictions.
+// (never /0).
+//
+// Host-bit masking: Canonical masks non-zero host bits to the canonical network
+// prefix (v1 parity, e.g., "192.168.56.10/24" -> "192.168.56.0/24"). Because
+// masking widens a host address written with a shorter mask to the full subnet,
+// approval cards MUST display the canonical normalized prefix (see
+// CanonicalWithMaskInfo to highlight when masking occurred).
+//
+// Policy note on special addresses: special-purpose IP addresses (loopback such
+// as 127.0.0.1 and ::1, link-local, RFC 1918 private ranges, and IPv4-mapped
+// IPv6 addresses ::ffff:a.b.c.d which are unmapped to IPv4) are permitted by
+// CIDR syntax by policy, not by accident. Excluding sensitive ranges is an
+// authorization policy decision, not a parser restriction.
 type CIDR struct{}
 
 func (CIDR) Name() string { return "cidr" }
@@ -22,51 +33,68 @@ func (CIDR) Name() string { return "cidr" }
 func (CIDR) MaxFacts() int { return 129 }
 
 func (CIDR) Canonical(raw string) (string, error) {
-	p, err := parseCanonicalCIDR(raw)
+	p, _, err := parseCanonicalCIDRWithInfo(raw)
 	if err != nil {
 		return "", err
 	}
 	return p.String(), nil
 }
 
+// CanonicalWithMaskInfo canonicalizes raw and additionally reports whether
+// non-zero host bits were masked out (so approval UIs can flag that the input
+// was normalized to its enclosing network prefix).
+func (CIDR) CanonicalWithMaskInfo(raw string) (canonical string, masked bool, err error) {
+	p, hostBitsMasked, err := parseCanonicalCIDRWithInfo(raw)
+	if err != nil {
+		return "", false, err
+	}
+	return p.String(), hostBitsMasked, nil
+}
+
 func parseCanonicalCIDR(raw string) (netip.Prefix, error) {
+	p, _, err := parseCanonicalCIDRWithInfo(raw)
+	return p, err
+}
+
+func parseCanonicalCIDRWithInfo(raw string) (netip.Prefix, bool, error) {
 	if raw == "" || strings.ContainsAny(raw, " \t\r\n%") {
-		return netip.Prefix{}, errors.New("cidr: invalid prefix")
+		return netip.Prefix{}, false, errors.New("cidr: invalid prefix")
 	}
 	var p netip.Prefix
 	if strings.Contains(raw, "/") {
 		parsed, err := netip.ParsePrefix(raw)
 		if err != nil {
-			return netip.Prefix{}, errors.New("cidr: invalid CIDR prefix")
+			return netip.Prefix{}, false, errors.New("cidr: invalid CIDR prefix")
 		}
 		p = parsed
 	} else {
 		addr, err := netip.ParseAddr(raw)
 		if err != nil {
-			return netip.Prefix{}, errors.New("cidr: invalid IP address")
+			return netip.Prefix{}, false, errors.New("cidr: invalid IP address")
 		}
 		if addr.Zone() != "" {
-			return netip.Prefix{}, errors.New("cidr: zoned addresses are not supported")
+			return netip.Prefix{}, false, errors.New("cidr: zoned addresses are not supported")
 		}
 		p = netip.PrefixFrom(addr, addr.BitLen())
 	}
 	if !p.IsValid() || p.Addr().Zone() != "" {
-		return netip.Prefix{}, errors.New("cidr: invalid prefix")
+		return netip.Prefix{}, false, errors.New("cidr: invalid prefix")
 	}
 	if p.Addr().Is4In6() {
 		if p.Bits() < 96 {
-			return netip.Prefix{}, errors.New("cidr: IPv4-mapped IPv6 prefix length must be >= 96")
+			return netip.Prefix{}, false, errors.New("cidr: IPv4-mapped IPv6 prefix length must be >= 96")
 		}
 		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 	}
 	if p.Bits() == 0 {
-		return netip.Prefix{}, errors.New("cidr: /0 prefix is forbidden")
+		return netip.Prefix{}, false, errors.New("cidr: /0 prefix is forbidden")
 	}
-	p = p.Masked()
-	if !p.IsValid() || p.Bits() == 0 {
-		return netip.Prefix{}, errors.New("cidr: invalid masked prefix")
+	masked := p.Masked()
+	if !masked.IsValid() || masked.Bits() == 0 {
+		return netip.Prefix{}, false, errors.New("cidr: invalid masked prefix")
 	}
-	return p, nil
+	hostBitsMasked := masked.Addr() != p.Addr()
+	return masked, hostBitsMasked, nil
 }
 
 func (CIDR) CanonicalArg(arg json.RawMessage) (Arg, error) {

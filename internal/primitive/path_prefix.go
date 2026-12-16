@@ -14,9 +14,16 @@ const (
 	maxPathSegments = 32
 )
 
-// PathPrefix authorizes case-sensitive relative paths (ASCII printable only,
-// no leading/trailing '/', no '\', no empty/./.. segments, <=1024 bytes, <=32
-// segments; "" represents the repository root / everything).
+// PathPrefix authorizes case-sensitive relative paths:
+//   - printable ASCII only (0x20..0x7e), no '%', no '\'
+//   - no leading/trailing '/', no empty/'.'/'..' segments
+//   - no leading/trailing whitespace in any segment
+//   - <=1024 bytes, <=32 segments; "" represents the repository root / everything
+//
+// Security note: ".git" is NOT treated specially by PathPrefix. If an upstream
+// tool can expose repository internals under ".git", operators must scope grants
+// to explicit safe prefixes (e.g. "docs", "src") or enforce repository-specific
+// rules via a dedicated validator.
 type PathPrefix struct{}
 
 func (PathPrefix) Name() string { return "path_prefix" }
@@ -39,6 +46,9 @@ func validateRelativePath(s string) error {
 		if b == '\\' {
 			return errors.New("path_prefix: backslashes are forbidden")
 		}
+		if b == '%' {
+			return errors.New("path_prefix: percent characters are forbidden")
+		}
 	}
 	if s[0] == '/' || s[len(s)-1] == '/' {
 		return errors.New("path_prefix: leading and trailing slashes are forbidden")
@@ -50,6 +60,9 @@ func validateRelativePath(s string) error {
 	for _, seg := range segs {
 		if seg == "" || seg == "." || seg == ".." {
 			return errors.New("path_prefix: empty, '.', and '..' segments are forbidden")
+		}
+		if seg[0] == ' ' || seg[len(seg)-1] == ' ' {
+			return errors.New("path_prefix: leading and trailing whitespace in path segments is forbidden")
 		}
 	}
 	return nil

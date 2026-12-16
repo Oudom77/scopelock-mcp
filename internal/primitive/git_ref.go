@@ -41,10 +41,13 @@ func validGitRefName(name string) bool {
 	if len(name) == 0 || name == "@" {
 		return false
 	}
+	if strings.HasPrefix(name, "refs/") {
+		return false
+	}
 	if strings.Contains(name, "..") || strings.Contains(name, "@{") {
 		return false
 	}
-	if name[0] == '/' || name[len(name)-1] == '/' {
+	if name[0] == '/' || name[len(name)-1] == '/' || name[len(name)-1] == '.' {
 		return false
 	}
 	for i := 0; i < len(name); i++ {
@@ -53,13 +56,13 @@ func validGitRefName(name string) bool {
 			return false
 		}
 		switch b {
-		case '~', '^', ':', '?', '*', '[', '\\':
+		case '~', '^', ':', '?', '*', '[', '\\', '%':
 			return false
 		}
 	}
 	comps := strings.Split(name, "/")
 	for _, comp := range comps {
-		if comp == "" || comp[0] == '.' || comp[len(comp)-1] == '.' || strings.HasSuffix(comp, ".lock") {
+		if comp == "" || comp[0] == '.' || comp[0] == '-' || comp[len(comp)-1] == '.' || strings.HasSuffix(comp, ".lock") {
 			return false
 		}
 	}

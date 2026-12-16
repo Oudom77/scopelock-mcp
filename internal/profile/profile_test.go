@@ -9,16 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"scopelock-mcp/internal/backend"
 	"scopelock-mcp/internal/mocktool"
 	"scopelock-mcp/internal/profile"
 	"scopelock-mcp/internal/toolcontract"
 )
 
-func liveLabTools(t *testing.T) map[string]struct {
-	fingerprint string
-	inputSchema any
-} {
+func liveLabTools(t *testing.T) map[string]*mcp.Tool {
 	t.Helper()
 	const secret = "0123456789abcdef0123456789abcdef"
 	mock := mocktool.New()
@@ -30,46 +29,127 @@ func liveLabTools(t *testing.T) map[string]struct {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	out := make(map[string]struct {
-		fingerprint string
-		inputSchema any
-	}, len(tools))
+	out := make(map[string]*mcp.Tool, len(tools))
 	for _, tool := range tools {
-		fp, err := toolcontract.Fingerprint(tool)
-		if err != nil {
-			t.Fatalf("Fingerprint(%s): %v", tool.Name, err)
-		}
-		out[tool.Name] = struct {
-			fingerprint string
-			inputSchema any
-		}{fingerprint: fp, inputSchema: tool.InputSchema}
+		out[tool.Name] = tool
 	}
 	return out
 }
 
 func TestLabProfilesMatchMockToolContractsAndSchemas(t *testing.T) {
 	live := liveLabTools(t)
-	for name, info := range live {
-		rawSchema, _ := json.Marshal(info.inputSchema)
-		t.Logf("live tool %s: contract=%s schema=%s", name, info.fingerprint, string(rawSchema))
-	}
-
 	for _, name := range []string{"scan_tcp", "read_lab_artifact"} {
-		path := filepath.Join("..", "..", "configs", "tools", "lab", name+".json")
-		p, err := profile.Load(path)
-		if err != nil {
-			t.Fatalf("Load(%s): %v", path, err)
-		}
-		info, ok := live[name]
+		tool, ok := live[name]
 		if !ok {
 			t.Fatalf("mocktool did not advertise %q", name)
 		}
-		if p.Contract != info.fingerprint {
-			t.Errorf("%s contract mismatch: profile=%s mocktool=%s", name, p.Contract, info.fingerprint)
+		path := filepath.Join("..", "..", "configs", "tools", "lab", name+".json")
+		p, err := profile.LoadFileForTool(path, tool)
+		if err != nil {
+			t.Fatalf("LoadFileForTool(%s): %v", path, err)
 		}
-		if err := p.ValidateAgainstSchema(info.inputSchema); err != nil {
-			t.Errorf("%s ValidateAgainstSchema failed: %v", name, err)
+		fp, _ := toolcontract.Fingerprint(tool)
+		if p.Contract != fp {
+			t.Errorf("%s contract mismatch: profile=%s mocktool=%s", name, p.Contract, fp)
 		}
+	}
+
+	// Item 10 regression: int_set deduplicates and forwards canonical sorted array.
+	scanP, err := profile.LoadFileForTool(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"), live["scan_tcp"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext, err := scanP.Extract(json.RawMessage(`{"target":"192.168.56.110","ports":[443,80,443,22,80]}`))
+	if err != nil {
+		t.Fatalf("Extract scan_tcp with duplicate ports: %v", err)
+	}
+	if got, want := string(ext.CanonicalJSON), `{"ports":[22,80,443],"target":"192.168.56.110"}`; got != want {
+		t.Fatalf("CanonicalJSON = %s, want %s", got, want)
+	}
+}
+
+func TestLoadForToolFailsClosed(t *testing.T) {
+	live := liveLabTools(t)
+	scanTool := live["scan_tcp"]
+	scanPath := filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json")
+
+	// Nil tool rejected.
+	if _, err := profile.LoadFileForTool(scanPath, nil); err == nil {
+		t.Fatal("LoadFileForTool(nil tool) must fail")
+	}
+	// Wrong tool definition rejected.
+	if _, err := profile.LoadFileForTool(scanPath, live["read_lab_artifact"]); err == nil {
+		t.Fatal("LoadFileForTool with wrong tool must fail")
+	}
+	// Contract drift (modified description) rejected.
+	driftedDesc := *scanTool
+	driftedDesc.Description += " injected"
+	if _, err := profile.LoadFileForTool(scanPath, &driftedDesc); err == nil {
+		t.Fatal("LoadFileForTool with drifted description must fail")
+	}
+	// Unbound extra schema property (even if contract matches!) MUST fail closed.
+	extraSchemaTool := &mcp.Tool{
+		Name:        "scan_tcp",
+		Description: "test",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"target":  map[string]any{"type": "string"},
+				"ports":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+				"command": map[string]any{"type": "string"},
+			},
+			"required": []any{"target", "ports"},
+		},
+	}
+	extraFP, err := toolcontract.Fingerprint(extraSchemaTool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileWithExtraFP := []byte(`{
+		"profile_version": 1,
+		"tool": {"upstream": "lab", "name": "scan_tcp"},
+		"contract": "` + extraFP + `",
+		"effect": "read",
+		"arguments": {
+			"target": {"bind": "constrained", "primitive": "cidr", "required": true},
+			"ports":  {"bind": "constrained", "primitive": "int_set", "required": true}
+		},
+		"composites": {},
+		"output": {"max_bytes": 65536},
+		"card": {"verb": "Scan TCP ports", "fields": ["target", "ports"]}
+	}`)
+	if _, err := profile.LoadForTool(profileWithExtraFP, extraSchemaTool); err == nil {
+		t.Fatal("LoadForTool must reject profile with unbound inputSchema property even when contract matches")
+	}
+
+	// Composite source field listed in inputSchema.required when composite.required=false must fail.
+	compTool := &mcp.Tool{
+		Name:        "get_file",
+		Description: "test",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"owner": map[string]any{"type": "string"},
+				"repo":  map[string]any{"type": "string"},
+			},
+			"required": []any{"owner", "repo"},
+		},
+	}
+	compFP, _ := toolcontract.Fingerprint(compTool)
+	badCompJSON := []byte(`{
+		"profile_version": 1,
+		"tool": {"upstream": "github", "name": "get_file"},
+		"contract": "` + compFP + `",
+		"effect": "read",
+		"arguments": {},
+		"composites": {
+			"repo": {"primitive": "repo", "fields": ["owner", "repo"], "required": false}
+		},
+		"output": {"max_bytes": 65536},
+		"card": {"verb": "Get file", "fields": ["repo"]}
+	}`)
+	if _, err := profile.LoadForTool(badCompJSON, compTool); err == nil {
+		t.Fatal("LoadForTool must reject non-required composite when schema requires source fields")
 	}
 }
 
@@ -232,6 +312,25 @@ func TestProfileExtractStrictCanonicalAndComposites(t *testing.T) {
 	if !ext.Constrained["ref"].Absent || ext.Constrained["ref"].Canonical != "default" {
 		t.Fatalf("expected absent git_ref -> default, got %+v", ext.Constrained["ref"])
 	}
+	// Item 8 regression: ExtractedArgs carries ProfileDigest and Facts rejects mismatch.
+	wantDigest, err := p.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ext.ProfileDigest != wantDigest {
+		t.Fatalf("ExtractedArgs.ProfileDigest = %q, want %q", ext.ProfileDigest, wantDigest)
+	}
+	tampered := *ext
+	tampered.ProfileDigest = "sha256:" + strings.Repeat("0", 64)
+	if _, err := tampered.Facts(p); err == nil {
+		t.Fatal("ExtractedArgs.Facts must reject mismatched ProfileDigest")
+	}
+	emptyDigest := *ext
+	emptyDigest.ProfileDigest = ""
+	if _, err := emptyDigest.Facts(p); err == nil {
+		t.Fatal("ExtractedArgs.Facts must reject empty ProfileDigest")
+	}
+
 	facts, err := ext.Facts(p)
 	if err != nil {
 		t.Fatalf("Facts: %v", err)
@@ -281,11 +380,11 @@ func TestProfileDigestDeterminism(t *testing.T) {
 	// Same logical profile, keys reordered and whitespace changed.
 	raw2 := []byte(`{"card":{"fields":["artifact_id"],"verb":"Read lab artifact"},"output":{"max_bytes":65536},"composites":{},"arguments":{"artifact_id":{"required":true,"primitive":"id_set","bind":"constrained"}},"effect":"read","contract":"sha256:` + strings.Repeat("e", 64) + `","tool":{"name":"read_lab_artifact","upstream":"lab"},"profile_version":1}`)
 
-	p1, err := profile.LoadBytes(raw1)
+	p1, err := profile.LoadBytesUnverifiedForTest(raw1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p2, err := profile.LoadBytes(raw2)
+	p2, err := profile.LoadBytesUnverifiedForTest(raw2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,5 +398,48 @@ func TestProfileDigestDeterminism(t *testing.T) {
 	}
 	if d1 != d2 || !profile.ValidSHA256Digest(d1) {
 		t.Fatalf("digests differ or invalid: %s vs %s", d1, d2)
+	}
+}
+
+func TestPassthroughStringRejectsUFFFDAndLoneSurrogates(t *testing.T) {
+	maxLen := 64
+	p := &profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "lab", Name: "echo_note"},
+		Contract:       "sha256:" + strings.Repeat("a", 64),
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"id":   {Bind: "constrained", Primitive: "id_set", Required: true},
+			"note": {Bind: "passthrough", Type: "string", MaxLen: &maxLen},
+		},
+		Composites: map[string]profile.CompositeSpec{},
+		Output:     profile.OutputSpec{MaxBytes: 1024},
+		Card:       profile.CardSpec{Verb: "Echo note", Fields: []string{"id"}},
+	}
+
+	// Valid UTF-8 and valid surrogate pair (\uD83D\uDE00 = 😀) succeed.
+	for _, okRaw := range []string{
+		`{"id":"a-1","note":"hello world"}`,
+		`{"id":"a-1","note":"emoji \uD83D\uDE00 ok"}`,
+	} {
+		if _, err := p.Extract(json.RawMessage(okRaw)); err != nil {
+			t.Errorf("Extract(%s) should succeed: %v", okRaw, err)
+		}
+	}
+
+	// Reject U+FFFD (escaped or literal), lone high/low surrogates, reversed pair, invalid raw UTF-8.
+	badInputs := [][]byte{
+		[]byte(`{"id":"a-1","note":"\ufffd"}`),
+		[]byte(`{"id":"a-1","note":"bad ` + "\ufffd" + ` char"}`),
+		[]byte(`{"id":"a-1","note":"\uD800"}`),
+		[]byte(`{"id":"a-1","note":"\uDC00"}`),
+		[]byte(`{"id":"a-1","note":"\uD83Dabc"}`),
+		[]byte(`{"id":"a-1","note":"\uDC00\uD800"}`),
+		[]byte("{\"id\":\"a-1\",\"note\":\"\xff\xfe\"}"),
+	}
+	for _, raw := range badInputs {
+		if _, err := p.Extract(json.RawMessage(raw)); err == nil {
+			t.Errorf("Extract(%q) must reject U+FFFD/surrogate/invalid UTF-8", string(raw))
+		}
 	}
 }

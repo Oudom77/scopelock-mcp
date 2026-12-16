@@ -171,12 +171,12 @@ func genIntSetArgRaw(rng *rand.Rand) json.RawMessage {
 	return raw
 }
 
-var idPool = []string{"auth-log-01", "web-access-01", "db-audit-2", "metrics", "a", "0", "svc-9-prod"}
+var idPool = []string{"auth-log-01", "web-access-01", "web_access_2", "db_audit-2", "metrics", "a", "0", "svc-9_prod"}
 
 func genIDSetConstraintVal(rng *rand.Rand) string {
 	if rng.Intn(3) == 0 {
 		const alnum = "abcdefghijklmnopqrstuvwxyz0123456789"
-		const body = alnum + "-"
+		const body = alnum + "-_"
 		l := 1 + rng.Intn(12)
 		var sb strings.Builder
 		sb.WriteByte(alnum[rng.Intn(len(alnum))])
@@ -476,6 +476,20 @@ func TestCanonicalArgRejectsNonCanonicalAndAmbiguous(t *testing.T) {
 		if len(p.Facts("target", arg6)) != 129 {
 			t.Fatalf("IPv6 facts = %d, want 129", len(p.Facts("target", arg6)))
 		}
+		// Item 3: host-bit masking flag + special addresses allowed by policy.
+		canon, masked, err := p.CanonicalWithMaskInfo("192.168.56.10/24")
+		if err != nil || canon != "192.168.56.0/24" || !masked {
+			t.Fatalf("CanonicalWithMaskInfo(192.168.56.10/24) = (%q, %v, %v), want (192.168.56.0/24, true, nil)", canon, masked, err)
+		}
+		canon2, masked2, err := p.CanonicalWithMaskInfo("192.168.56.0/24")
+		if err != nil || canon2 != "192.168.56.0/24" || masked2 {
+			t.Fatalf("CanonicalWithMaskInfo(192.168.56.0/24) = (%q, %v, %v), want (192.168.56.0/24, false, nil)", canon2, masked2, err)
+		}
+		for _, special := range []string{`"127.0.0.1"`, `"::1"`, `"::ffff:127.0.0.1"`} {
+			if _, err := p.CanonicalArg(json.RawMessage(special)); err != nil {
+				t.Errorf("special address %s should be syntactically accepted by policy: %v", special, err)
+			}
+		}
 	})
 
 	t.Run("int_set", func(t *testing.T) {
@@ -510,10 +524,16 @@ func TestCanonicalArgRejectsNonCanonicalAndAmbiguous(t *testing.T) {
 
 	t.Run("id_set", func(t *testing.T) {
 		p := primitive.IDSet{}
+		// Item 9: match v1 ValidArtifactID exactly ([a-z0-9] first, then [a-z0-9_-], 1..64).
+		for _, ok := range []string{`"auth-log-01"`, `"web_access_2"`, `"a"`, `"0"`, `"a_b-c"`} {
+			if _, err := p.CanonicalArg(json.RawMessage(ok)); err != nil {
+				t.Errorf("id_set.CanonicalArg(%s) should succeed: %v", ok, err)
+			}
+		}
 		tooLong := `"` + strings.Repeat("a", 65) + `"`
 		badArgs := []string{
 			``, `null`, `123`, `[]`, `""`,
-			`"A"`, `"Auth-Log-01"`, `"-leading"`, `"a_b"`, `"a/b"`, `"../etc/passwd"`,
+			`"A"`, `"Auth-Log-01"`, `"-leading"`, `"_leading"`, `"a/b"`, `"../etc/passwd"`,
 			`"a.txt"`, `"a b"`, `"a\u0000b"`, tooLong,
 		}
 		for _, raw := range badArgs {
@@ -570,13 +590,23 @@ func TestCanonicalArgRejectsNonCanonicalAndAmbiguous(t *testing.T) {
 		badArgs := []string{
 			``, `null`, `123`, `[]`,
 			`"/docs"`, `"docs/"`, `"/"`, `"a//b"`, `"a/./b"`, `"a/../b"`, `"."`, `".."`,
-			`"a\\b"`, `"docs\u0000"`, `"docs\n"`, `"docs\t"`, `"café"`,
+			`"a\\b"`, `"docs\u0000"`, `"docs\n"`, `"docs\t"`, `"docs\u007f"`, `"café"`,
+			`"docs/%2e%2e"`, `"100%"`, `"%2f"`,
+			`" docs"`, `"docs "`, `"docs/ sub"`, `"docs/sub "`, `" "`,
 			`"` + seg33 + `"`, `"` + long1025 + `"`,
 		}
 		for _, raw := range badArgs {
 			if _, err := p.CanonicalArg(json.RawMessage(raw)); err == nil {
 				t.Errorf("path_prefix.CanonicalArg(%s) should fail", raw)
 			}
+		}
+		// Item 2: .git is not special-cased by path_prefix (documented behavior).
+		if _, err := p.CanonicalArg(json.RawMessage(`".git/config"`)); err != nil {
+			t.Errorf(".git/config should be accepted syntactically by path_prefix: %v", err)
+		}
+		// Internal spaces inside a segment (not leading/trailing) remain valid printable ASCII.
+		if _, err := p.CanonicalArg(json.RawMessage(`"docs/my file.md"`)); err != nil {
+			t.Errorf("internal space should be allowed: %v", err)
 		}
 		// "" is repo root (1 fact), 32 segments is 33 facts == MaxFacts.
 		rootArg, err := p.CanonicalArg(json.RawMessage(`""`))
@@ -613,8 +643,13 @@ func TestCanonicalArgRejectsNonCanonicalAndAmbiguous(t *testing.T) {
 			`"main"`, `"v1.0.0"`, `"HEAD"`, `"default"`,
 			`"refs/pull/1/head"`, `"refs/heads/"`, `"refs/tags/"`,
 			`"refs/heads/a..b"`, `"refs/heads/a@{b}"`, `"refs/heads/.hidden"`,
+			`"refs/heads/-dash"`, `"refs/heads/a/-dash"`, `"refs/tags/-v1"`,
 			`"refs/heads/a."`, `"refs/heads/main.lock"`, `"refs/heads/a//b"`,
 			`"refs/heads/a b"`, `"refs/heads/a~1"`, `"refs/heads/a^2"`,
+			`"refs/heads/a:b"`, `"refs/heads/a?b"`, `"refs/heads/a*b"`,
+			`"refs/heads/a[b"`, `"refs/heads/a\\b"`, `"refs/heads/a%2fb"`,
+			`"refs/heads/refs/tags/v1"`, `"refs/tags/refs/heads/main"`,
+			`"refs/heads/a\u0001b"`, `"refs/heads/a\u007fb"`,
 			`"refs/heads/@"`, `"0123456789abcdef"`,
 			`"0123456789abcdef0123456789abcdef0123456g"`,
 		}

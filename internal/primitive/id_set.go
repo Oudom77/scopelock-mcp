@@ -8,8 +8,8 @@ import (
 	"github.com/eclipse-biscuit/biscuit-go/v2"
 )
 
-// IDSet authorizes a single short lowercase identifier ([a-z0-9-], 1..64 bytes,
-// must not start with '-').
+// IDSet authorizes a single short lowercase identifier matching v1
+// ValidArtifactID exactly: [a-z0-9] first, then [a-z0-9_-], length 1..64 bytes.
 type IDSet struct{}
 
 func (IDSet) Name() string  { return "id_set" }
@@ -23,7 +23,7 @@ func validID(raw string) bool {
 		c := raw[i]
 		switch {
 		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
-		case c == '-' && i > 0:
+		case (c == '-' || c == '_') && i > 0:
 		default:
 			return false
 		}
@@ -33,7 +33,7 @@ func validID(raw string) bool {
 
 func (IDSet) Canonical(raw string) (string, error) {
 	if !validID(raw) {
-		return "", errors.New("id_set: identifier must match [a-z0-9][a-z0-9-]{0,63}")
+		return "", errors.New("id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}")
 	}
 	return raw, nil
 }
@@ -44,7 +44,7 @@ func (IDSet) CanonicalArg(arg json.RawMessage) (Arg, error) {
 		return Arg{}, fmt.Errorf("id_set: %w", err)
 	}
 	if !validID(s) {
-		return Arg{}, errors.New("id_set: identifier must match [a-z0-9][a-z0-9-]{0,63}")
+		return Arg{}, errors.New("id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}")
 	}
 	return Arg{
 		Primitive: "id_set",

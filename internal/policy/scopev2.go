@@ -57,8 +57,11 @@ type Grant struct {
 }
 
 // ScopeV2 is the version-2 clause-based capability scope.
+// Audience is required and bound into CanonicalJSON and Digest so the approved
+// digest covers everything that gets signed into the capability.
 type ScopeV2 struct {
 	Version            int       `json:"version"`
+	Audience           string    `json:"audience"`
 	Grants             []Grant   `json:"grants"`
 	NotAfter           time.Time `json:"not_after"`
 	ContextID          string    `json:"context_id,omitempty"`
@@ -117,11 +120,15 @@ func (s ScopeV2) Normalize(profiles ProfileLookup) (ScopeV2, error) {
 	if s.Version != ScopeV2Version {
 		return ScopeV2{}, fmt.Errorf("scopev2: unsupported version %d (want %d)", s.Version, ScopeV2Version)
 	}
+	if !validAudience(s.Audience) {
+		return ScopeV2{}, errors.New("scopev2: audience is required and must be printable non-whitespace ASCII (1..128 bytes)")
+	}
 	if s.NotAfter.IsZero() {
 		return ScopeV2{}, errors.New("scopev2: expiration is required")
 	}
 	out := ScopeV2{
 		Version:     ScopeV2Version,
+		Audience:    s.Audience,
 		NotAfter:    s.NotAfter.UTC().Truncate(time.Second),
 		ContextID:   s.ContextID,
 		AllowedRole: s.AllowedRole,
@@ -265,9 +272,10 @@ func normalizeGrant(g Grant, profiles ProfileLookup) (Grant, []byte, error) {
 }
 
 // canonicalScopeV2Wire guarantees RFC 3339 UTC seconds formatting for NotAfter
-// and non-nil maps/slices in canonical JSON.
+// and non-nil maps/slices in canonical JSON, including Audience.
 type canonicalScopeV2Wire struct {
 	Version            int     `json:"version"`
+	Audience           string  `json:"audience"`
 	Grants             []Grant `json:"grants"`
 	NotAfter           string  `json:"not_after"`
 	ContextID          string  `json:"context_id,omitempty"`
@@ -275,12 +283,27 @@ type canonicalScopeV2Wire struct {
 	MaxDelegationDepth *int    `json:"max_delegation_depth,omitempty"`
 }
 
+func validAudience(aud string) bool {
+	if len(aud) == 0 || len(aud) > 128 {
+		return false
+	}
+	for i := 0; i < len(aud); i++ {
+		if aud[i] <= 0x20 || aud[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // CanonicalJSON renders the deterministic canonical JSON representation of a
 // normalized ScopeV2 (sorted object keys, no insignificant whitespace, times in
-// RFC 3339 UTC seconds).
+// RFC 3339 UTC seconds, audience bound).
 func (s ScopeV2) CanonicalJSON() ([]byte, error) {
 	if s.Version != ScopeV2Version {
 		return nil, fmt.Errorf("scopev2: unsupported version %d", s.Version)
+	}
+	if !validAudience(s.Audience) {
+		return nil, errors.New("scopev2: audience is required")
 	}
 	if s.NotAfter.IsZero() {
 		return nil, errors.New("scopev2: expiration is required")
@@ -290,6 +313,7 @@ func (s ScopeV2) CanonicalJSON() ([]byte, error) {
 	}
 	wire := canonicalScopeV2Wire{
 		Version:            s.Version,
+		Audience:           s.Audience,
 		Grants:             s.Grants,
 		NotAfter:           s.NotAfter.UTC().Truncate(time.Second).Format(time.RFC3339),
 		ContextID:          s.ContextID,
@@ -366,6 +390,9 @@ func (g Grant) SubsetOf(parent Grant) bool {
 // restrictions of child are at least as narrow as parent.
 func (s ScopeV2) SubsetOf(parent ScopeV2) bool {
 	if s.Version != ScopeV2Version || parent.Version != ScopeV2Version {
+		return false
+	}
+	if !validAudience(s.Audience) || s.Audience != parent.Audience {
 		return false
 	}
 	if s.NotAfter.IsZero() || parent.NotAfter.IsZero() {

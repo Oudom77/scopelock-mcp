@@ -3,15 +3,15 @@ right({right_0});
 check if audience({aud});
 check if time($t), $t <= {exp};
 check if semantics("scopelock-v2");
-check if operation({g0_op}), tool_contract({g0_op}, {g0_contract}), tool_profile({g0_op}, {g0_profile}), arg_ints({g0_ports_f}, $v_g0_ports), {g0_ports}.contains($v_g0_ports), arg_net({g0_target_f}, $v_g0_target), {g0_target}.contains($v_g0_target);
+check if operation({g0_op}), tool_contract({g0_op}, {g0_contract}), tool_profile({g0_op}, {g0_profile}), arg_ints({g0_f0_f}, $v_g0_f0), {g0_f0}.contains($v_g0_f0), arg_net({g0_f1_f}, $v_g0_f1), {g0_f1}.contains($v_g0_f1);
 # params
 aud = "scopelock-lab-gateway"
 exp = 2026-12-16T14:30:00Z
 g0_contract = "sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d54934cd9f71f3293"
+g0_f0 = [22, 80, 443, 8080]
+g0_f0_f = "ports"
+g0_f1 = ["10.0.0.5/32", "192.168.56.0/24"]
+g0_f1_f = "target"
 g0_op = "lab/scan_tcp"
-g0_ports = [22, 80, 443, 8080]
-g0_ports_f = "ports"
 g0_profile = "sha256:ea1cde665783af84f2587fd5a61fbaef711d3ef6dafbe0853edafe43481911f0"
-g0_target = ["10.0.0.5/32", "192.168.56.0/24"]
-g0_target_f = "target"
 right_0 = "lab/scan_tcp"

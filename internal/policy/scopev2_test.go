@@ -1,21 +1,33 @@
 package policy
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"scopelock-mcp/internal/primitive"
 	"scopelock-mcp/internal/profile"
 )
 
+const testScopeV2Audience = "scopelock-lab-gateway"
+
 func loadLabProfiles(t *testing.T) (ProfileMap, *profile.Profile, *profile.Profile) {
 	t.Helper()
-	scanP, err := profile.Load(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"))
+	rawScan, err := os.ReadFile(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	artP, err := profile.Load(filepath.Join("..", "..", "configs", "tools", "lab", "read_lab_artifact.json"))
+	scanP, err := profile.LoadBytesUnverifiedForTest(rawScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawArt, err := os.ReadFile(filepath.Join("..", "..", "configs", "tools", "lab", "read_lab_artifact.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	artP, err := profile.LoadBytesUnverifiedForTest(rawArt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +66,7 @@ func TestScopeV2NormalizeAndExactDedupOnly(t *testing.T) {
 
 	s := ScopeV2{
 		Version:  2,
+		Audience: testScopeV2Audience,
 		Grants:   []Grant{g2, g1, g1Dup},
 		NotAfter: exp,
 	}
@@ -72,6 +85,7 @@ func TestScopeV2NormalizeAndExactDedupOnly(t *testing.T) {
 	}
 	norm2, err := ScopeV2{
 		Version:  2,
+		Audience: testScopeV2Audience,
 		Grants:   []Grant{g1, g2},
 		NotAfter: exp.UTC(),
 	}.Normalize(pm)
@@ -85,10 +99,30 @@ func TestScopeV2NormalizeAndExactDedupOnly(t *testing.T) {
 	if d1 != d2 {
 		t.Fatalf("digest mismatch: %s vs %s", d1, d2)
 	}
-	// Canonical JSON must encode NotAfter in RFC 3339 UTC seconds.
+	// Item 7 regression: changing Audience MUST change Digest().
+	otherAud, err := ScopeV2{
+		Version:  2,
+		Audience: "other-gateway",
+		Grants:   []Grant{g1, g2},
+		NotAfter: exp.UTC(),
+	}.Normalize(pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dOther, err := otherAud.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dOther == d1 {
+		t.Fatal("changing Audience must change ScopeV2.Digest()")
+	}
+	// Canonical JSON must encode Audience and NotAfter in RFC 3339 UTC seconds.
 	canon, err := norm.CanonicalJSON()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(canon), `"audience":"`+testScopeV2Audience+`"`) {
+		t.Fatalf("missing audience in canonical JSON %s", canon)
 	}
 	if !strings.Contains(string(canon), `"not_after":"2026-12-16T08:00:00Z"`) {
 		t.Fatalf("unexpected canonical not_after in %s", canon)
@@ -108,19 +142,22 @@ func TestScopeV2RejectsInvalidInputs(t *testing.T) {
 	negDepth := -1
 
 	cases := map[string]ScopeV2{
-		"wrong version":        {Version: 1, Grants: []Grant{validGrant}, NotAfter: exp},
-		"zero grants":          {Version: 2, Grants: nil, NotAfter: exp},
-		"over 32 grants":       {Version: 2, Grants: tooMany, NotAfter: exp},
-		"missing expiry":       {Version: 2, Grants: []Grant{validGrant}},
-		"invalid context":      {Version: 2, Grants: []Grant{validGrant}, NotAfter: exp, ContextID: "../bad"},
-		"invalid role":         {Version: 2, Grants: []Grant{validGrant}, NotAfter: exp, AllowedRole: "admin"},
-		"depth too high":       {Version: 2, Grants: []Grant{validGrant}, NotAfter: exp, MaxDelegationDepth: &badDepth},
-		"depth negative":       {Version: 2, Grants: []Grant{validGrant}, NotAfter: exp, MaxDelegationDepth: &negDepth},
-		"unknown tool":         {Version: 2, Grants: []Grant{{Tool: ToolKey{Upstream: "lab", Tool: "nope"}, Contract: validGrant.Contract, Profile: validGrant.Profile, Constraints: validGrant.Constraints}}, NotAfter: exp},
-		"wrong contract":       {Version: 2, Grants: []Grant{{Tool: validGrant.Tool, Contract: "sha256:" + strings.Repeat("0", 64), Profile: validGrant.Profile, Constraints: validGrant.Constraints}}, NotAfter: exp},
-		"wrong profile digest": {Version: 2, Grants: []Grant{{Tool: validGrant.Tool, Contract: validGrant.Contract, Profile: "sha256:" + strings.Repeat("0", 64), Constraints: validGrant.Constraints}}, NotAfter: exp},
+		"wrong version":        {Version: 1, Audience: testScopeV2Audience, Grants: []Grant{validGrant}, NotAfter: exp},
+		"missing audience":     {Version: 2, Grants: []Grant{validGrant}, NotAfter: exp},
+		"whitespace audience":  {Version: 2, Audience: "bad aud", Grants: []Grant{validGrant}, NotAfter: exp},
+		"zero grants":          {Version: 2, Audience: testScopeV2Audience, Grants: nil, NotAfter: exp},
+		"over 32 grants":       {Version: 2, Audience: testScopeV2Audience, Grants: tooMany, NotAfter: exp},
+		"missing expiry":       {Version: 2, Audience: testScopeV2Audience, Grants: []Grant{validGrant}},
+		"invalid context":      {Version: 2, Audience: testScopeV2Audience, Grants: []Grant{validGrant}, NotAfter: exp, ContextID: "../bad"},
+		"invalid role":         {Version: 2, Audience: testScopeV2Audience, Grants: []Grant{validGrant}, NotAfter: exp, AllowedRole: "admin"},
+		"depth too high":       {Version: 2, Audience: testScopeV2Audience, Grants: []Grant{validGrant}, NotAfter: exp, MaxDelegationDepth: &badDepth},
+		"depth negative":       {Version: 2, Audience: testScopeV2Audience, Grants: []Grant{validGrant}, NotAfter: exp, MaxDelegationDepth: &negDepth},
+		"unknown tool":         {Version: 2, Audience: testScopeV2Audience, Grants: []Grant{{Tool: ToolKey{Upstream: "lab", Tool: "nope"}, Contract: validGrant.Contract, Profile: validGrant.Profile, Constraints: validGrant.Constraints}}, NotAfter: exp},
+		"wrong contract":       {Version: 2, Audience: testScopeV2Audience, Grants: []Grant{{Tool: validGrant.Tool, Contract: "sha256:" + strings.Repeat("0", 64), Profile: validGrant.Profile, Constraints: validGrant.Constraints}}, NotAfter: exp},
+		"wrong profile digest": {Version: 2, Audience: testScopeV2Audience, Grants: []Grant{{Tool: validGrant.Tool, Contract: validGrant.Contract, Profile: "sha256:" + strings.Repeat("0", 64), Constraints: validGrant.Constraints}}, NotAfter: exp},
 		"missing field": {
-			Version: 2,
+			Version:  2,
+			Audience: testScopeV2Audience,
 			Grants: []Grant{{
 				Tool: validGrant.Tool, Contract: validGrant.Contract, Profile: validGrant.Profile,
 				Constraints: map[string]Constraint{"target": {Primitive: "cidr", Values: []string{"192.168.56.0/24"}}},
@@ -128,7 +165,8 @@ func TestScopeV2RejectsInvalidInputs(t *testing.T) {
 			NotAfter: exp,
 		},
 		"extra field": {
-			Version: 2,
+			Version:  2,
+			Audience: testScopeV2Audience,
 			Grants: []Grant{{
 				Tool: validGrant.Tool, Contract: validGrant.Contract, Profile: validGrant.Profile,
 				Constraints: map[string]Constraint{
@@ -140,7 +178,8 @@ func TestScopeV2RejectsInvalidInputs(t *testing.T) {
 			NotAfter: exp,
 		},
 		"unknown primitive": {
-			Version: 2,
+			Version:  2,
+			Audience: testScopeV2Audience,
 			Grants: []Grant{{
 				Tool: validGrant.Tool, Contract: validGrant.Contract, Profile: validGrant.Profile,
 				Constraints: map[string]Constraint{
@@ -151,7 +190,8 @@ func TestScopeV2RejectsInvalidInputs(t *testing.T) {
 			NotAfter: exp,
 		},
 		"primitive mismatch": {
-			Version: 2,
+			Version:  2,
+			Audience: testScopeV2Audience,
 			Grants: []Grant{{
 				Tool: validGrant.Tool, Contract: validGrant.Contract, Profile: validGrant.Profile,
 				Constraints: map[string]Constraint{
@@ -162,7 +202,8 @@ func TestScopeV2RejectsInvalidInputs(t *testing.T) {
 			NotAfter: exp,
 		},
 		"empty constraint": {
-			Version: 2,
+			Version:  2,
+			Audience: testScopeV2Audience,
 			Grants: []Grant{{
 				Tool: validGrant.Tool, Contract: validGrant.Contract, Profile: validGrant.Profile,
 				Constraints: map[string]Constraint{
@@ -173,8 +214,9 @@ func TestScopeV2RejectsInvalidInputs(t *testing.T) {
 			NotAfter: exp,
 		},
 		"/0 CIDR forbidden": {
-			Version: 2,
-			Grants:  []Grant{makeScanGrant(t, scanP, []string{"0.0.0.0/0"}, []string{"80"})},
+			Version:  2,
+			Audience: testScopeV2Audience,
+			Grants:   []Grant{makeScanGrant(t, scanP, []string{"0.0.0.0/0"}, []string{"80"})},
 			NotAfter: exp,
 		},
 	}
@@ -184,7 +226,7 @@ func TestScopeV2RejectsInvalidInputs(t *testing.T) {
 			t.Errorf("%s: expected error", name)
 		}
 	}
-	if _, err := (ScopeV2{Version: 2, Grants: []Grant{validGrant}, NotAfter: exp}).Normalize(nil); err == nil {
+	if _, err := (ScopeV2{Version: 2, Audience: testScopeV2Audience, Grants: []Grant{validGrant}, NotAfter: exp}).Normalize(nil); err == nil {
 		t.Error("nil ProfileLookup must fail")
 	}
 }
@@ -194,7 +236,8 @@ func TestScopeV2SubsetOfDoesNotCombineGrants(t *testing.T) {
 	exp := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
 
 	parent, err := ScopeV2{
-		Version: 2,
+		Version:  2,
+		Audience: testScopeV2Audience,
 		Grants: []Grant{
 			makeScanGrant(t, scanP, []string{"192.168.56.10/32"}, []string{"80"}),
 			makeScanGrant(t, scanP, []string{"192.168.56.20/32"}, []string{"443"}),
@@ -208,6 +251,7 @@ func TestScopeV2SubsetOfDoesNotCombineGrants(t *testing.T) {
 	// Valid narrowing: covered by grant 1 alone.
 	goodChild, err := ScopeV2{
 		Version:  2,
+		Audience: testScopeV2Audience,
 		Grants:   []Grant{makeScanGrant(t, scanP, []string{"192.168.56.10/32"}, []string{"80"})},
 		NotAfter: exp.Add(-time.Minute),
 	}.Normalize(pm)
@@ -218,9 +262,24 @@ func TestScopeV2SubsetOfDoesNotCombineGrants(t *testing.T) {
 		t.Fatal("goodChild should be SubsetOf parent")
 	}
 
+	// Different audience MUST NOT be a subset.
+	wrongAudChild, err := ScopeV2{
+		Version:  2,
+		Audience: "other-gateway",
+		Grants:   []Grant{makeScanGrant(t, scanP, []string{"192.168.56.10/32"}, []string{"80"})},
+		NotAfter: exp.Add(-time.Minute),
+	}.Normalize(pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrongAudChild.SubsetOf(parent) {
+		t.Fatal("child with different audience must NOT be SubsetOf parent")
+	}
+
 	// Cross-product child (A:443) MUST NOT be a subset!
 	crossChild, err := ScopeV2{
 		Version:  2,
+		Audience: testScopeV2Audience,
 		Grants:   []Grant{makeScanGrant(t, scanP, []string{"192.168.56.10/32"}, []string{"443"})},
 		NotAfter: exp,
 	}.Normalize(pm)
@@ -234,6 +293,7 @@ func TestScopeV2SubsetOfDoesNotCombineGrants(t *testing.T) {
 	// Combined ports child (A:[80,443]) MUST NOT be a subset!
 	comboChild, err := ScopeV2{
 		Version:  2,
+		Audience: testScopeV2Audience,
 		Grants:   []Grant{makeScanGrant(t, scanP, []string{"192.168.56.10/32"}, []string{"80", "443"})},
 		NotAfter: exp,
 	}.Normalize(pm)
@@ -242,5 +302,22 @@ func TestScopeV2SubsetOfDoesNotCombineGrants(t *testing.T) {
 	}
 	if comboChild.SubsetOf(parent) {
 		t.Fatal("combined ports A:[80,443] must NOT be SubsetOf {A:80, B:443}")
+	}
+}
+
+func TestIDSetMatchesV1ValidArtifactIDExactly(t *testing.T) {
+	p := primitive.IDSet{}
+	samples := []string{
+		"", "a", "0", "auth-log-01", "web_access_2", "a-b_c-0",
+		"-a", "_a", "A", "a.txt", "../x", "a/b", "a b", "a\x00",
+		strings.Repeat("a", 64), strings.Repeat("a", 65),
+	}
+	for _, s := range samples {
+		want := ValidArtifactID(s)
+		_, err := p.Canonical(s)
+		got := err == nil
+		if got != want {
+			t.Errorf("id_set.Canonical(%q) ok=%v, want ValidArtifactID=%v", s, got, want)
+		}
 	}
 }
