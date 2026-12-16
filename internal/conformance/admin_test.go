@@ -1,0 +1,1 @@
+../../cmd/scopelock-admin/main.go

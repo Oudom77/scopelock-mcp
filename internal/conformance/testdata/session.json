@@ -1,0 +1,442 @@
+[
+  {
+    "id": "session-resolve-0",
+    "layer": "session",
+    "description": "resolve at grant depth 0",
+    "inputs": {"action":"resolve","depth":0},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-implicit-0",
+    "layer": "session",
+    "description": "implicit at grant depth 0",
+    "inputs": {"action":"implicit","depth":0},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-root-0",
+    "layer": "session",
+    "description": "revoke-root at grant depth 0",
+    "inputs": {"action":"revoke-root","depth":0},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-short-0",
+    "layer": "session",
+    "description": "revoke-short at grant depth 0",
+    "inputs": {"action":"revoke-short","depth":0},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-session-0",
+    "layer": "session",
+    "description": "revoke-session at grant depth 0",
+    "inputs": {"action":"revoke-session","depth":0},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-context-0",
+    "layer": "session",
+    "description": "revoke-context at grant depth 0",
+    "inputs": {"action":"revoke-context","depth":0},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-other-0",
+    "layer": "session",
+    "description": "revoke-other at grant depth 0",
+    "inputs": {"action":"revoke-other","depth":0},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-other-root-0",
+    "layer": "session",
+    "description": "other-root at grant depth 0",
+    "inputs": {"action":"other-root","depth":0},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-close-root-0",
+    "layer": "session",
+    "description": "close-root at grant depth 0",
+    "inputs": {"action":"close-root","depth":0},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-rotate-0",
+    "layer": "session",
+    "description": "rotate at grant depth 0",
+    "inputs": {"action":"rotate","depth":0},
+    "expected": {"decision":"deny","reason":"session: unknown or unauthenticated session"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-renew-0",
+    "layer": "session",
+    "description": "renew at grant depth 0",
+    "inputs": {"action":"renew","depth":0},
+    "expected": {"decision":"allow","reason":"authenticated"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-wrong-role-0",
+    "layer": "session",
+    "description": "wrong-role at grant depth 0",
+    "inputs": {"action":"wrong-role","depth":0},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-wrong-context-0",
+    "layer": "session",
+    "description": "wrong-context at grant depth 0",
+    "inputs": {"action":"wrong-context","depth":0},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-missing-0",
+    "layer": "session",
+    "description": "missing at grant depth 0",
+    "inputs": {"action":"missing","depth":0},
+    "expected": {"decision":"deny","reason":"broker: no active capability grant bound to this session"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-expiry-0",
+    "layer": "session",
+    "description": "Explicit resolution at deadline for depth 0",
+    "inputs": {"action":"resolve","depth":0,"seconds":120},
+    "expected": {"decision":"deny","reason":"broker: capability grant has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-resolve-1",
+    "layer": "session",
+    "description": "resolve at grant depth 1",
+    "inputs": {"action":"resolve","depth":1},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-implicit-1",
+    "layer": "session",
+    "description": "implicit at grant depth 1",
+    "inputs": {"action":"implicit","depth":1},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-root-1",
+    "layer": "session",
+    "description": "revoke-root at grant depth 1",
+    "inputs": {"action":"revoke-root","depth":1},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-short-1",
+    "layer": "session",
+    "description": "revoke-short at grant depth 1",
+    "inputs": {"action":"revoke-short","depth":1},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-session-1",
+    "layer": "session",
+    "description": "revoke-session at grant depth 1",
+    "inputs": {"action":"revoke-session","depth":1},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-context-1",
+    "layer": "session",
+    "description": "revoke-context at grant depth 1",
+    "inputs": {"action":"revoke-context","depth":1},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-other-1",
+    "layer": "session",
+    "description": "revoke-other at grant depth 1",
+    "inputs": {"action":"revoke-other","depth":1},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-other-root-1",
+    "layer": "session",
+    "description": "other-root at grant depth 1",
+    "inputs": {"action":"other-root","depth":1},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-close-root-1",
+    "layer": "session",
+    "description": "close-root at grant depth 1",
+    "inputs": {"action":"close-root","depth":1},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-rotate-1",
+    "layer": "session",
+    "description": "rotate at grant depth 1",
+    "inputs": {"action":"rotate","depth":1},
+    "expected": {"decision":"deny","reason":"session: unknown or unauthenticated session"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-renew-1",
+    "layer": "session",
+    "description": "renew at grant depth 1",
+    "inputs": {"action":"renew","depth":1},
+    "expected": {"decision":"allow","reason":"authenticated"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-root-grant-1",
+    "layer": "session",
+    "description": "root-grant at grant depth 1",
+    "inputs": {"action":"root-grant","depth":1},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-leaf-1",
+    "layer": "session",
+    "description": "revoke-leaf at grant depth 1",
+    "inputs": {"action":"revoke-leaf","depth":1},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-parent-1",
+    "layer": "session",
+    "description": "parent at grant depth 1",
+    "inputs": {"action":"parent","depth":1},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-sibling-1",
+    "layer": "session",
+    "description": "sibling at grant depth 1",
+    "inputs": {"action":"sibling","depth":1},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-expiry-1",
+    "layer": "session",
+    "description": "Explicit resolution at deadline for depth 1",
+    "inputs": {"action":"resolve","depth":1,"seconds":60},
+    "expected": {"decision":"deny","reason":"broker: capability grant has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-resolve-2",
+    "layer": "session",
+    "description": "resolve at grant depth 2",
+    "inputs": {"action":"resolve","depth":2},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-implicit-2",
+    "layer": "session",
+    "description": "implicit at grant depth 2",
+    "inputs": {"action":"implicit","depth":2},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-root-2",
+    "layer": "session",
+    "description": "revoke-root at grant depth 2",
+    "inputs": {"action":"revoke-root","depth":2},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-short-2",
+    "layer": "session",
+    "description": "revoke-short at grant depth 2",
+    "inputs": {"action":"revoke-short","depth":2},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-session-2",
+    "layer": "session",
+    "description": "revoke-session at grant depth 2",
+    "inputs": {"action":"revoke-session","depth":2},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-context-2",
+    "layer": "session",
+    "description": "revoke-context at grant depth 2",
+    "inputs": {"action":"revoke-context","depth":2},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-other-2",
+    "layer": "session",
+    "description": "revoke-other at grant depth 2",
+    "inputs": {"action":"revoke-other","depth":2},
+    "expected": {"decision":"allow","reason":"authorized"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-other-root-2",
+    "layer": "session",
+    "description": "other-root at grant depth 2",
+    "inputs": {"action":"other-root","depth":2},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-close-root-2",
+    "layer": "session",
+    "description": "close-root at grant depth 2",
+    "inputs": {"action":"close-root","depth":2},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-rotate-2",
+    "layer": "session",
+    "description": "rotate at grant depth 2",
+    "inputs": {"action":"rotate","depth":2},
+    "expected": {"decision":"deny","reason":"session: unknown or unauthenticated session"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-renew-2",
+    "layer": "session",
+    "description": "renew at grant depth 2",
+    "inputs": {"action":"renew","depth":2},
+    "expected": {"decision":"allow","reason":"authenticated"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-root-grant-2",
+    "layer": "session",
+    "description": "root-grant at grant depth 2",
+    "inputs": {"action":"root-grant","depth":2},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-leaf-2",
+    "layer": "session",
+    "description": "revoke-leaf at grant depth 2",
+    "inputs": {"action":"revoke-leaf","depth":2},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-parent-2",
+    "layer": "session",
+    "description": "parent at grant depth 2",
+    "inputs": {"action":"parent","depth":2},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-sibling-2",
+    "layer": "session",
+    "description": "sibling at grant depth 2",
+    "inputs": {"action":"sibling","depth":2},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-revoke-middle-2",
+    "layer": "session",
+    "description": "revoke-middle at grant depth 2",
+    "inputs": {"action":"revoke-middle","depth":2},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-expiry-2",
+    "layer": "session",
+    "description": "Explicit resolution at deadline for depth 2",
+    "inputs": {"action":"resolve","depth":2,"seconds":60},
+    "expected": {"decision":"deny","reason":"broker: capability grant has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-authn-3599",
+    "layer": "session",
+    "description": "Authenticate at +3599s with 1h session",
+    "inputs": {"action":"authenticate","seconds":3599},
+    "expected": {"decision":"allow","reason":"authenticated"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-authn-3600",
+    "layer": "session",
+    "description": "Authenticate at +3600s with 1h session",
+    "inputs": {"action":"authenticate","seconds":3600},
+    "expected": {"decision":"deny","reason":"session: session has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-authn-3601",
+    "layer": "session",
+    "description": "Authenticate at +3601s with 1h session",
+    "inputs": {"action":"authenticate","seconds":3601},
+    "expected": {"decision":"deny","reason":"session: session has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-registry-authenticate-0",
+    "layer": "session",
+    "description": "Revoke the registry root, then authenticate at depth 0",
+    "inputs": {"action":"registry-authenticate","depth":0},
+    "expected": {"decision":"deny","reason":"session: session has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-registry-authenticate-2",
+    "layer": "session",
+    "description": "Revoke the registry root, then authenticate at depth 2",
+    "inputs": {"action":"registry-authenticate","depth":2},
+    "expected": {"decision":"deny","reason":"session: session has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-registry-resolve-0",
+    "layer": "session",
+    "description": "Revoke the registry root, then resolve at depth 0",
+    "inputs": {"action":"registry-resolve","depth":0},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-registry-resolve-2",
+    "layer": "session",
+    "description": "Revoke the registry root, then resolve at depth 2",
+    "inputs": {"action":"registry-resolve","depth":2},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  }
+]

@@ -1,0 +1,258 @@
+[
+  {
+    "id": "approval-unchanged",
+    "layer": "approval",
+    "description": "Decide mission (unchanged)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-inside",
+    "layer": "approval",
+    "description": "Decide mission (inside)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.2"],"ports":[443],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-add-port",
+    "layer": "approval",
+    "description": "Decide mission (add-port)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80,443],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-network",
+    "layer": "approval",
+    "description": "Decide mission (network)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.0/24"],"ports":[80],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-v6",
+    "layer": "approval",
+    "description": "Decide mission (v6)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["2001:db8::/64"],"ports":[80],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-max-port",
+    "layer": "approval",
+    "description": "Decide mission (max-port)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[65535],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-add-id",
+    "layer": "approval",
+    "description": "Decide mission (add-id)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60,"artifact_ids":["web-access-01"],"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-artifact-only",
+    "layer": "approval",
+    "description": "Decide mission (artifact-only)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":[],"ports":[],"ttl_seconds":60,"artifact_ids":["auth-log-01"],"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-outside",
+    "layer": "approval",
+    "description": "Decide mission (outside)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["198.51.100.1"],"ports":[80],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-v6-wide",
+    "layer": "approval",
+    "description": "Decide mission (v6-wide)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["2001:db8::/63"],"ports":[80],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-v4-wide",
+    "layer": "approval",
+    "description": "Decide mission (v4-wide)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.0/23"],"ports":[80],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-unknown-port",
+    "layer": "approval",
+    "description": "Decide mission (unknown-port)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80,22],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-unknown-id",
+    "layer": "approval",
+    "description": "Decide mission (unknown-id)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60,"artifact_ids":["auth-log-01","other"],"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-zero",
+    "layer": "approval",
+    "description": "Decide mission (zero)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[0],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"invalid edit"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-long",
+    "layer": "approval",
+    "description": "Decide mission (long)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"invalid edit"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-empty",
+    "layer": "approval",
+    "description": "Decide mission (empty)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":[],"ports":[],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"invalid edit"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-half",
+    "layer": "approval",
+    "description": "Decide mission (half)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[],"ttl_seconds":60,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"invalid edit"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-bad-id",
+    "layer": "approval",
+    "description": "Decide mission (bad-id)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60,"artifact_ids":["../x"],"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"invalid edit"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-disable",
+    "layer": "approval",
+    "description": "Decide mission (disable)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60,"allow_delegation":false,"max_delegation_depth":3,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 0"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-deeper",
+    "layer": "approval",
+    "description": "Decide mission (deeper)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60,"max_delegation_depth":2,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 2"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-too-deep",
+    "layer": "approval",
+    "description": "Decide mission (too-deep)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60,"max_delegation_depth":3,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-ttl-0",
+    "layer": "approval",
+    "description": "Decide mission (ttl-0)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":0,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 60s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-ttl-9",
+    "layer": "approval",
+    "description": "Decide mission (ttl-9)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":9,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"invalid edit"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-ttl-10",
+    "layer": "approval",
+    "description": "Decide mission (ttl-10)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":10,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 10s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-ttl-1800",
+    "layer": "approval",
+    "description": "Decide mission (ttl-1800)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":1800,"use_edited_scope":true}},
+    "expected": {"decision":"allow","reason":"approved 1800s depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-ttl-1801",
+    "layer": "approval",
+    "description": "Decide mission (ttl-1801)",
+    "inputs": {"proposal":{"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":60},"decision":{"approve":true,"targets":["192.0.2.1"],"ports":[80],"ttl_seconds":1801,"use_edited_scope":true}},
+    "expected": {"decision":"deny","reason":"ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-withdraw",
+    "layer": "approval",
+    "description": "Approval lifecycle (withdraw)",
+    "inputs": {"proposal":{"artifact_ids":["auth-log-01"]},"decision":{"approve":true},"action":"withdraw"},
+    "expected": {"decision":"deny","reason":"approval: proposal is no longer pending"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-repeat",
+    "layer": "approval",
+    "description": "Approval lifecycle (repeat)",
+    "inputs": {"proposal":{"artifact_ids":["auth-log-01"]},"decision":{"approve":true},"action":"repeat"},
+    "expected": {"decision":"deny","reason":"approval: proposal is no longer pending"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-expire",
+    "layer": "approval",
+    "description": "Approval lifecycle (expire)",
+    "inputs": {"proposal":{"artifact_ids":["auth-log-01"]},"decision":{"approve":true},"action":"expire"},
+    "expected": {"decision":"deny","reason":"approval: proposal has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-replay",
+    "layer": "approval",
+    "description": "Approval lifecycle (replay)",
+    "inputs": {"proposal":{"artifact_ids":["auth-log-01"]},"decision":{"approve":true},"action":"replay"},
+    "expected": {"decision":"deny","reason":"approval: approved grant has already been consumed (replay rejected)"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-expire-grant",
+    "layer": "approval",
+    "description": "Approval lifecycle (expire-grant)",
+    "inputs": {"proposal":{"artifact_ids":["auth-log-01"]},"decision":{"approve":true},"action":"expire-grant"},
+    "expected": {"decision":"deny","reason":"approval: proposal has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "approval-decline",
+    "layer": "approval",
+    "description": "Approval lifecycle (decline)",
+    "inputs": {"proposal":{"artifact_ids":["auth-log-01"]},"decision":{"approve":false},"action":""},
+    "expected": {"decision":"deny","reason":"approval: proposal was denied by the human operator"},
+    "class": "baseline"
+  }
+]

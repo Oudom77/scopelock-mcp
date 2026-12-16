@@ -13,6 +13,13 @@ verifies:
   - Abort (Ctrl+C dismisses card, interrupts turn, audits cancel with session token)
   - Model context leak grep (0 tokens, session IDs, grant IDs, or 64-hex secrets)
 
+Optional loopback port overrides (use distinct values from 1 through 65535)
+  - SCOPELOCK_VERIFY_GATEWAY_PORT
+  - SCOPELOCK_VERIFY_APPROVAL_PORT
+  - SCOPELOCK_VERIFY_BACKEND_PORT
+  - SCOPELOCK_VERIFY_MOCK_CONTROL_PORT
+  - SCOPELOCK_VERIFY_LLM_PORT
+
 Safety guarantees:
   - Contains no secrets and never reads secrets/ or state/ directly.
   - Temporarily swaps repo-root opencode.json and ALWAYS restores it in finally.
@@ -40,7 +47,31 @@ DEV_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DEV_DIR.parent.parent.parent
 MOCK_LLM = Path.home() / "scopelock-flow-lab" / "harness" / "mock_llm.py"
 SESSION_NAME = "real-gw"
-REQUIRED_PORTS = (8090, 8095, 9000, 9001, 18080)
+
+
+def verify_port(service: str, default: int) -> int:
+    key = f"SCOPELOCK_VERIFY_{service}_PORT"
+    port = int(os.environ.get(key, str(default)))
+    if not 1 <= port <= 65535:
+        raise ValueError(f"{key} must be in 1..65535")
+    return port
+
+
+# The supervisor derives the plugin URLs and all child addresses from these.
+SERVICE_PORTS = {
+    name: verify_port(name, default)
+    for name, default in (
+        ("GATEWAY", 8090),
+        ("APPROVAL", 8095),
+        ("BACKEND", 9000),
+        ("MOCK_CONTROL", 9001),
+    )
+}
+LLM_PORT = verify_port("LLM", 18080)
+LLM_URL = f"http://127.0.0.1:{LLM_PORT}/v1"
+REQUIRED_PORTS = (*SERVICE_PORTS.values(), LLM_PORT)
+if len(set(REQUIRED_PORTS)) != len(REQUIRED_PORTS):
+    raise ValueError("SCOPELOCK_VERIFY_*_PORT values must be distinct")
 
 
 def port_in_use(port: int) -> bool:
@@ -186,7 +217,7 @@ def main() -> None:
             "mock": {
                 "name": "Mock LLM",
                 "package": "@ai-sdk/openai-compatible",
-                "settings": {"baseURL": "http://127.0.0.1:18080/v1", "apiKey": "mock-key"},
+                "settings": {"baseURL": LLM_URL, "apiKey": "mock-key"},
                 "models": {
                     "mock-a": {"name": "Mock A", "capabilities": {"tools": True}},
                 },
@@ -211,12 +242,12 @@ def main() -> None:
 
         # Start scripted model
         p_mock = subprocess.Popen(
-            ["python3", "-I", str(MOCK_LLM), "18080", str(mock_log)],
+            ["python3", "-I", str(MOCK_LLM), str(LLM_PORT), str(mock_log)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        wait_http("http://127.0.0.1:18080/v1/models", timeout=8)
-        print("✓ mock_llm.py listening on :18080")
+        wait_http(f"{LLM_URL}/models", timeout=8)
+        print(f"✓ mock_llm.py listening on :{LLM_PORT}")
 
         # Temporarily swap repo-root opencode.json
         root_cfg.write_text(json.dumps(test_cfg, indent=2) + "\n", encoding="utf-8")
@@ -229,6 +260,7 @@ def main() -> None:
                 f"XDG_CACHE_HOME={xdg_dir / 'cache'}",
                 f"XDG_STATE_HOME={xdg_dir / 'state'}",
                 f"XDG_CONFIG_HOME={xdg_dir / 'config'}",
+                *(f"SCOPELOCK_{name}_PORT={port}" for name, port in SERVICE_PORTS.items()),
             ]
         )
         tmux.start(f"cd {REPO_ROOT} && {env_prefix} {bin_dir / 'scopelock'} opencode")

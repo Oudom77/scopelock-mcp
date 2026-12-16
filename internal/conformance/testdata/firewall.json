@@ -1,0 +1,914 @@
+[
+  {
+    "id": "firewall-host",
+    "layer": "firewall",
+    "description": "Canonical forwarding of host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[443,80,443]},"forwarded":{"ports":[80,443],"target":"192.0.2.1"}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-mapped",
+    "layer": "firewall",
+    "description": "Canonical forwarding of mapped",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"::ffff:192.0.2.1","ports":[443,80,443]},"forwarded":{"ports":[80,443],"target":"192.0.2.1"}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-v6",
+    "layer": "firewall",
+    "description": "Canonical forwarding of v6",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"2001:0db8:0000::1","ports":[443,80,443]},"forwarded":{"ports":[80,443],"target":"2001:db8::1"}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-dns",
+    "layer": "firewall",
+    "description": "Reject dns as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"host.local","ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-zone",
+    "layer": "firewall",
+    "description": "Reject zone as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"fe80::1%eth0","ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-cidr",
+    "layer": "firewall",
+    "description": "Reject cidr as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1/32","ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-empty",
+    "layer": "firewall",
+    "description": "Reject empty as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"","ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-blank",
+    "layer": "firewall",
+    "description": "Reject blank as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":" 192.0.2.1","ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-octal",
+    "layer": "firewall",
+    "description": "Reject octal as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.01","ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-url",
+    "layer": "firewall",
+    "description": "Reject url as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"http://192.0.2.1","ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-v6-brackets",
+    "layer": "firewall",
+    "description": "Reject v6-brackets as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"[2001:db8::1]","ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-null",
+    "layer": "firewall",
+    "description": "Reject null as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":null,"ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-target-number",
+    "layer": "firewall",
+    "description": "Reject number as a literal host",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":123,"ports":[80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-empty",
+    "layer": "firewall",
+    "description": "Invalid ports (empty)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-null",
+    "layer": "firewall",
+    "description": "Invalid ports (null)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":null}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-zero",
+    "layer": "firewall",
+    "description": "Invalid ports (zero)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[0]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-negative",
+    "layer": "firewall",
+    "description": "Invalid ports (negative)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[-1]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-large",
+    "layer": "firewall",
+    "description": "Invalid ports (large)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[65536]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-oversize",
+    "layer": "firewall",
+    "description": "Invalid ports (oversize)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-string",
+    "layer": "firewall",
+    "description": "Invalid ports (string)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":["80"]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-fraction",
+    "layer": "firewall",
+    "description": "Invalid ports (fraction)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80.1]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-bool",
+    "layer": "firewall",
+    "description": "Invalid ports (bool)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[true]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-scalar",
+    "layer": "firewall",
+    "description": "Invalid ports (scalar)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":80}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-null-item",
+    "layer": "firewall",
+    "description": "Invalid ports (null-item)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[null]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-mixed",
+    "layer": "firewall",
+    "description": "Invalid ports (mixed)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80,0]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-min",
+    "layer": "firewall",
+    "description": "Accepted ports (min)",
+    "inputs": {"scope":{"networks":["192.0.2.1/32"],"ports":[1]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[1]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-max",
+    "layer": "firewall",
+    "description": "Accepted ports (max)",
+    "inputs": {"scope":{"networks":["192.0.2.1/32"],"ports":[65535]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[65535]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-dups",
+    "layer": "firewall",
+    "description": "Accepted ports (dups)",
+    "inputs": {"scope":{"networks":["192.0.2.1/32"],"ports":[80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-ports-limit",
+    "layer": "firewall",
+    "description": "Accepted ports (limit)",
+    "inputs": {"scope":{"networks":["192.0.2.1/32"],"ports":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-empty",
+    "layer": "firewall",
+    "description": "Reject empty artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":""}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-path",
+    "layer": "firewall",
+    "description": "Reject path artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"../auth-log-01"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-backslash",
+    "layer": "firewall",
+    "description": "Reject backslash artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"a\\b"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-upper",
+    "layer": "firewall",
+    "description": "Reject upper artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"ABC"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-long",
+    "layer": "firewall",
+    "description": "Reject long artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-space",
+    "layer": "firewall",
+    "description": "Reject space artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"a b"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-null",
+    "layer": "firewall",
+    "description": "Reject null artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":null}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-array",
+    "layer": "firewall",
+    "description": "Reject array artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":["auth-log-01"]}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-unicode",
+    "layer": "firewall",
+    "description": "Reject unicode artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"α"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-leading-dash",
+    "layer": "firewall",
+    "description": "Reject leading-dash artifact argument",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"-a"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-max-id",
+    "layer": "firewall",
+    "description": "Valid arguments outside scope (max-id)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-other-id",
+    "layer": "firewall",
+    "description": "Valid arguments outside scope (other-id)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"abc"}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-other-host",
+    "layer": "firewall",
+    "description": "Valid arguments outside scope (other-host)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"198.51.100.1","ports":[80]}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-other-port",
+    "layer": "firewall",
+    "description": "Valid arguments outside scope (other-port)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80,8080]}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-mapped-outside",
+    "layer": "firewall",
+    "description": "Valid arguments outside scope (mapped-outside)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"::ffff:198.51.100.1","ports":[80]}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-extra",
+    "layer": "firewall",
+    "description": "Host arguments include extra",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80],"extra":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-capability",
+    "layer": "firewall",
+    "description": "Host arguments include capability",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80],"capability":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-grant_id",
+    "layer": "firewall",
+    "description": "Host arguments include grant_id",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80],"grant_id":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-context_id",
+    "layer": "firewall",
+    "description": "Host arguments include context_id",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80],"context_id":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-caller_role",
+    "layer": "firewall",
+    "description": "Host arguments include caller_role",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80],"caller_role":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-bad-session",
+    "layer": "firewall",
+    "description": "Broker call with bad-session action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"action":"bad-session"},
+    "expected": {"decision":"deny","reason":"SESSION_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-rotate",
+    "layer": "firewall",
+    "description": "Broker call with rotate action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"action":"rotate"},
+    "expected": {"decision":"deny","reason":"SESSION_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-close",
+    "layer": "firewall",
+    "description": "Broker call with close action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"action":"close"},
+    "expected": {"decision":"deny","reason":"SESSION_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-revoke",
+    "layer": "firewall",
+    "description": "Broker call with revoke action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"action":"revoke"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-unpin",
+    "layer": "firewall",
+    "description": "Broker call with unpin action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"action":"unpin"},
+    "expected": {"decision":"deny","reason":"TOOL_CONTRACT_MISMATCH"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-expiry-119",
+    "layer": "firewall",
+    "description": "Broker grant expires at +120s, call at +119s",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"seconds":119},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-expiry-120",
+    "layer": "firewall",
+    "description": "Broker grant expires at +120s, call at +120s",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"seconds":120},
+    "expected": {"decision":"deny","reason":"CAPABILITY_EXPIRED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-expiry-121",
+    "layer": "firewall",
+    "description": "Broker grant expires at +120s, call at +121s",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"seconds":121},
+    "expected": {"decision":"deny","reason":"CAPABILITY_EXPIRED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-description-changed",
+    "layer": "firewall",
+    "description": "Call scan_tcp after scan description-changed",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"variant":"description-changed"},
+    "expected": {"decision":"deny","reason":"TOOL_CONTRACT_MISMATCH"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-schema-changed",
+    "layer": "firewall",
+    "description": "Call scan_tcp after scan schema-changed",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"variant":"schema-changed"},
+    "expected": {"decision":"deny","reason":"TOOL_CONTRACT_MISMATCH"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-role",
+    "layer": "firewall",
+    "description": "Worker-only root used by orchestrator",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"],"allowed_role":"worker"},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-context",
+    "layer": "firewall",
+    "description": "Root bound to a different context",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"],"context_id":"other"},"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-scan-case",
+    "layer": "firewall",
+    "description": "Single uppercased field name accepted by Go",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"TARGET":"192.0.2.1","PORTS":[80]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-extra",
+    "layer": "firewall",
+    "description": "Host arguments include extra",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01","extra":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-capability",
+    "layer": "firewall",
+    "description": "Host arguments include capability",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01","capability":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-grant_id",
+    "layer": "firewall",
+    "description": "Host arguments include grant_id",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01","grant_id":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-context_id",
+    "layer": "firewall",
+    "description": "Host arguments include context_id",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01","context_id":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-caller_role",
+    "layer": "firewall",
+    "description": "Host arguments include caller_role",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01","caller_role":"forged"}},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-bad-session",
+    "layer": "firewall",
+    "description": "Broker call with bad-session action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"action":"bad-session"},
+    "expected": {"decision":"deny","reason":"SESSION_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-rotate",
+    "layer": "firewall",
+    "description": "Broker call with rotate action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"action":"rotate"},
+    "expected": {"decision":"deny","reason":"SESSION_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-close",
+    "layer": "firewall",
+    "description": "Broker call with close action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"action":"close"},
+    "expected": {"decision":"deny","reason":"SESSION_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-revoke",
+    "layer": "firewall",
+    "description": "Broker call with revoke action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"action":"revoke"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-unpin",
+    "layer": "firewall",
+    "description": "Broker call with unpin action",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"action":"unpin"},
+    "expected": {"decision":"deny","reason":"TOOL_CONTRACT_MISMATCH"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-expiry-119",
+    "layer": "firewall",
+    "description": "Broker grant expires at +120s, call at +119s",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"seconds":119},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-expiry-120",
+    "layer": "firewall",
+    "description": "Broker grant expires at +120s, call at +120s",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"seconds":120},
+    "expected": {"decision":"deny","reason":"CAPABILITY_EXPIRED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-expiry-121",
+    "layer": "firewall",
+    "description": "Broker grant expires at +120s, call at +121s",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"seconds":121},
+    "expected": {"decision":"deny","reason":"CAPABILITY_EXPIRED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-description-changed",
+    "layer": "firewall",
+    "description": "Call read_lab_artifact after scan description-changed",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"variant":"description-changed"},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-schema-changed",
+    "layer": "firewall",
+    "description": "Call read_lab_artifact after scan schema-changed",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"variant":"schema-changed"},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-role",
+    "layer": "firewall",
+    "description": "Worker-only root used by orchestrator",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"],"allowed_role":"worker"},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-context",
+    "layer": "firewall",
+    "description": "Root bound to a different context",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"],"context_id":"other"},"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-read-case",
+    "layer": "firewall",
+    "description": "Single uppercased field name accepted by Go",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"ARTIFACT_ID":"auth-log-01"}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-json-truncated",
+    "layer": "firewall",
+    "description": "Raw JSON (truncated)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","raw":"{\"target\":"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-json-null",
+    "layer": "firewall",
+    "description": "Raw JSON (null)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","raw":"null"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-json-array",
+    "layer": "firewall",
+    "description": "Raw JSON (array)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","raw":"[]"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-json-empty",
+    "layer": "firewall",
+    "description": "Raw JSON (empty)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","raw":"{}"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-json-trailing",
+    "layer": "firewall",
+    "description": "Raw JSON (trailing)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","raw":"{\"target\":\"192.0.2.1\",\"ports\":[80]}{}"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-json-duplicate",
+    "layer": "firewall",
+    "description": "Raw JSON (duplicate)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","raw":"{\"target\":\"192.0.2.1\",\"target\":\"192.0.2.1\",\"ports\":[80]}"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-json-case-duplicate",
+    "layer": "firewall",
+    "description": "Raw JSON (case-duplicate)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","raw":"{\"target\":\"192.0.2.1\",\"ports\":[80],\"Ports\":[80]}"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-json-exponent",
+    "layer": "firewall",
+    "description": "Raw JSON (exponent)",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","raw":"{\"target\":\"192.0.2.1\",\"ports\":[8e1]}"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-artifact-duplicate",
+    "layer": "firewall",
+    "description": "Repeated artifact field",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","raw":"{\"artifact_id\":\"auth-log-01\",\"artifact_id\":\"auth-log-01\"}"},
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-unknown-0",
+    "layer": "firewall",
+    "description": "Unexposed tool 'scan_udp'",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_udp","args":{}},
+    "expected": {"decision":"deny","reason":"UNKNOWN_TOOL"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-unknown-1",
+    "layer": "firewall",
+    "description": "Unexposed tool 'SCAN_TCP'",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"SCAN_TCP","args":{}},
+    "expected": {"decision":"deny","reason":"UNKNOWN_TOOL"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-unknown-2",
+    "layer": "firewall",
+    "description": "Unexposed tool 'delegate_capability'",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"delegate_capability","args":{}},
+    "expected": {"decision":"deny","reason":"UNKNOWN_TOOL"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-unknown-3",
+    "layer": "firewall",
+    "description": "Unexposed tool 'read_lab_artifact '",
+    "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact ","args":{}},
+    "expected": {"decision":"deny","reason":"UNKNOWN_TOOL"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-raw-valid",
+    "layer": "firewall",
+    "description": "An explicit signed scan token reaches the worker backend",
+    "inputs": {"credential":"raw","tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"scope":{"networks":["192.0.2.1/32"],"ports":[80]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-raw-revoked",
+    "layer": "firewall",
+    "description": "The firewall sees a revoked raw token without a broker session",
+    "inputs": {"credential":"raw","tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"scope":{"networks":["192.0.2.1/32"],"ports":[80]},"action":"revoke-root"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (capability): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-raw-corrupt",
+    "layer": "firewall",
+    "description": "Unreadable revocations after startup block a valid raw token",
+    "inputs": {"credential":"raw","tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"scope":{"networks":["192.0.2.1/32"],"ports":[80]},"action":"corrupt"},
+    "expected": {"decision":"deny","reason":"REVOCATION_UNAVAILABLE / revocation state is unavailable or corrupted; failing closed"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-handle-valid",
+    "layer": "firewall",
+    "description": "Explicit handle uses a real attenuated child",
+    "inputs": {"credential":"handle","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-handle-root",
+    "layer": "firewall",
+    "description": "Revoking block zero invalidates a held child",
+    "inputs": {"credential":"handle","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-root","delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (capability): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-handle-leaf",
+    "layer": "firewall",
+    "description": "Revoking the child invalidates its handle",
+    "inputs": {"credential":"handle","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-leaf","delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (capability): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-handle-missing",
+    "layer": "firewall",
+    "description": "Removing the revocation file blocks an explicit child handle",
+    "inputs": {"credential":"handle","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"missing","delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"deny","reason":"REVOCATION_UNAVAILABLE / revocation state is unavailable or corrupted; failing closed"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-empty",
+    "layer": "firewall",
+    "description": "A stored root alone is never an implicit worker credential",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]}},
+    "expected": {"decision":"deny","reason":"INVALID_CAPABILITY / no delegated worker grant: the orchestrator must call delegate_capability first"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-newest",
+    "layer": "firewall",
+    "description": "Only the second child allows this artifact",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"delegates":[{"artifact":"web-access-01","ttl":90},{"artifact":"auth-log-01","ttl":10}]},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-narrow",
+    "layer": "firewall",
+    "description": "The older permission cannot satisfy a request denied by the newest child",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"web-access-01","ttl":10}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED / artifact auth-log-01 is outside the granted artifacts [web-access-01]"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-revoked",
+    "layer": "firewall",
+    "description": "A revoked newest child cannot fall back to the older usable child",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-leaf","delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"auth-log-01","ttl":10}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (capability): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-expired",
+    "layer": "firewall",
+    "description": "An expired newest token keeps its handle during grace and blocks fallback",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"seconds":11,"delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"auth-log-01","ttl":10}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_EXPIRED / capability has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-corrupt",
+    "layer": "firewall",
+    "description": "Revocation corruption blocks implicit selection before dispatch",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"corrupt","delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"deny","reason":"REVOCATION_UNAVAILABLE / revocation state is unavailable or corrupted; failing closed"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-valid",
+    "layer": "firewall",
+    "description": "A brokered worker with a valid child grant can dispatch",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-ancestor",
+    "layer": "firewall",
+    "description": "Only the final firewall store revokes the worker\u2019s root session",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-ancestor"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (session): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-context",
+    "layer": "firewall",
+    "description": "Only the final firewall store revokes the mission context",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-context"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (context): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-missing",
+    "layer": "firewall",
+    "description": "A valid broker resolution still requires a readable firewall revocation file",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"missing"},
+    "expected": {"decision":"deny","reason":"REVOCATION_UNAVAILABLE / revocation state is unavailable or corrupted; failing closed"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-revoked",
+    "layer": "firewall",
+    "description": "Revoked registry session produces a specific worker authentication denial",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"registry-revoke"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / caller session has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-orchestrator",
+    "layer": "firewall",
+    "description": "A role-neutral root and matching orchestrator session cannot use the worker endpoint",
+    "inputs": {"credential":"orchestrator","tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"scope":{"networks":["192.0.2.1/32"],"ports":[80]}},
+    "expected": {"decision":"deny","reason":"SESSION_DENIED / orchestrator session may not invoke worker protected tools directly"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-disabled",
+    "layer": "firewall",
+    "description": "Without implicit mode an existing child cannot replace an omitted credential",
+    "inputs": {"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01"]},"delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"auth-log-01","ttl":10}],"credential":"none"},
+    "expected": {"decision":"deny","reason":"INVALID_CAPABILITY / missing capability: every protected tool call must present one"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-handle-gone",
+    "layer": "firewall",
+    "description": "The latest handle has aged out of grace while the previous handle still resolves",
+    "inputs": {"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01"]},"delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"auth-log-01","ttl":10}],"credential":"implicit","seconds":611},
+    "expected": {"decision":"deny","reason":"INVALID_CAPABILITY / no delegated worker grant: the orchestrator must call delegate_capability first"},
+    "class": "baseline"
+  }
+]

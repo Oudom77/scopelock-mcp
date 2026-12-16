@@ -1,0 +1,212 @@
+[
+  {
+    "id": "contract-scan_tcp-same",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (same)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"same"},
+    "expected": {"decision":"allow","reason":"match"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-reordered",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (reordered)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"reordered"},
+    "expected": {"decision":"allow","reason":"match"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-missing",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (missing)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"missing"},
+    "expected": {"decision":"deny","reason":"not_advertised"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-unpinned",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (unpinned)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"unpinned"},
+    "expected": {"decision":"deny","reason":"not_pinned"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-renamed",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (renamed)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"renamed"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-title",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (title)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"title"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-description",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (description)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"description"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-input",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (input)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"input"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-output",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (output)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"output"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-scan_tcp-annotations",
+    "layer": "contract",
+    "description": "Check scan_tcp definition (annotations)",
+    "inputs": {"action":"check","tool":"scan_tcp","variant":"annotations"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-same",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (same)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"same"},
+    "expected": {"decision":"allow","reason":"match"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-reordered",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (reordered)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"reordered"},
+    "expected": {"decision":"allow","reason":"match"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-missing",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (missing)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"missing"},
+    "expected": {"decision":"deny","reason":"not_advertised"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-unpinned",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (unpinned)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"unpinned"},
+    "expected": {"decision":"deny","reason":"not_pinned"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-renamed",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (renamed)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"renamed"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-title",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (title)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"title"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-description",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (description)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"description"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-input",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (input)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"input"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-output",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (output)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"output"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-read_lab_artifact-annotations",
+    "layer": "contract",
+    "description": "Check read_lab_artifact definition (annotations)",
+    "inputs": {"action":"check","tool":"read_lab_artifact","variant":"annotations"},
+    "expected": {"decision":"deny","reason":"mismatch"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-discover-both",
+    "layer": "contract",
+    "description": "Protected tool discovery (both)",
+    "inputs": {"action":"discover"},
+    "expected": {"decision":"allow","reason":"read_lab_artifact,scan_tcp"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-discover-scan",
+    "layer": "contract",
+    "description": "Protected tool discovery (scan)",
+    "inputs": {"action":"discover","unpin":"read_lab_artifact"},
+    "expected": {"decision":"allow","reason":"scan_tcp"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-discover-read",
+    "layer": "contract",
+    "description": "Protected tool discovery (read)",
+    "inputs": {"action":"discover","unpin":"scan_tcp"},
+    "expected": {"decision":"allow","reason":"read_lab_artifact"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-discover-unpin-drift",
+    "layer": "contract",
+    "description": "Protected tool discovery (unpin-drift)",
+    "inputs": {"action":"discover","unpin":"scan_tcp","variant":"description-changed"},
+    "expected": {"decision":"allow","reason":"read_lab_artifact"},
+    "class": "baseline"
+  },
+  {
+    "id": "contract-bulk-pin",
+    "layer": "contract",
+    "description": "Pin without individual tool selections",
+    "inputs": {"action":"pin"},
+    "expected": {"decision":"deny","reason":"per-tool review required"},
+    "class": "defect",
+    "observed": {"decision":"pinned","reason":"read_lab_artifact,scan_tcp"}
+  },
+  {
+    "id": "contract-discovery-drift",
+    "layer": "contract",
+    "description": "Keep the unchanged artifact definition visible when scan drifts",
+    "inputs": {"action":"discover","variant":"description-changed"},
+    "expected": {"decision":"allow","reason":"read_lab_artifact"},
+    "class": "defect",
+    "observed": {"decision":"deny","reason":"unverified tool contract"}
+  }
+]
