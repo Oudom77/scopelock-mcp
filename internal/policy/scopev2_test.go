@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,28 +10,14 @@ import (
 
 	"scopelock-mcp/internal/primitive"
 	"scopelock-mcp/internal/profile"
+	"scopelock-mcp/internal/profile/profiletest"
 )
 
 const testScopeV2Audience = "scopelock-lab-gateway"
 
 func loadLabProfiles(t *testing.T) (ProfileMap, *profile.Profile, *profile.Profile) {
 	t.Helper()
-	rawScan, err := os.ReadFile(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	scanP, err := profile.LoadBytesUnverifiedForTest(rawScan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rawArt, err := os.ReadFile(filepath.Join("..", "..", "configs", "tools", "lab", "read_lab_artifact.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	artP, err := profile.LoadBytesUnverifiedForTest(rawArt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	scanP, artP := profiletest.LoadLabProfiles(t, "../..")
 	pm, err := NewProfileMap(scanP, artP)
 	if err != nil {
 		t.Fatal(err)
@@ -319,5 +306,37 @@ func TestIDSetMatchesV1ValidArtifactIDExactly(t *testing.T) {
 		if got != want {
 			t.Errorf("id_set.Canonical(%q) ok=%v, want ValidArtifactID=%v", s, got, want)
 		}
+	}
+}
+
+// TestUnverifiedProfileRefusedByPolicy (F1 regression): a Profile created via
+// json.Unmarshal + Validate() must be refused by NewProfileMap and ScopeV2.Normalize.
+func TestUnverifiedProfileRefusedByPolicy(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unverified profile.Profile
+	if err := json.Unmarshal(raw, &unverified); err != nil {
+		t.Fatal(err)
+	}
+	if err := unverified.Validate(); err != nil {
+		t.Fatalf("Validate should pass on valid JSON: %v", err)
+	}
+	if _, err := NewProfileMap(&unverified); err == nil {
+		t.Fatal("NewProfileMap must refuse unverified Profile")
+	}
+	// Even if placed directly into a ProfileMap bypassing NewProfileMap, Normalize must refuse it.
+	manualMap := ProfileMap{
+		{Upstream: "lab", Tool: "scan_tcp"}: &unverified,
+	}
+	sc := ScopeV2{
+		Version:  2,
+		Audience: testScopeV2Audience,
+		Grants:   []Grant{makeScanGrant(t, &unverified, []string{"192.168.56.10/32"}, []string{"80"})},
+		NotAfter: time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC),
+	}
+	if _, err := sc.Normalize(manualMap); err == nil {
+		t.Fatal("ScopeV2.Normalize must refuse unverified Profile")
 	}
 }

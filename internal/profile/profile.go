@@ -98,6 +98,13 @@ type CardSpec struct {
 }
 
 // Profile is a reviewed, versioned authorization profile for one MCP tool.
+//
+// A Profile is usable for authorization (Extract, Facts, NewProfileMap,
+// ScopeV2.Normalize, compile.Authority/Attenuation/AmbientFacts) ONLY after
+// being loaded through LoadForTool or LoadFileForTool, which sets the
+// unexported verifiedDigest after verifying upstream identity, tool name,
+// contract fingerprint, and complete inputSchema binding. Any subsequent
+// mutation invalidates Verified().
 type Profile struct {
 	ProfileVersion int                      `json:"profile_version"`
 	Tool           ToolRef                  `json:"tool"`
@@ -107,23 +114,49 @@ type Profile struct {
 	Composites     map[string]CompositeSpec `json:"composites"`
 	Output         OutputSpec               `json:"output"`
 	Card           CardSpec                 `json:"card"`
+
+	// verifiedDigest is set exclusively by LoadForTool / LoadFileForTool to
+	// the profile's canonical Digest() after all verification checks pass.
+	verifiedDigest string
 }
 
-// LoadForTool strictly parses and validates a profile JSON document against a
-// concrete upstream MCP tool definition. It fails closed unless:
-//   - the profile itself is valid (including fact budget <= 200),
+// Verified reports whether p was verified by LoadForTool / LoadFileForTool and
+// has not been mutated since verification.
+func (p *Profile) Verified() bool {
+	if p == nil || !ValidSHA256Digest(p.verifiedDigest) {
+		return false
+	}
+	cur, err := p.Digest()
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(cur), []byte(p.verifiedDigest)) == 1
+}
+
+// LoadForTool strictly parses and validates a profile JSON document against an
+// expected upstream identifier and a concrete upstream MCP tool definition. It
+// fails closed unless:
+//   - expectedUpstream is valid and matches profile.tool.upstream,
 //   - tool is non-nil and tool.Name matches profile.tool.name,
+//   - the profile itself is valid (including fact budget <= 200),
 //   - profile.contract matches toolcontract.Fingerprint(tool), and
-//   - every property of tool.InputSchema is bound (ValidateAgainstSchema).
+//   - every property of tool.InputSchema is bound and the schema uses only the
+//     supported closed subset (ValidateAgainstSchema).
 //
-// Production callers MUST load profiles through LoadForTool or LoadFileForTool.
-func LoadForTool(profileJSON []byte, tool *mcp.Tool) (*Profile, error) {
+// Only profiles returned by LoadForTool or LoadFileForTool are marked Verified.
+func LoadForTool(expectedUpstream string, profileJSON []byte, tool *mcp.Tool) (*Profile, error) {
+	if err := ValidateOpPart(expectedUpstream); err != nil {
+		return nil, fmt.Errorf("profile: invalid expected upstream %q: %w", expectedUpstream, err)
+	}
 	if tool == nil {
 		return nil, errors.New("profile: tool definition is required")
 	}
 	p, err := loadBytes(profileJSON)
 	if err != nil {
 		return nil, err
+	}
+	if p.Tool.Upstream != expectedUpstream {
+		return nil, fmt.Errorf("profile: upstream mismatch (profile=%q, expected=%q)", p.Tool.Upstream, expectedUpstream)
 	}
 	if tool.Name != p.Tool.Name {
 		return nil, fmt.Errorf("profile: tool name mismatch (profile=%q, tool=%q)", p.Tool.Name, tool.Name)
@@ -138,28 +171,26 @@ func LoadForTool(profileJSON []byte, tool *mcp.Tool) (*Profile, error) {
 	if err := p.ValidateAgainstSchema(tool.InputSchema); err != nil {
 		return nil, err
 	}
+	digest, err := p.Digest()
+	if err != nil {
+		return nil, err
+	}
+	p.verifiedDigest = digest
 	return p, nil
 }
 
-// LoadFileForTool reads a profile JSON file and validates it against tool via
-// LoadForTool.
-func LoadFileForTool(path string, tool *mcp.Tool) (*Profile, error) {
+// LoadFileForTool reads a profile JSON file and validates it against
+// expectedUpstream and tool via LoadForTool.
+func LoadFileForTool(expectedUpstream, path string, tool *mcp.Tool) (*Profile, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	p, err := LoadForTool(raw, tool)
+	p, err := LoadForTool(expectedUpstream, raw, tool)
 	if err != nil {
 		return nil, fmt.Errorf("profile %s: %w", path, err)
 	}
 	return p, nil
-}
-
-// LoadBytesUnverifiedForTest parses and validates a profile without verifying
-// it against a live MCP tool definition or inputSchema. Test-only: production
-// code must use LoadForTool or LoadFileForTool.
-func LoadBytesUnverifiedForTest(raw []byte) (*Profile, error) {
-	return loadBytes(raw)
 }
 
 func loadBytes(raw []byte) (*Profile, error) {
@@ -483,6 +514,24 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 		}
 	} else {
 		return errors.New("profile: inputSchema missing \"type\": \"object\"")
+	}
+
+	// Reject complex, dynamic, or open JSON Schema constructs at the top level
+	// that could hide extra properties from static binding checks.
+	forbiddenSchemaKeywords := []string{
+		"$ref", "oneOf", "anyOf", "allOf", "not",
+		"patternProperties", "dependentSchemas", "if", "then", "else",
+	}
+	for _, kw := range forbiddenSchemaKeywords {
+		if _, exists := obj[kw]; exists {
+			return fmt.Errorf("profile: inputSchema top-level keyword %q is forbidden", kw)
+		}
+	}
+	if addProps, exists := obj["additionalProperties"]; exists {
+		b, ok := addProps.(bool)
+		if !ok || b {
+			return errors.New("profile: inputSchema additionalProperties must be absent or false")
+		}
 	}
 
 	schemaProps := map[string]struct{}{}

@@ -29,8 +29,11 @@ type ExtractedArgs struct {
 // Extract strictly validates raw JSON tool arguments against p, canonicalizes
 // every constrained and composite argument through its primitive, enforces
 // passthrough bounds and forbidden bindings, and produces canonical forwarded
-// JSON bytes bound to p.Digest().
+// JSON bytes bound to p.Digest(). Refuses unverified profiles.
 func (p *Profile) Extract(raw json.RawMessage) (*ExtractedArgs, error) {
+	if !p.Verified() {
+		return nil, errors.New("extract: profile must be verified via LoadForTool")
+	}
 	profDigest, err := p.Digest()
 	if err != nil {
 		return nil, err
@@ -301,11 +304,14 @@ func hasLoneSurrogateEscape(raw json.RawMessage) bool {
 }
 
 // Facts emits all primitive ambient facts for e under profile p in
-// deterministic sorted field order. Fails closed if e.ProfileDigest does not
-// match p.Digest().
+// deterministic sorted field order. Fails closed if p is unverified or if
+// e.ProfileDigest does not match p.Digest().
 func (e *ExtractedArgs) Facts(p *Profile) ([]primitive.Fact, error) {
 	if e == nil || p == nil {
 		return nil, errors.New("extract: nil args or profile")
+	}
+	if !p.Verified() {
+		return nil, errors.New("extract: profile must be verified via LoadForTool")
 	}
 	profDigest, err := p.Digest()
 	if err != nil {

@@ -152,11 +152,19 @@ func Authority(scope policy.ScopeV2, audience string, profiles policy.ProfileLoo
 }
 
 // Attenuation compiles a normalized ScopeV2 into an attenuation block (checks
-// only, no right facts and no audience check).
-func Attenuation(scope policy.ScopeV2, profiles policy.ProfileLookup) (CompiledBlock, error) {
+// only, no right facts and no audience check). It fails closed unless
+// parentAudience is non-empty and matches scope.Audience, and every referenced
+// profile is verified.
+func Attenuation(scope policy.ScopeV2, parentAudience string, profiles policy.ProfileLookup) (CompiledBlock, error) {
+	if parentAudience == "" {
+		return CompiledBlock{}, errors.New("compile: parent audience is required")
+	}
 	norm, err := scope.Normalize(profiles)
 	if err != nil {
 		return CompiledBlock{}, err
+	}
+	if subtle.ConstantTimeCompare([]byte(norm.Audience), []byte(parentAudience)) != 1 {
+		return CompiledBlock{}, errors.New("compile: child scope audience does not match parent audience")
 	}
 	checksSrc, params, err := compileScopeChecks(norm)
 	if err != nil {
@@ -287,10 +295,14 @@ type AmbientRequest struct {
 }
 
 // AmbientFacts constructs the complete set of gateway ambient facts for req
-// and verifies the total count stays within profile.MaxFactBudget (200).
+// and verifies the profile is verified and total count stays within
+// profile.MaxFactBudget (200).
 func AmbientFacts(req AmbientRequest) ([]biscuit.Fact, error) {
 	if req.Profile == nil || req.Extracted == nil {
 		return nil, errors.New("compile: profile and extracted args are required")
+	}
+	if !req.Profile.Verified() {
+		return nil, errors.New("compile: profile must be verified via LoadForTool")
 	}
 	if err := req.Profile.Validate(); err != nil {
 		return nil, err

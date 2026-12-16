@@ -1,12 +1,10 @@
 package compile_test
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"flag"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,13 +14,11 @@ import (
 	"github.com/eclipse-biscuit/biscuit-go/v2"
 	"github.com/eclipse-biscuit/biscuit-go/v2/datalog"
 	"github.com/eclipse-biscuit/biscuit-go/v2/parser"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"scopelock-mcp/internal/backend"
 	"scopelock-mcp/internal/compile"
-	"scopelock-mcp/internal/mocktool"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/profile"
+	"scopelock-mcp/internal/profile/profiletest"
 )
 
 var updateGolden = flag.Bool("update-golden", false, "regenerate golden datalog fixtures")
@@ -46,29 +42,7 @@ func testKeys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 
 func loadLabProfiles(t *testing.T) (policy.ProfileMap, *profile.Profile, *profile.Profile) {
 	t.Helper()
-	const secret = "0123456789abcdef0123456789abcdef"
-	mock := mocktool.New()
-	srv := httptest.NewServer(mock.MCPHandler(secret))
-	defer srv.Close()
-
-	c := backend.New(srv.URL, secret, 3*time.Second)
-	tools, err := c.ListTools(context.Background())
-	if err != nil {
-		t.Fatalf("ListTools: %v", err)
-	}
-	byName := make(map[string]*mcp.Tool, len(tools))
-	for _, tool := range tools {
-		byName[tool.Name] = tool
-	}
-
-	scanP, err := profile.LoadFileForTool(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"), byName["scan_tcp"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	artP, err := profile.LoadFileForTool(filepath.Join("..", "..", "configs", "tools", "lab", "read_lab_artifact.json"), byName["read_lab_artifact"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	scanP, artP := profiletest.LoadLabProfiles(t, "../..")
 	pm, err := policy.NewProfileMap(scanP, artP)
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +87,7 @@ func issueToken(t *testing.T, priv ed25519.PrivateKey, scope policy.ScopeV2, pro
 
 func attenuateToken(t *testing.T, parent *biscuit.Biscuit, childScope policy.ScopeV2, profiles policy.ProfileLookup) *biscuit.Biscuit {
 	t.Helper()
-	cb, err := compile.Attenuation(childScope, profiles)
+	cb, err := compile.Attenuation(childScope, testAudience, profiles)
 	if err != nil {
 		t.Fatalf("compile.Attenuation: %v", err)
 	}
@@ -425,10 +399,20 @@ func TestBiscuitGrantsNeverCombine(t *testing.T) {
 
 func makeGitHubProfile(t *testing.T) *profile.Profile {
 	t.Helper()
-	p := &profile.Profile{
+	schema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"owner": {"type": "string"},
+			"repo": {"type": "string"},
+			"path": {"type": "string"},
+			"ref": {"type": "string"}
+		},
+		"required": ["owner", "repo", "path"]
+	}`)
+	p, _ := profiletest.MustVerify(t, profile.Profile{
 		ProfileVersion: 1,
 		Tool:           profile.ToolRef{Upstream: "github", Name: "get_file_contents"},
-		Contract:       "sha256:" + strings.Repeat("1", 64),
 		Effect:         "read",
 		Arguments: map[string]profile.ArgSpec{
 			"path": {Bind: "constrained", Primitive: "path_prefix", Required: true},
@@ -439,10 +423,7 @@ func makeGitHubProfile(t *testing.T) *profile.Profile {
 		},
 		Output: profile.OutputSpec{MaxBytes: 262144},
 		Card:   profile.CardSpec{Verb: "Read repository file", Fields: []string{"repo", "path", "ref"}},
-	}
-	if err := p.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	}, schema)
 	return p
 }
 
@@ -788,10 +769,18 @@ func TestFactBudgetRejectionInCompile(t *testing.T) {
 
 func TestTwoFieldsSamePrimitiveNoVarCollision(t *testing.T) {
 	pub, priv := testKeys(t)
-	p := &profile.Profile{
+	schema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"src_id": {"type": "string"},
+			"dst_id": {"type": "string"}
+		},
+		"required": ["src_id", "dst_id"]
+	}`)
+	p, _ := profiletest.MustVerify(t, profile.Profile{
 		ProfileVersion: 1,
 		Tool:           profile.ToolRef{Upstream: "lab", Name: "copy_artifact"},
-		Contract:       "sha256:" + strings.Repeat("5", 64),
 		Effect:         "write",
 		Arguments: map[string]profile.ArgSpec{
 			"src_id": {Bind: "constrained", Primitive: "id_set", Required: true},
@@ -800,7 +789,7 @@ func TestTwoFieldsSamePrimitiveNoVarCollision(t *testing.T) {
 		Composites: map[string]profile.CompositeSpec{},
 		Output:     profile.OutputSpec{MaxBytes: 1024},
 		Card:       profile.CardSpec{Verb: "Copy artifact", Fields: []string{"src_id", "dst_id"}},
-	}
+	}, schema)
 	pm, err := policy.NewProfileMap(p)
 	if err != nil {
 		t.Fatal(err)
@@ -873,10 +862,22 @@ func TestHolderForgedFactsCannotSatisfyAuthorityChecks(t *testing.T) {
 // metadata parameters (g0_op, g0_contract, g0_profile) or repo wildcard params.
 func TestCollisionProofParameterAndVariableNames(t *testing.T) {
 	pub, priv := testKeys(t)
-	p := &profile.Profile{
+	schema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"owner": {"type": "string"},
+			"repo": {"type": "string"},
+			"r_owner": {"type": "string"},
+			"op": {"type": "string"},
+			"contract": {"type": "string"},
+			"profile": {"type": "string"}
+		},
+		"required": ["owner", "repo", "r_owner", "op", "contract", "profile"]
+	}`)
+	p, _ := profiletest.MustVerify(t, profile.Profile{
 		ProfileVersion: 1,
 		Tool:           profile.ToolRef{Upstream: "lab", Name: "tricky_names"},
-		Contract:       "sha256:" + strings.Repeat("7", 64),
 		Effect:         "read",
 		Arguments: map[string]profile.ArgSpec{
 			"r_owner":  {Bind: "constrained", Primitive: "id_set", Required: true},
@@ -889,7 +890,7 @@ func TestCollisionProofParameterAndVariableNames(t *testing.T) {
 		},
 		Output: profile.OutputSpec{MaxBytes: 1024},
 		Card:   profile.CardSpec{Verb: "Tricky names", Fields: []string{"r", "r_owner", "op", "contract", "profile"}},
-	}
+	}, schema)
 	pm, err := policy.NewProfileMap(p)
 	if err != nil {
 		t.Fatal(err)
@@ -984,5 +985,81 @@ func TestAmbientFactsRejectsExtractedProfileDigestMismatch(t *testing.T) {
 		Depth:     0,
 	}); err == nil {
 		t.Fatal("AmbientFacts must reject tampered ExtractedArgs.ProfileDigest")
+	}
+}
+
+// TestAttenuationRejectsAudienceMismatch (F3 regression): compile.Attenuation
+// must assert that child scope's Audience equals parentAudience.
+func TestAttenuationRejectsAudienceMismatch(t *testing.T) {
+	pm, scanP, _ := loadLabProfiles(t)
+	childScope := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants: []policy.Grant{grantFor(t, scanP, map[string]policy.Constraint{
+			"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
+			"ports":  {Primitive: "int_set", Values: []string{"80"}},
+		})},
+		NotAfter: fixedExp,
+	}
+	if _, err := compile.Attenuation(childScope, "", pm); err == nil {
+		t.Fatal("compile.Attenuation must reject empty parentAudience")
+	}
+	if _, err := compile.Attenuation(childScope, "different-gateway", pm); err == nil {
+		t.Fatal("compile.Attenuation must reject child Audience != parentAudience")
+	}
+	if _, err := compile.Attenuation(childScope, testAudience, pm); err != nil {
+		t.Fatalf("compile.Attenuation with matching audience failed: %v", err)
+	}
+}
+
+// TestUnverifiedProfileRefusedByCompile (F1 regression): a Profile built via
+// json.Unmarshal + Validate() must be refused by Authority, Attenuation, and
+// AmbientFacts even if inserted into a ProfileMap directly.
+func TestUnverifiedProfileRefusedByCompile(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unverified profile.Profile
+	if err := json.Unmarshal(raw, &unverified); err != nil {
+		t.Fatal(err)
+	}
+	if err := unverified.Validate(); err != nil {
+		t.Fatalf("Validate should succeed: %v", err)
+	}
+	manualMap := policy.ProfileMap{
+		{Upstream: "lab", Tool: "scan_tcp"}: &unverified,
+	}
+	sc := policy.ScopeV2{
+		Version:  2,
+		Audience: testAudience,
+		Grants:   []policy.Grant{grantFor(t, &unverified, map[string]policy.Constraint{
+			"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
+			"ports":  {Primitive: "int_set", Values: []string{"80"}},
+		})},
+		NotAfter: fixedExp,
+	}
+	if _, err := compile.Authority(sc, testAudience, manualMap); err == nil {
+		t.Fatal("compile.Authority must refuse unverified Profile")
+	}
+	if _, err := compile.Attenuation(sc, testAudience, manualMap); err == nil {
+		t.Fatal("compile.Attenuation must refuse unverified Profile")
+	}
+
+	// Obtain real ExtractedArgs from the verified profile, then pass unverified profile to AmbientFacts.
+	_, verifiedScanP, _ := loadLabProfiles(t)
+	ext, err := verifiedScanP.Extract(json.RawMessage(`{"target":"192.168.56.10","ports":[80]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compile.AmbientFacts(compile.AmbientRequest{
+		Profile:   &unverified,
+		Extracted: ext,
+		Contract:  unverified.Contract,
+		Now:       fixedNow,
+		Audience:  testAudience,
+		Depth:     0,
+	}); err == nil {
+		t.Fatal("compile.AmbientFacts must refuse unverified Profile")
 	}
 }

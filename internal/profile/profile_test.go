@@ -1,52 +1,33 @@
 package profile_test
 
 import (
-	"context"
 	"encoding/json"
-	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"scopelock-mcp/internal/backend"
-	"scopelock-mcp/internal/mocktool"
 	"scopelock-mcp/internal/profile"
+	"scopelock-mcp/internal/profile/profiletest"
 	"scopelock-mcp/internal/toolcontract"
 )
 
-func liveLabTools(t *testing.T) map[string]*mcp.Tool {
-	t.Helper()
-	const secret = "0123456789abcdef0123456789abcdef"
-	mock := mocktool.New()
-	srv := httptest.NewServer(mock.MCPHandler(secret))
-	defer srv.Close()
-
-	c := backend.New(srv.URL, secret, 3*time.Second)
-	tools, err := c.ListTools(context.Background())
-	if err != nil {
-		t.Fatalf("ListTools: %v", err)
-	}
-	out := make(map[string]*mcp.Tool, len(tools))
-	for _, tool := range tools {
-		out[tool.Name] = tool
-	}
-	return out
-}
-
 func TestLabProfilesMatchMockToolContractsAndSchemas(t *testing.T) {
-	live := liveLabTools(t)
+	live := profiletest.LiveLabTools(t)
 	for _, name := range []string{"scan_tcp", "read_lab_artifact"} {
 		tool, ok := live[name]
 		if !ok {
 			t.Fatalf("mocktool did not advertise %q", name)
 		}
 		path := filepath.Join("..", "..", "configs", "tools", "lab", name+".json")
-		p, err := profile.LoadFileForTool(path, tool)
+		p, err := profile.LoadFileForTool("lab", path, tool)
 		if err != nil {
 			t.Fatalf("LoadFileForTool(%s): %v", path, err)
+		}
+		if !p.Verified() {
+			t.Fatalf("%s should be Verified() after LoadFileForTool", name)
 		}
 		fp, _ := toolcontract.Fingerprint(tool)
 		if p.Contract != fp {
@@ -54,11 +35,8 @@ func TestLabProfilesMatchMockToolContractsAndSchemas(t *testing.T) {
 		}
 	}
 
-	// Item 10 regression: int_set deduplicates and forwards canonical sorted array.
-	scanP, err := profile.LoadFileForTool(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"), live["scan_tcp"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	// int_set deduplicates and forwards canonical sorted array.
+	scanP, _ := profiletest.LoadLabProfiles(t, "../..")
 	ext, err := scanP.Extract(json.RawMessage(`{"target":"192.168.56.110","ports":[443,80,443,22,80]}`))
 	if err != nil {
 		t.Fatalf("Extract scan_tcp with duplicate ports: %v", err)
@@ -69,22 +47,28 @@ func TestLabProfilesMatchMockToolContractsAndSchemas(t *testing.T) {
 }
 
 func TestLoadForToolFailsClosed(t *testing.T) {
-	live := liveLabTools(t)
+	live := profiletest.LiveLabTools(t)
 	scanTool := live["scan_tcp"]
 	scanPath := filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json")
 
 	// Nil tool rejected.
-	if _, err := profile.LoadFileForTool(scanPath, nil); err == nil {
+	if _, err := profile.LoadFileForTool("lab", scanPath, nil); err == nil {
 		t.Fatal("LoadFileForTool(nil tool) must fail")
 	}
+	// F4 regression: wrong, empty, or invalid expectedUpstream rejected.
+	for _, badUp := range []string{"", "other", "lab2", "BAD_UPSTREAM", "lab/sub"} {
+		if _, err := profile.LoadFileForTool(badUp, scanPath, scanTool); err == nil {
+			t.Errorf("LoadFileForTool(expectedUpstream=%q) must fail", badUp)
+		}
+	}
 	// Wrong tool definition rejected.
-	if _, err := profile.LoadFileForTool(scanPath, live["read_lab_artifact"]); err == nil {
+	if _, err := profile.LoadFileForTool("lab", scanPath, live["read_lab_artifact"]); err == nil {
 		t.Fatal("LoadFileForTool with wrong tool must fail")
 	}
 	// Contract drift (modified description) rejected.
 	driftedDesc := *scanTool
 	driftedDesc.Description += " injected"
-	if _, err := profile.LoadFileForTool(scanPath, &driftedDesc); err == nil {
+	if _, err := profile.LoadFileForTool("lab", scanPath, &driftedDesc); err == nil {
 		t.Fatal("LoadFileForTool with drifted description must fail")
 	}
 	// Unbound extra schema property (even if contract matches!) MUST fail closed.
@@ -118,7 +102,7 @@ func TestLoadForToolFailsClosed(t *testing.T) {
 		"output": {"max_bytes": 65536},
 		"card": {"verb": "Scan TCP ports", "fields": ["target", "ports"]}
 	}`)
-	if _, err := profile.LoadForTool(profileWithExtraFP, extraSchemaTool); err == nil {
+	if _, err := profile.LoadForTool("lab", profileWithExtraFP, extraSchemaTool); err == nil {
 		t.Fatal("LoadForTool must reject profile with unbound inputSchema property even when contract matches")
 	}
 
@@ -148,8 +132,134 @@ func TestLoadForToolFailsClosed(t *testing.T) {
 		"output": {"max_bytes": 65536},
 		"card": {"verb": "Get file", "fields": ["repo"]}
 	}`)
-	if _, err := profile.LoadForTool(badCompJSON, compTool); err == nil {
+	if _, err := profile.LoadForTool("github", badCompJSON, compTool); err == nil {
 		t.Fatal("LoadForTool must reject non-required composite when schema requires source fields")
+	}
+}
+
+// TestUnverifiedProfileRefused (F1 regression): a Profile built via
+// json.Unmarshal + Validate() (bypassing LoadForTool) or mutated after
+// LoadForTool must be refused by Extract and Facts.
+func TestUnverifiedProfileRefused(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unverified profile.Profile
+	if err := json.Unmarshal(raw, &unverified); err != nil {
+		t.Fatal(err)
+	}
+	if err := unverified.Validate(); err != nil {
+		t.Fatalf("Validate should pass on valid JSON, got %v", err)
+	}
+	if unverified.Verified() {
+		t.Fatal("unmarshaled Profile must NOT report Verified() == true")
+	}
+	if _, err := unverified.Extract(json.RawMessage(`{"target":"192.168.56.10","ports":[80]}`)); err == nil {
+		t.Fatal("Extract must refuse unverified Profile")
+	}
+
+	// Obtain legitimate ExtractedArgs from a verified profile, then pass unverified profile to Facts().
+	verifiedP, _ := profiletest.LoadLabProfiles(t, "../..")
+	ext, err := verifiedP.Extract(json.RawMessage(`{"target":"192.168.56.10","ports":[80]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ext.Facts(&unverified); err == nil {
+		t.Fatal("ExtractedArgs.Facts must refuse unverified Profile")
+	}
+
+	// Mutating a verified profile after LoadForTool must also invalidate Verified().
+	mutated := *verifiedP
+	mutated.Output.MaxBytes = 12345
+	if mutated.Verified() {
+		t.Fatal("mutated Profile must NOT remain Verified()")
+	}
+	if _, err := mutated.Extract(json.RawMessage(`{"target":"192.168.56.10","ports":[80]}`)); err == nil {
+		t.Fatal("Extract must refuse post-verification mutated Profile")
+	}
+}
+
+// TestValidateAgainstSchemaRejectsForbiddenKeywordsAndAdditionalProperties (F2 regression).
+func TestValidateAgainstSchemaRejectsForbiddenKeywordsAndAdditionalProperties(t *testing.T) {
+	p := &profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "lab", Name: "scan_tcp"},
+		Contract:       "sha256:" + strings.Repeat("c", 64),
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"target": {Bind: "constrained", Primitive: "cidr", Required: true},
+			"ports":  {Bind: "constrained", Primitive: "int_set", Required: true},
+		},
+		Composites: map[string]profile.CompositeSpec{},
+		Output:     profile.OutputSpec{MaxBytes: 65536},
+		Card:       profile.CardSpec{Verb: "Scan TCP ports", Fields: []string{"target", "ports"}},
+	}
+
+	baseProps := map[string]any{
+		"target": map[string]any{"type": "string"},
+		"ports":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+	}
+
+	// Allowed: additionalProperties absent, and additionalProperties: false.
+	if err := p.ValidateAgainstSchema(map[string]any{
+		"type":       "object",
+		"properties": baseProps,
+		"required":   []any{"target", "ports"},
+	}); err != nil {
+		t.Fatalf("schema with absent additionalProperties should pass: %v", err)
+	}
+	if err := p.ValidateAgainstSchema(map[string]any{
+		"type":                 "object",
+		"properties":           baseProps,
+		"required":             []any{"target", "ports"},
+		"additionalProperties": false,
+	}); err != nil {
+		t.Fatalf("schema with additionalProperties=false should pass: %v", err)
+	}
+
+	// Forbidden top-level JSON Schema keywords.
+	forbidden := map[string]any{
+		"$ref":              "#/defs/other",
+		"oneOf":             []any{map[string]any{"type": "object"}},
+		"anyOf":             []any{map[string]any{"type": "object"}},
+		"allOf":             []any{map[string]any{"type": "object"}},
+		"not":               map[string]any{"type": "null"},
+		"patternProperties": map[string]any{"^x-": map[string]any{"type": "string"}},
+		"dependentSchemas":  map[string]any{"target": map[string]any{"type": "object"}},
+		"if":                map[string]any{"properties": map[string]any{"target": map[string]any{"const": "1.2.3.4"}}},
+		"then":              map[string]any{"type": "object"},
+		"else":              map[string]any{"type": "object"},
+	}
+	for kw, val := range forbidden {
+		schema := map[string]any{
+			"type":       "object",
+			"properties": baseProps,
+			"required":   []any{"target", "ports"},
+			kw:           val,
+		}
+		if err := p.ValidateAgainstSchema(schema); err == nil {
+			t.Errorf("ValidateAgainstSchema must reject top-level %q", kw)
+		}
+	}
+
+	// Forbidden additionalProperties values (anything other than absent or false).
+	badAddProps := map[string]any{
+		"true":   true,
+		"schema": map[string]any{"type": "string"},
+		"null":   nil,
+		"string": "false",
+	}
+	for name, val := range badAddProps {
+		schema := map[string]any{
+			"type":                 "object",
+			"properties":           baseProps,
+			"required":             []any{"target", "ports"},
+			"additionalProperties": val,
+		}
+		if err := p.ValidateAgainstSchema(schema); err == nil {
+			t.Errorf("ValidateAgainstSchema must reject additionalProperties=%s", name)
+		}
 	}
 }
 
@@ -230,7 +340,7 @@ func TestProfileSchemaBindingEnforcement(t *testing.T) {
 		Card:       profile.CardSpec{Verb: "Scan TCP ports", Fields: []string{"target", "ports"}},
 	}
 
-	// Extra unbound property in inputSchema (e.g. schema-changed rug pull adding "command") MUST fail.
+	// Extra unbound property in inputSchema MUST fail.
 	extraSchema := json.RawMessage(`{
 		"type": "object",
 		"properties": {
@@ -261,10 +371,24 @@ func TestProfileExtractStrictCanonicalAndComposites(t *testing.T) {
 	maxLen := 16
 	minPage := int64(1)
 	maxPage := int64(100)
-	p := &profile.Profile{
+	schema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"owner": {"type": "string"},
+			"repo": {"type": "string"},
+			"path": {"type": "string"},
+			"ref": {"type": "string"},
+			"format": {"type": "string"},
+			"page": {"type": "integer"},
+			"include": {"type": "boolean"},
+			"danger": {"type": "string"}
+		},
+		"required": ["owner", "repo", "path"]
+	}`)
+	p, _ := profiletest.MustVerify(t, profile.Profile{
 		ProfileVersion: 1,
 		Tool:           profile.ToolRef{Upstream: "github", Name: "get_file_contents"},
-		Contract:       "sha256:" + strings.Repeat("d", 64),
 		Effect:         "read",
 		Arguments: map[string]profile.ArgSpec{
 			"path":    {Bind: "constrained", Primitive: "path_prefix", Required: true},
@@ -279,25 +403,7 @@ func TestProfileExtractStrictCanonicalAndComposites(t *testing.T) {
 		},
 		Output: profile.OutputSpec{MaxBytes: 262144},
 		Card:   profile.CardSpec{Verb: "Read repository file", Fields: []string{"repo", "path", "ref"}},
-	}
-
-	schema := json.RawMessage(`{
-		"type": "object",
-		"properties": {
-			"owner": {"type": "string"},
-			"repo": {"type": "string"},
-			"path": {"type": "string"},
-			"ref": {"type": "string"},
-			"format": {"type": "string"},
-			"page": {"type": "integer"},
-			"include": {"type": "boolean"},
-			"danger": {"type": "string"}
-		},
-		"required": ["owner", "repo", "path"]
-	}`)
-	if err := p.ValidateAgainstSchema(schema); err != nil {
-		t.Fatalf("ValidateAgainstSchema: %v", err)
-	}
+	}, schema)
 
 	// Valid extraction with absent optional git_ref -> ref omitted from forwarded JSON,
 	// owner/repo lowercased in forwarded JSON, keys sorted.
@@ -312,7 +418,7 @@ func TestProfileExtractStrictCanonicalAndComposites(t *testing.T) {
 	if !ext.Constrained["ref"].Absent || ext.Constrained["ref"].Canonical != "default" {
 		t.Fatalf("expected absent git_ref -> default, got %+v", ext.Constrained["ref"])
 	}
-	// Item 8 regression: ExtractedArgs carries ProfileDigest and Facts rejects mismatch.
+	// ExtractedArgs carries ProfileDigest and Facts rejects mismatch.
 	wantDigest, err := p.Digest()
 	if err != nil {
 		t.Fatal(err)
@@ -365,10 +471,17 @@ func TestProfileExtractStrictCanonicalAndComposites(t *testing.T) {
 }
 
 func TestProfileDigestDeterminism(t *testing.T) {
+	live := profiletest.LiveLabTools(t)
+	artTool := live["read_lab_artifact"]
+	fp, err := toolcontract.Fingerprint(artTool)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	raw1 := []byte(`{
 		"profile_version": 1,
 		"tool": {"upstream": "lab", "name": "read_lab_artifact"},
-		"contract": "sha256:` + strings.Repeat("e", 64) + `",
+		"contract": "` + fp + `",
 		"effect": "read",
 		"arguments": {
 			"artifact_id": {"bind": "constrained", "primitive": "id_set", "required": true}
@@ -378,13 +491,13 @@ func TestProfileDigestDeterminism(t *testing.T) {
 		"card": {"verb": "Read lab artifact", "fields": ["artifact_id"]}
 	}`)
 	// Same logical profile, keys reordered and whitespace changed.
-	raw2 := []byte(`{"card":{"fields":["artifact_id"],"verb":"Read lab artifact"},"output":{"max_bytes":65536},"composites":{},"arguments":{"artifact_id":{"required":true,"primitive":"id_set","bind":"constrained"}},"effect":"read","contract":"sha256:` + strings.Repeat("e", 64) + `","tool":{"name":"read_lab_artifact","upstream":"lab"},"profile_version":1}`)
+	raw2 := []byte(`{"card":{"fields":["artifact_id"],"verb":"Read lab artifact"},"output":{"max_bytes":65536},"composites":{},"arguments":{"artifact_id":{"required":true,"primitive":"id_set","bind":"constrained"}},"effect":"read","contract":"` + fp + `","tool":{"name":"read_lab_artifact","upstream":"lab"},"profile_version":1}`)
 
-	p1, err := profile.LoadBytesUnverifiedForTest(raw1)
+	p1, err := profile.LoadForTool("lab", raw1, artTool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p2, err := profile.LoadBytesUnverifiedForTest(raw2)
+	p2, err := profile.LoadForTool("lab", raw2, artTool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,10 +516,18 @@ func TestProfileDigestDeterminism(t *testing.T) {
 
 func TestPassthroughStringRejectsUFFFDAndLoneSurrogates(t *testing.T) {
 	maxLen := 64
-	p := &profile.Profile{
+	schema := json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {
+			"id": {"type": "string"},
+			"note": {"type": "string"}
+		},
+		"required": ["id"]
+	}`)
+	p, _ := profiletest.MustVerify(t, profile.Profile{
 		ProfileVersion: 1,
 		Tool:           profile.ToolRef{Upstream: "lab", Name: "echo_note"},
-		Contract:       "sha256:" + strings.Repeat("a", 64),
 		Effect:         "read",
 		Arguments: map[string]profile.ArgSpec{
 			"id":   {Bind: "constrained", Primitive: "id_set", Required: true},
@@ -415,7 +536,7 @@ func TestPassthroughStringRejectsUFFFDAndLoneSurrogates(t *testing.T) {
 		Composites: map[string]profile.CompositeSpec{},
 		Output:     profile.OutputSpec{MaxBytes: 1024},
 		Card:       profile.CardSpec{Verb: "Echo note", Fields: []string{"id"}},
-	}
+	}, schema)
 
 	// Valid UTF-8 and valid surrogate pair (\uD83D\uDE00 = 😀) succeed.
 	for _, okRaw := range []string{

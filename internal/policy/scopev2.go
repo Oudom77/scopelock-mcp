@@ -83,13 +83,16 @@ func (m ProfileMap) Lookup(key ToolKey) (*profile.Profile, bool) {
 	return p, ok && p != nil
 }
 
-// NewProfileMap indexes validated profiles by their ToolKey, rejecting nil or
-// duplicate entries.
+// NewProfileMap indexes verified profiles by their ToolKey, rejecting nil,
+// unverified, invalid, or duplicate entries.
 func NewProfileMap(profiles ...*profile.Profile) (ProfileMap, error) {
 	m := make(ProfileMap, len(profiles))
 	for _, p := range profiles {
 		if p == nil {
 			return nil, errors.New("scopev2: nil profile")
+		}
+		if !p.Verified() {
+			return nil, fmt.Errorf("scopev2: profile %s/%s is not verified via LoadForTool", p.Tool.Upstream, p.Tool.Name)
 		}
 		if err := p.Validate(); err != nil {
 			return nil, err
@@ -192,6 +195,9 @@ func normalizeGrant(g Grant, profiles ProfileLookup) (Grant, []byte, error) {
 	prof, ok := profiles.Lookup(g.Tool)
 	if !ok {
 		return Grant{}, nil, fmt.Errorf("unknown tool %s/%s", g.Tool.Upstream, g.Tool.Tool)
+	}
+	if !prof.Verified() {
+		return Grant{}, nil, fmt.Errorf("profile for %s/%s is not verified via LoadForTool", g.Tool.Upstream, g.Tool.Tool)
 	}
 	if err := prof.Validate(); err != nil {
 		return Grant{}, nil, fmt.Errorf("invalid profile for %s/%s: %w", g.Tool.Upstream, g.Tool.Tool, err)
