@@ -1,0 +1,24 @@
+{
+  "profile_version": 1,
+  "tool": {
+    "upstream": "lab",
+    "name": "read_lab_artifact"
+  },
+  "contract": "sha256:1e7bfd88585eb1ca895b9e288f772c75be430e37ae6dccc740a12eea31d714c6",
+  "effect": "read",
+  "arguments": {
+    "artifact_id": {
+      "bind": "constrained",
+      "primitive": "id_set",
+      "required": true
+    }
+  },
+  "composites": {},
+  "output": {
+    "max_bytes": 65536
+  },
+  "card": {
+    "verb": "Read lab artifact",
+    "fields": ["artifact_id"]
+  }
+}

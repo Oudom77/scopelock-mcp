@@ -45,6 +45,7 @@ type Constraint struct {
 
 type ScopeV2 struct {
     Version            int        // == 2
+    Audience           string     // gateway audience bound into Digest() and authority checks
     Grants             []Grant    // 1..32, canonical order (sorted by canonical JSON)
     NotAfter           time.Time
     ContextID          string
@@ -80,8 +81,8 @@ type Primitive interface {
 | Primitive | Request arg | Constraint values | Ambient facts (fixed predicates) | Check fragment |
 |---|---|---|---|---|
 | `cidr` | one IP address (no prefix, no zone) | masked prefixes, not `/0` | `arg_net(field, p)` for every containing prefix (33 / 129) | `arg_net(F, $x), {P}.contains($x)` |
-| `int_set` | JSON array of ints, 1..64, each 1..65535, no dups after canonicalization | ints | `arg_ints(field, set)` | `arg_ints(F, $s), {P}.contains($s)` (subset) |
-| `id_set` | one ID (`[a-z0-9-]`, 1..64) | IDs | `arg_id(field, v)` | `arg_id(F, $v), {P}.contains($v)` |
+| `int_set` | JSON array of ints, 1..64, each 1..65535; duplicates are de-duplicated and the canonical (deduped, sorted) array is forwarded | ints | `arg_ints(field, set)` | `arg_ints(F, $s), {P}.contains($s)` (subset) |
+| `id_set` | one ID (`[a-z0-9]` first, then `[a-z0-9_-]`, 1..64; matches v1 `ValidArtifactID`) | IDs | `arg_id(field, v)` | `arg_id(F, $v), {P}.contains($v)` |
 | `repo` | composite of two string fields `owner`,`repo` → `owner/name` lower-cased; charset `[A-Za-z0-9._-]`, owner ≤39, name ≤100, reject `.`/`..`, names ending `.git` | `owner/name` or `owner/*` | `arg_repo(field, "o/n")`, `arg_owner(field, "o")` | `arg_repo(F,$r), {P}.contains($r) or …` — see note |
 | `path_prefix` | relative path: ASCII printable only, no leading `/`, no `\`, no empty/`.`/`..` segments, no NUL/control, ≤1024 bytes, ≤32 segments, case-sensitive; `""` = repo root | normalized prefixes (`""` = everything) | `arg_under(field, a)` for every ancestor incl. itself and `""` | `arg_under(F,$a), {P}.contains($a)` |
 | `git_ref` | `refs/heads/<n>`, `refs/tags/<n>`, or 40-hex SHA (lower-cased); bare names **rejected** (branch/tag ambiguity); absent only if constraint contains `"default"` | same forms, plus `"default"` | `arg_ref(field, v)` (`"default"` when absent) | `arg_ref(F,$v), {P}.contains($v)` |
@@ -139,7 +140,7 @@ check if <alt_1> or <alt_2> or … ;           // one or more alternatives per g
 ```
 
 Each alternative: `operation({op_i}), tool_contract({op_i}, {c_i}), tool_profile({op_i}, {d_i}), <field checks of grant i>`.
-Parameter names are deterministic (`g<i>_<field>`), grants in canonical order. Attenuation
+Parameter names are deterministic and collision-proof (`g<i>_f<j>` by grant index and sorted field index), grants in canonical order. Attenuation
 blocks use the same compiler on the child `ScopeV2` (no `right` facts). Policy stays
 `allow if operation($op), right($op)`.
 

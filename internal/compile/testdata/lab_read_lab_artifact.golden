@@ -1,0 +1,15 @@
+# datalog
+right({right_0});
+check if audience({aud});
+check if time($t), $t <= {exp};
+check if semantics("scopelock-v2");
+check if operation({g0_op}), tool_contract({g0_op}, {g0_contract}), tool_profile({g0_op}, {g0_profile}), arg_id({g0_f0_f}, $v_g0_f0), {g0_f0}.contains($v_g0_f0);
+# params
+aud = "scopelock-lab-gateway"
+exp = 2026-12-16T14:30:00Z
+g0_contract = "sha256:1e7bfd88585eb1ca895b9e288f772c75be430e37ae6dccc740a12eea31d714c6"
+g0_f0 = ["auth-log-01", "web-access-01"]
+g0_f0_f = "artifact_id"
+g0_op = "lab/read_lab_artifact"
+g0_profile = "sha256:803deea44d8ddd1a216084ef8f199bd66ad87a22c503a9501538f97ecc5b8db0"
+right_0 = "lab/read_lab_artifact"
