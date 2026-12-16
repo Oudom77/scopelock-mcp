@@ -58,6 +58,13 @@ func newLab(t *testing.T) *lab {
 }
 
 func (l *lab) gateway(t *testing.T, client *approval.Client) {
+	l.startGateway(t, firewall.Config{
+		ApprovalClient: client, Revocation: l.br.Revocation,
+		Delegation: &delegation.Service{Verifier: l.br.Verifier, Store: delegation.NewStore(0, l.clock), Now: l.clock},
+	})
+}
+
+func (l *lab) startGateway(t *testing.T, cfg firewall.Config) {
 	l.mock = mocktool.New()
 	httpClient := httptest.NewTestServer(t, l.mock.MCPHandler("backend")).Client()
 	up := backend.NewWithTransport(endpoint, "backend", 5*time.Second, httpClient.Transport.(*http.Transport))
@@ -65,18 +72,18 @@ func (l *lab) gateway(t *testing.T, client *approval.Client) {
 	check(t, err)
 	l.pins, err = toolcontract.NewPins(endpoint, tools, l.now)
 	check(t, err)
-	l.gw, err = firewall.New(firewall.Config{
-		Broker: l.br, Verifier: l.br.Verifier, Revocation: l.br.Revocation, ApprovalClient: client, Audit: l.log,
-		Upstream: up, Pins: l.pins, Now: l.clock, OrchestratorToken: "orch",
-		Delegation: &delegation.Service{Verifier: l.br.Verifier, Store: delegation.NewStore(0, l.clock), Now: l.clock},
-	})
+	cfg.Broker, cfg.Verifier, cfg.Audit = l.br, l.br.Verifier, l.log
+	cfg.Upstream, cfg.Pins, cfg.Now, cfg.OrchestratorToken = up, l.pins, l.clock, "orch"
+	l.gw, err = firewall.New(cfg)
 	check(t, err)
 }
 
 func (l *lab) root(t *testing.T, sc policy.Scope) (session.Session, string, broker.GrantView) {
 	root, bearer, err := l.br.Sessions.CreateRoot("mission", "", time.Hour)
 	check(t, err)
-	sc.NotAfter = l.now.Add(120 * time.Second)
+	if sc.NotAfter.IsZero() {
+		sc.NotAfter = l.now.Add(120 * time.Second)
+	}
 	if sc.ContextID == "" {
 		sc.ContextID = root.ContextID
 	}
@@ -87,17 +94,53 @@ func (l *lab) root(t *testing.T, sc policy.Scope) (session.Session, string, brok
 	return root, bearer, view
 }
 
+type firewallInput struct {
+	Tool            string
+	Args            json.RawMessage
+	Raw             string
+	Scope           policy.Scope
+	Variant, Action string
+	Seconds         int
+	Forwarded       json.RawMessage
+	Credential      string
+	Delegates       []struct {
+		Artifact string
+		TTL      int
+	}
+}
+
 func runFirewall(t *testing.T, raw json.RawMessage) outcome {
-	in := decode[struct {
-		Tool            string
-		Args            json.RawMessage
-		Raw             string
-		Scope           policy.Scope
-		Variant, Action string
-		Seconds         int
-		Forwarded       json.RawMessage
-	}](t, raw)
+	in := decode[firewallInput](t, raw)
 	l := newLab(t)
+	var resp firewall.Response
+	if in.Credential != "" {
+		resp = l.workerCall(t, in)
+	} else {
+		resp = l.hostCall(t, in)
+	}
+	records := l.mock.Records()
+	if resp.Decision == audit.Allow {
+		if !resp.BackendExecuted || len(records) != 1 || records[0].Tool != in.Tool || records[0].RequestID != resp.RequestID || resp.RequestID == "" {
+			t.Fatal("missing correlated execution")
+		}
+		if in.Forwarded != nil {
+			data, err := json.Marshal(records[0].Args)
+			check(t, err)
+			if !reflect.DeepEqual(decode[any](t, data), decode[any](t, in.Forwarded)) {
+				t.Fatalf("forwarded %s, want %s", data, in.Forwarded)
+			}
+		}
+	} else if len(records) != 0 || resp.BackendExecuted {
+		t.Fatal("unexpected backend dispatch")
+	}
+	reason := resp.Category
+	if in.Credential != "" && resp.Decision == audit.Deny {
+		reason += " / " + resp.Reason
+	}
+	return outcome{resp.Decision, reason}
+}
+
+func (l *lab) hostCall(t *testing.T, in firewallInput) firewall.Response {
 	l.gateway(t, nil)
 	root, bearer, view := l.root(t, in.Scope)
 	if in.Variant != "" {
@@ -118,7 +161,7 @@ func runFirewall(t *testing.T, raw json.RawMessage) outcome {
 		t.Fatal("unknown action")
 	}
 	l.now = l.now.Add(time.Duration(in.Seconds) * time.Second)
-	resp := l.gw.HostCall(t.Context(), bearer, in.Tool, in.Args, func(policy.Request) firewall.Selection {
+	return l.gw.HostCall(t.Context(), bearer, in.Tool, in.Args, func(policy.Request) firewall.Selection {
 		switch in.Action {
 		case "rotate":
 			_, err := l.br.Sessions.RotateToken(root.ID)
@@ -128,22 +171,6 @@ func runFirewall(t *testing.T, raw json.RawMessage) outcome {
 		}
 		return firewall.Selection{GrantID: view.GrantID}
 	})
-	records := l.mock.Records()
-	if resp.Decision == audit.Allow {
-		if !resp.BackendExecuted || len(records) != 1 || records[0].Tool != in.Tool || records[0].RequestID != resp.RequestID || resp.RequestID == "" {
-			t.Fatal("missing correlated execution")
-		}
-		if in.Forwarded != nil {
-			data, err := json.Marshal(records[0].Args)
-			check(t, err)
-			if !reflect.DeepEqual(decode[any](t, data), decode[any](t, in.Forwarded)) {
-				t.Fatalf("forwarded %s, want %s", data, in.Forwarded)
-			}
-		}
-	} else if len(records) != 0 || resp.BackendExecuted {
-		t.Fatal("unexpected backend dispatch")
-	}
-	return outcome{resp.Decision, resp.Category}
 }
 
 func runContract(t *testing.T, raw json.RawMessage) outcome {

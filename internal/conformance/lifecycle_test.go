@@ -69,14 +69,20 @@ func runSession(t *testing.T, raw json.RawMessage) outcome {
 		check(t, b.RevokeGrant(id, "test"))
 	case "revoke-session":
 		check(t, b.Revocation.RevokeSession(root.ID, "test"))
+	case "registry-resolve":
+		_, err := b.Sessions.Revoke(root.ID, "test")
+		check(t, err)
 	case "revoke-context":
 		check(t, b.Revocation.RevokeContext(root.ContextID, "test"))
 	case "revoke-other":
 		check(t, b.Revocation.RevokeContext("other", "test"))
 	case "close-root":
 		check(t, b.Sessions.Close(root.ID))
-	case "rotate", "renew", "authenticate":
-		if in.Action != "authenticate" {
+	case "rotate", "renew", "authenticate", "registry-authenticate":
+		if in.Action == "registry-authenticate" {
+			_, err := b.Sessions.Revoke(root.ID, "test")
+			check(t, err)
+		} else if in.Action != "authenticate" {
 			fresh, err := b.Sessions.RotateToken(caller.ID)
 			check(t, err)
 			if in.Action == "renew" {

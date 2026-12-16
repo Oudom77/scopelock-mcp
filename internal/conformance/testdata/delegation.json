@@ -214,5 +214,117 @@
     "inputs": {"parent":{"networks":["192.0.2.1/32"],"ports":[80],"max_delegation_depth":1},"targets":["192.0.2.1"],"ports":[80],"ttl":60},
     "expected": {"decision":"allow","reason":"delegated"},
     "class": "baseline"
+  },
+  {
+    "id": "delegation-broker-cap",
+    "layer": "delegation",
+    "description": "Accept the five-minute cap with a ten-minute parent",
+    "inputs": {"path":"broker","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":300},
+    "expected": {"decision":"allow","reason":"delegated 300s"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-broker-over-cap",
+    "layer": "delegation",
+    "description": "Only the five-minute cap rules out this request",
+    "inputs": {"path":"broker","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":301},
+    "expected": {"decision":"deny","reason":"requested lifetime exceeds the 5m0s limit for delegated capabilities"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-service-cap",
+    "layer": "delegation",
+    "description": "Accept the five-minute cap with a ten-minute parent",
+    "inputs": {"path":"service","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":300},
+    "expected": {"decision":"allow","reason":"delegated 300s"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-service-over-cap",
+    "layer": "delegation",
+    "description": "Only the five-minute cap rules out this request",
+    "inputs": {"path":"service","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":301},
+    "expected": {"decision":"deny","reason":"requested lifetime exceeds the 5m0s limit for delegated capabilities"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-broker-worker",
+    "layer": "delegation",
+    "description": "An ordinary worker cannot delegate its own grant without a registered child",
+    "inputs": {"path":"broker-worker","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":60},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant: only orchestrator sessions may delegate"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-broker-grandchild",
+    "layer": "delegation",
+    "description": "A same-context grandchild is not the caller\u2019s direct worker",
+    "inputs": {"path":"broker-indirect","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":60,"worker_ttl":600},
+    "expected": {"decision":"deny","reason":"broker: caller session is not authorized to use this grant"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-broker-parent-deadline",
+    "layer": "delegation",
+    "description": "Registered worker outlives the signed parent",
+    "inputs": {"path":"broker-registered","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":45,"ttl":120,"worker_ttl":600},
+    "expected": {"decision":"allow","reason":"delegated 45s"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-broker-worker-deadline",
+    "layer": "delegation",
+    "description": "Worker session ends before the signed parent and requested deadline",
+    "inputs": {"path":"broker-registered","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":120,"worker_ttl":45},
+    "expected": {"decision":"allow","reason":"delegated 45s"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-broker-request-deadline",
+    "layer": "delegation",
+    "description": "The shorter requested lifetime survives both clamps",
+    "inputs": {"path":"broker-registered","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":30,"worker_ttl":45},
+    "expected": {"decision":"allow","reason":"delegated 30s"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-broker-registered-over-cap",
+    "layer": "delegation",
+    "description": "TTL cap applies before clamping to a registered worker deadline",
+    "inputs": {"path":"broker-registered","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":301,"worker_ttl":45},
+    "expected": {"decision":"deny","reason":"requested lifetime exceeds the 5m0s limit for delegated capabilities"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-service-handle-default",
+    "layer": "delegation",
+    "description": "Default child lifetime leaves a second before handle expiry",
+    "inputs": {"path":"service-handle","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":120,"ttl":0},
+    "expected": {"decision":"allow","reason":"delegated 119s"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-service-handle-long",
+    "layer": "delegation",
+    "description": "The default remains capped under a long-lived handle",
+    "inputs": {"path":"service-handle","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":600,"ttl":0},
+    "expected": {"decision":"allow","reason":"delegated 300s"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-service-handle-explicit",
+    "layer": "delegation",
+    "description": "An explicit TTL may reach the signed deadline",
+    "inputs": {"path":"service-handle","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":120,"ttl":120},
+    "expected": {"decision":"allow","reason":"delegated 120s"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-service-handle-widen",
+    "layer": "delegation",
+    "description": "An explicit TTL exceeding parent expiry is refused",
+    "inputs": {"path":"service-handle","parent":{"artifacts":["auth-log-01"]},"artifacts":["auth-log-01"],"parent_ttl":120,"ttl":121},
+    "expected": {"decision":"deny","reason":"requested expiration exceeds the parent capability's expiration"},
+    "class": "baseline"
   }
 ]

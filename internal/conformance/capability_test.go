@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -108,24 +109,45 @@ func runAuth(t *testing.T, raw json.RawMessage) outcome {
 	return authResult(t, err)
 }
 
+type delegationInput struct {
+	Parent    policy.Scope
+	Targets   []string
+	Ports     []int64
+	Artifacts []string
+	TTL       int
+	ParentTTL int `json:"parent_ttl"`
+	WorkerTTL int `json:"worker_ttl"`
+	Path      string
+}
+
 func runDelegation(t *testing.T, raw json.RawMessage) outcome {
-	in := decode[struct {
-		Parent    policy.Scope
-		Targets   []string
-		Ports     []int64
-		Artifacts []string
-		TTL       int
-	}](t, raw)
-	pub, key, err := auth.GenerateIssuerKey()
+	in := decode[delegationInput](t, raw)
+	l := newLab(t)
+	if in.ParentTTL == 0 {
+		in.ParentTTL = 120
+	}
+	in.Parent.NotAfter = epoch.Add(time.Duration(in.ParentTTL) * time.Second)
+	switch in.Path {
+	case "", "service", "service-handle":
+	case "broker", "broker-worker", "broker-registered", "broker-indirect":
+		return l.brokerDelegation(t, in)
+	default:
+		t.Fatal("unknown delegation path")
+	}
+	token, err := auth.Issue(l.key, "lab", in.Parent)
 	check(t, err)
-	v, err := auth.NewVerifier(pub, "lab")
-	check(t, err)
-	in.Parent.NotAfter = epoch.Add(120 * time.Second)
-	token, err := auth.Issue(key, "lab", in.Parent)
-	check(t, err)
-	now := func() time.Time { return epoch }
-	svc := delegation.Service{Verifier: v, Store: delegation.NewStore(0, now), MaxTTL: 5 * time.Minute, Now: now}
-	res, err := svc.Delegate(delegation.Request{Parent: auth.Encode(token), Targets: in.Targets, Ports: in.Ports, Artifacts: in.Artifacts, TTL: time.Duration(in.TTL) * time.Second})
+	svc := delegation.Service{Verifier: l.br.Verifier, Store: delegation.NewStore(0, l.clock), MaxTTL: 5 * time.Minute, Now: l.clock}
+	ref := auth.Encode(token)
+	if in.Path == "service-handle" {
+		ref, err = svc.Store.Put(token, in.Parent.NotAfter)
+		check(t, err)
+	}
+	res, err := svc.Delegate(delegation.Request{
+		Parent: ref, Targets: in.Targets, Ports: in.Ports, Artifacts: in.Artifacts, TTL: time.Duration(in.TTL) * time.Second,
+	})
+	if err != nil && in.Path != "" {
+		return outcome{"deny", err.Error()}
+	}
 	if errors.Is(err, delegation.ErrBadRequest) {
 		return outcome{"deny", "malformed delegation"}
 	}
@@ -134,10 +156,61 @@ func runDelegation(t *testing.T, raw json.RawMessage) outcome {
 	}
 	child, _, err := svc.Store.Resolve(res.Handle)
 	check(t, err)
-	info, err := v.Inspect(child)
+	info, err := l.br.Verifier.Inspect(child)
 	check(t, err)
 	if info.Depth != 1 || info.RootID != res.Parent.ID {
 		t.Fatal("unexpected child lineage")
 	}
+	if in.Path != "" {
+		return l.signedLifetime(t, child, res.Scope, res.ExpiresAt)
+	}
 	return outcome{"allow", "delegated"}
+}
+
+func (l *lab) brokerDelegation(t *testing.T, in delegationInput) outcome {
+	parent, _, grant := l.root(t, in.Parent)
+	childScope := policy.Scope{Artifacts: in.Artifacts}
+	var registered []string
+	switch in.Path {
+	case "broker-worker":
+		// The worker owns a valid grant with room for another attenuation.
+		first, err := l.br.Delegate(parent, grant.GrantID, childScope, 2*time.Minute)
+		check(t, err)
+		parent, grant = first.WorkerSession, first.Grant
+	case "broker-registered", "broker-indirect":
+		owner := parent
+		if in.Path == "broker-indirect" {
+			// Same context and worker role, but a grandchild of the caller.
+			middle, _, err := l.br.Sessions.CreateChild(parent.ID, "", time.Hour)
+			check(t, err)
+			owner = middle
+		}
+		worker, _, err := l.br.Sessions.CreateChild(owner.ID, "", time.Duration(in.WorkerTTL)*time.Second)
+		check(t, err)
+		registered = []string{worker.ID}
+	}
+	out, err := l.br.Delegate(parent, grant.GrantID, childScope, time.Duration(in.TTL)*time.Second, registered...)
+	if err != nil {
+		return outcome{"deny", err.Error()}
+	}
+	token, view, err := l.br.ResolveForCaller(out.WorkerSession, out.Grant.GrantID)
+	check(t, err)
+	return l.signedLifetime(t, token, view.Scope, view.ExpiresAt)
+}
+
+// Probe the signed boundary directly so session expiry cannot mask a
+// longer-lived child. The exact deadline offset comes from the golden row.
+func (l *lab) signedLifetime(t *testing.T, token []byte, scope policy.Scope, expiry time.Time) outcome {
+	if !scope.NotAfter.Equal(expiry) {
+		t.Fatal("grant expiry differs from the stored scope")
+	}
+	req := policy.ArtifactRequest(scope.Artifacts[0], expiry)
+	req.ContextID, req.CallerRole = scope.ContextID, policy.RoleWorker
+	_, err := l.br.Verifier.Authorize(token, req)
+	check(t, err)
+	req.Now = expiry.Add(time.Second)
+	if _, err = l.br.Verifier.Authorize(token, req); auth.KindOf(err) != auth.KindExpired {
+		t.Fatalf("one second after child expiry: %v", err)
+	}
+	return outcome{"allow", fmt.Sprintf("delegated %ds", int(expiry.Sub(epoch).Seconds()))}
 }

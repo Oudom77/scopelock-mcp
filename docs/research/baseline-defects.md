@@ -1,6 +1,6 @@
 # Lab authorization baseline
 
-Snapshot `4437300`, before the generic tool rewrite. The [corpus](../../internal/conformance/testdata/) records 405 baseline decisions and five defects. Run from the repository root.
+Snapshot `4437300`, before the generic tool rewrite. The [corpus](../../internal/conformance/testdata/) now records 444 baseline decisions and five defects. Run from the repository root.
 
 ```sh
 go test -count=1 ./internal/conformance
@@ -10,9 +10,49 @@ go test -count=1 -v ./internal/conformance -run '^TestKnownDefects$/^adapter$/^a
 
 `TestBaseline` compares each result to `expected`. For defects, `expected` describes the secure outcome and `TestKnownDefects` requires the exact, distinct `observed` result. A passing defect test confirms reproduction. When a fix lands, change the test to require the secure behavior. For expansions, “deny” applies to granting the **undisclosed change**. A replacement limited to the reviewed request can still proceed.
 
-The tests use generated keys, a fixed clock starting at 2030-01-01 00:00:00 UTC, in-memory HTTP and simulated tools. The auth and firewall fixtures use 120-second roots. The signed time check accepts the last second at `NotAfter`. Broker resolution requires time strictly before the grant deadline. Auth reasons group verifier errors by kind, with a separate fact-limit reason. Firewall reasons are audit categories. Firewall cases also check the mock's independent execution records.
+The tests use generated keys, a fixed clock starting at 2030-01-01 00:00:00 UTC, in-memory HTTP and simulated tools. The auth and firewall fixtures use 120-second roots. The signed time check accepts the last second at `NotAfter`. Broker resolution requires time strictly before the grant deadline. Auth reasons group verifier errors by kind, with a separate fact-limit reason. Firewall reasons include the audit category and, for worker denials, the exact response reason. Firewall cases also check the mock's independent execution records.
 
 The IPv6 fact probes use 129 prefixes, six ambient facts (time, audience, depth, operation, context and role), one port set and two issuer rights. Inert holder facts bring that block's world from 138 to 254–257 facts. The verifier accepts 255 and rejects 256. The byte probes pad the outer protobuf envelope without changing signed blocks. The block cases cover both ScopeLock's append guard and verification of a chain extended independently by the holder.
+
+## Counting cases
+
+Count each unique JSON case ID once, grouped by `layer` and `class`. At `cc7fb21` there were 410 rows. Three adapter and two contract rows specify both a secure expectation and a distinct observation. Those five count only as defects, leaving **405 baseline** rows. The follow-up added 39 baseline rows and preserved all original rows. The counts exclude individual probes, mutation runs and the rest of the Go suite.
+
+| Layer | Baseline at cc7fb21 | Added | Current baseline | Defects |
+| --- | ---: | ---: | ---: | ---: |
+| auth | 152 | 0 | 152 | 0 |
+| firewall | 93 | 21 | 114 | 0 |
+| adapter | 26 | 0 | 26 | 3 |
+| approval | 32 | 0 | 32 | 0 |
+| delegation | 27 | 14 | 41 | 0 |
+| contract | 24 | 0 | 24 | 2 |
+| session | 51 | 4 | 55 | 0 |
+| **Total** | **405** | **39** | **444** | **5** |
+
+The runner rejects duplicate IDs. To reproduce the class counts from the committed files or the current checkout, run the corresponding command.
+
+```sh
+git ls-tree -r --name-only cc7fb21 internal/conformance/testdata | while read -r file; do git show "cc7fb21:$file"; done | jq -r '.[] | [.layer,.class] | @tsv' | sort | uniq -c
+jq -r '.[] | [.layer,.class] | @tsv' internal/conformance/testdata/*.json | sort | uniq -c
+```
+
+## Checks added after mutation review
+
+The [worker tests](../../internal/conformance/worker_test.go) send stateless MCP calls through the authenticated worker route. Raw tokens and legacy handles carry no authenticated session ancestry. For the ancestor and context cases, the broker resolves a valid worker grant against its own clean store. Only the firewall's separate temporary store contains the revocation. This isolates [the final check](../../internal/firewall/firewall.go#L241-L275). Corruption and removal happen after the store opens.
+
+The [delegation tests](../../internal/conformance/capability_test.go) give both TTL caps a 600-second parent so the parent's signed expiry cannot reject the 301-second request first. Successful lifetime cases compare the stored scope, grant expiry and actual verifier results at the deadline and one second later. The legacy default uses the **handle's** remaining lifetime minus one second when this yields a positive duration below the cap. These fixtures set the handle deadline equal to the signed parent's deadline. An explicit overlong request fails subset validation.
+
+The following representative mutations each caused a named case to fail in a temporary Go build overlay. The exact reviewer patches were unavailable.
+
+| Mutation | Example case IDs |
+| --- | --- |
+| Skip the final check, drop block IDs, check only the leaf session, omit context, or continue on a store error | `firewall-raw-revoked`, `firewall-handle-root`, `firewall-worker-ancestor`, `firewall-worker-context`, `firewall-raw-corrupt` |
+| Disable implicit selection, skip tracking, select the oldest child, ignore the mode flag, or skip the newest handle's expiry check | `firewall-implicit-newest`, `firewall-implicit-disabled`, `firewall-implicit-handle-gone` |
+| Remove the worker endpoint role guard on an otherwise usable, role-neutral root | `firewall-worker-orchestrator` |
+| Remove the broker TTL cap, ordinary delegation role guard, or direct-parent check | `delegation-broker-over-cap`, `delegation-broker-worker`, `delegation-broker-grandchild` |
+| Ignore the parent grant deadline or worker session deadline when binding an existing worker | `delegation-broker-parent-deadline`, `delegation-broker-worker-deadline` |
+| Remove the legacy TTL cap, skip the handle clamp, or omit its one-second margin | `delegation-service-over-cap`, `delegation-service-handle-default` |
+| Treat a revoked session as closed, map it to generic unauthorized grant, or return generic worker authentication failure | `session-registry-authenticate-0`, `session-registry-resolve-2`, `firewall-worker-revoked` |
 
 ## How the expansion evidence works
 
@@ -87,16 +127,16 @@ Go cannot import a command package. The test-only symlink `internal/conformance/
 
 `go vet ./...` and `go test -race -count=1 -shuffle=on ./internal/conformance` passed. The full `go test -count=1 ./internal/...` run stopped in two packages because the sandbox refused a loopback listener (`listen tcp6 [::1]:0: socket: operation not permitted`). Running each top-level test in those packages separately confirmed the same listener failure in the following tests.
 
-| Package | Test |
-| --- | --- |
-| internal/approval | `TestHTTPAuthPlaneSeparationAndOperatorLogin` |
-| internal/approval | `TestMagicLoginSingleUseAndDirectMissionPreset` |
-| internal/approval | `TestPINBruteForceLockoutLoopbackHostAndTTLOverflow` |
-| internal/approval | `TestOperatorCanRenewMagicLoginLink` |
-| internal/approval | `TestWithdrawPendingAndApprovedProposals` |
-| internal/approval | `TestHTTPPresetsAuthAndActivation` |
-| internal/backend | `TestBackendRequiresSecret` |
-| internal/backend | `TestUntrustedOutputsFailClosed` |
-| internal/backend | `TestExcessiveUpstreamCatalogPaginationDenied` |
+| Package | Test | Checks left unverified after listener setup |
+| --- | --- | --- |
+| internal/approval | `TestHTTPAuthPlaneSeparationAndOperatorLogin` | Gateway and operator HTTP credential separation, operator cookie flags, cookie-based decisions and grant delivery |
+| internal/approval | `TestMagicLoginSingleUseAndDirectMissionPreset` | Single-use login redirects, direct preset activation, active mission retrieval and revocation |
+| internal/approval | `TestPINBruteForceLockoutLoopbackHostAndTTLOverflow` | Rejection of non-loopback Host headers, PIN lockout and operator credential access after lockout. The TTL overflow assertion runs before listener creation. |
+| internal/approval | `TestOperatorCanRenewMagicLoginLink` | Authorization to mint a fresh login link, successful use and rejection of replay |
+| internal/approval | `TestWithdrawPendingAndApprovedProposals` | HTTP withdrawal authorization, late decision rejection, console and audit updates, revocation and cancellation of an already approved grant |
+| internal/approval | `TestHTTPPresetsAuthAndActivation` | Operator-only preset discovery, activation under a custom ceiling and dynamic dashboard rendering |
+| internal/backend | `TestBackendRequiresSecret` | Missing or wrong bearer credentials on list and call, zero execution and cross-origin rejection |
+| internal/backend | `TestUntrustedOutputsFailClosed` | Rejection of wrong targets, extra ports, invalid port states, non-simulated results, unknown fields, text-only or error replies and oversized output |
+| internal/backend | `TestExcessiveUpstreamCatalogPaginationDenied` | Stopping endless catalog pagination before tool dispatch |
 
 The internal suite passed with exactly those nine tests excluded. Their behavior beyond listener setup remains unverified here.

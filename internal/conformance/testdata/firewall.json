@@ -742,5 +742,173 @@
     "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact ","args":{}},
     "expected": {"decision":"deny","reason":"UNKNOWN_TOOL"},
     "class": "baseline"
+  },
+  {
+    "id": "firewall-raw-valid",
+    "layer": "firewall",
+    "description": "An explicit signed scan token reaches the worker backend",
+    "inputs": {"credential":"raw","tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"scope":{"networks":["192.0.2.1/32"],"ports":[80]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-raw-revoked",
+    "layer": "firewall",
+    "description": "The firewall sees a revoked raw token without a broker session",
+    "inputs": {"credential":"raw","tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"scope":{"networks":["192.0.2.1/32"],"ports":[80]},"action":"revoke-root"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (capability): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-raw-corrupt",
+    "layer": "firewall",
+    "description": "Unreadable revocations after startup block a valid raw token",
+    "inputs": {"credential":"raw","tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"scope":{"networks":["192.0.2.1/32"],"ports":[80]},"action":"corrupt"},
+    "expected": {"decision":"deny","reason":"REVOCATION_UNAVAILABLE / revocation state is unavailable or corrupted; failing closed"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-handle-valid",
+    "layer": "firewall",
+    "description": "Explicit handle uses a real attenuated child",
+    "inputs": {"credential":"handle","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-handle-root",
+    "layer": "firewall",
+    "description": "Revoking block zero invalidates a held child",
+    "inputs": {"credential":"handle","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-root","delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (capability): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-handle-leaf",
+    "layer": "firewall",
+    "description": "Revoking the child invalidates its handle",
+    "inputs": {"credential":"handle","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-leaf","delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (capability): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-handle-missing",
+    "layer": "firewall",
+    "description": "Removing the revocation file blocks an explicit child handle",
+    "inputs": {"credential":"handle","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"missing","delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"deny","reason":"REVOCATION_UNAVAILABLE / revocation state is unavailable or corrupted; failing closed"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-empty",
+    "layer": "firewall",
+    "description": "A stored root alone is never an implicit worker credential",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]}},
+    "expected": {"decision":"deny","reason":"INVALID_CAPABILITY / no delegated worker grant: the orchestrator must call delegate_capability first"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-newest",
+    "layer": "firewall",
+    "description": "Only the second child allows this artifact",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"delegates":[{"artifact":"web-access-01","ttl":90},{"artifact":"auth-log-01","ttl":10}]},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-narrow",
+    "layer": "firewall",
+    "description": "The older permission cannot satisfy a request denied by the newest child",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"web-access-01","ttl":10}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_SCOPE_DENIED / artifact auth-log-01 is outside the granted artifacts [web-access-01]"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-revoked",
+    "layer": "firewall",
+    "description": "A revoked newest child cannot fall back to the older usable child",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-leaf","delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"auth-log-01","ttl":10}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (capability): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-expired",
+    "layer": "firewall",
+    "description": "An expired newest token keeps its handle during grace and blocks fallback",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"seconds":11,"delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"auth-log-01","ttl":10}]},
+    "expected": {"decision":"deny","reason":"CAPABILITY_EXPIRED / capability has expired"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-corrupt",
+    "layer": "firewall",
+    "description": "Revocation corruption blocks implicit selection before dispatch",
+    "inputs": {"credential":"implicit","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"corrupt","delegates":[{"artifact":"auth-log-01","ttl":60}]},
+    "expected": {"decision":"deny","reason":"REVOCATION_UNAVAILABLE / revocation state is unavailable or corrupted; failing closed"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-valid",
+    "layer": "firewall",
+    "description": "A brokered worker with a valid child grant can dispatch",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]}},
+    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-ancestor",
+    "layer": "firewall",
+    "description": "Only the final firewall store revokes the worker\u2019s root session",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-ancestor"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (session): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-context",
+    "layer": "firewall",
+    "description": "Only the final firewall store revokes the mission context",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"revoke-context"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / authorization has been revoked (context): test"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-missing",
+    "layer": "firewall",
+    "description": "A valid broker resolution still requires a readable firewall revocation file",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"missing"},
+    "expected": {"decision":"deny","reason":"REVOCATION_UNAVAILABLE / revocation state is unavailable or corrupted; failing closed"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-revoked",
+    "layer": "firewall",
+    "description": "Revoked registry session produces a specific worker authentication denial",
+    "inputs": {"credential":"worker","tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01","web-access-01"]},"action":"registry-revoke"},
+    "expected": {"decision":"deny","reason":"CAPABILITY_REVOKED / caller session has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-worker-orchestrator",
+    "layer": "firewall",
+    "description": "A role-neutral root and matching orchestrator session cannot use the worker endpoint",
+    "inputs": {"credential":"orchestrator","tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]},"scope":{"networks":["192.0.2.1/32"],"ports":[80]}},
+    "expected": {"decision":"deny","reason":"SESSION_DENIED / orchestrator session may not invoke worker protected tools directly"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-disabled",
+    "layer": "firewall",
+    "description": "Without implicit mode an existing child cannot replace an omitted credential",
+    "inputs": {"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01"]},"delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"auth-log-01","ttl":10}],"credential":"none"},
+    "expected": {"decision":"deny","reason":"INVALID_CAPABILITY / missing capability: every protected tool call must present one"},
+    "class": "baseline"
+  },
+  {
+    "id": "firewall-implicit-handle-gone",
+    "layer": "firewall",
+    "description": "The latest handle has aged out of grace while the previous handle still resolves",
+    "inputs": {"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"},"scope":{"artifacts":["auth-log-01"]},"delegates":[{"artifact":"auth-log-01","ttl":90},{"artifact":"auth-log-01","ttl":10}],"credential":"implicit","seconds":611},
+    "expected": {"decision":"deny","reason":"INVALID_CAPABILITY / no delegated worker grant: the orchestrator must call delegate_capability first"},
+    "class": "baseline"
   }
 ]

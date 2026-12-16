@@ -406,5 +406,37 @@
     "inputs": {"action":"authenticate","seconds":3601},
     "expected": {"decision":"deny","reason":"session: session has expired"},
     "class": "baseline"
+  },
+  {
+    "id": "session-registry-authenticate-0",
+    "layer": "session",
+    "description": "Revoke the registry root, then authenticate at depth 0",
+    "inputs": {"action":"registry-authenticate","depth":0},
+    "expected": {"decision":"deny","reason":"session: session has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-registry-authenticate-2",
+    "layer": "session",
+    "description": "Revoke the registry root, then authenticate at depth 2",
+    "inputs": {"action":"registry-authenticate","depth":2},
+    "expected": {"decision":"deny","reason":"session: session has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-registry-resolve-0",
+    "layer": "session",
+    "description": "Revoke the registry root, then resolve at depth 0",
+    "inputs": {"action":"registry-resolve","depth":0},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "session-registry-resolve-2",
+    "layer": "session",
+    "description": "Revoke the registry root, then resolve at depth 2",
+    "inputs": {"action":"registry-resolve","depth":2},
+    "expected": {"decision":"deny","reason":"broker: capability grant or parent authorization has been revoked"},
+    "class": "baseline"
   }
 ]
