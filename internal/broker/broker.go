@@ -49,6 +49,9 @@ type GrantView struct {
 	DelegationDepth  int          `json:"delegation_depth"`
 	ExpiresAt        time.Time    `json:"expires_at,omitempty"`
 	Scope            policy.Scope `json:"scope,omitempty"`
+	// Keep the full ID for revocation checks after PurgeExpired removes the
+	// credential. Only the short capability IDs belong in API responses.
+	RootRevocationID string `json:"-"`
 }
 
 type storedGrant struct {
@@ -143,6 +146,9 @@ func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expires
 		RootCapabilityID: inf.RootID,
 		DelegationDepth:  inf.Depth,
 		ExpiresAt:        expiresAt,
+	}
+	if len(inf.RevocationIDs) > 0 {
+		view.RootRevocationID = inf.RevocationIDs[0]
 	}
 	// Optional trusted approval metadata is for display and scope planning.
 	// Only the signed Biscuit authorizes execution.
@@ -259,6 +265,7 @@ func (b *Broker) Delegate(parent session.Session, parentGrantID string, scope po
 		ParentGrantID:    parentView.GrantID,
 		CapabilityID:     childInfo.ID,
 		RootCapabilityID: childInfo.RootID,
+		RootRevocationID: parentView.RootRevocationID,
 		DelegationDepth:  childInfo.Depth,
 		ExpiresAt:        scope.NotAfter,
 		Scope:            scope,
