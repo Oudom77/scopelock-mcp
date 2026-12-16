@@ -1,0 +1,218 @@
+[
+  {
+    "id": "delegation-host",
+    "layer": "delegation",
+    "description": "Delegate child scope (host)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1"],"ports":[80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-network",
+    "layer": "delegation",
+    "description": "Delegate child scope (network)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.0/24"],"ports":[443,80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-v4-subnet",
+    "layer": "delegation",
+    "description": "Delegate child scope (v4-subnet)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.64/26"],"ports":[80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-v4-supernet",
+    "layer": "delegation",
+    "description": "Delegate child scope (v4-supernet)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.0/23"],"ports":[80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"deny","reason":"scope"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-v6-host",
+    "layer": "delegation",
+    "description": "Delegate child scope (v6-host)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["2001:db8::1"],"ports":[443],"artifacts":[],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-v6-subnet",
+    "layer": "delegation",
+    "description": "Delegate child scope (v6-subnet)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["2001:db8::/96"],"ports":[80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-v6-supernet",
+    "layer": "delegation",
+    "description": "Delegate child scope (v6-supernet)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["2001:db8::/63"],"ports":[80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"deny","reason":"scope"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-mapped",
+    "layer": "delegation",
+    "description": "Delegate child scope (mapped)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["::ffff:192.0.2.1"],"ports":[80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-mixture",
+    "layer": "delegation",
+    "description": "Delegate child scope (mixture)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1","2001:db8::1"],"ports":[443],"artifacts":["auth-log-01"],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-bad-network",
+    "layer": "delegation",
+    "description": "Delegate child scope (bad-network)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1","198.51.100.1"],"ports":[80],"artifacts":["auth-log-01"],"ttl":60},
+    "expected": {"decision":"deny","reason":"scope"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-bad-port",
+    "layer": "delegation",
+    "description": "Delegate child scope (bad-port)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1"],"ports":[80,22],"artifacts":["auth-log-01"],"ttl":60},
+    "expected": {"decision":"deny","reason":"scope"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-bad-artifact",
+    "layer": "delegation",
+    "description": "Delegate child scope (bad-artifact)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1"],"ports":[80],"artifacts":["auth-log-01","other"],"ttl":60},
+    "expected": {"decision":"deny","reason":"scope"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-artifact",
+    "layer": "delegation",
+    "description": "Delegate child scope (artifact)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":[],"ports":[],"artifacts":["auth-log-01"],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-duplicates",
+    "layer": "delegation",
+    "description": "Delegate child scope (duplicates)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1","192.0.2.1"],"ports":[80,80],"artifacts":["auth-log-01","auth-log-01"],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-zero",
+    "layer": "delegation",
+    "description": "Delegate child scope (zero)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1"],"ports":[0],"artifacts":[],"ttl":60},
+    "expected": {"decision":"deny","reason":"malformed delegation"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-negative",
+    "layer": "delegation",
+    "description": "Delegate child scope (negative)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1"],"ports":[-1],"artifacts":[],"ttl":60},
+    "expected": {"decision":"deny","reason":"malformed delegation"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-too-many",
+    "layer": "delegation",
+    "description": "Delegate child scope (too-many)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1"],"ports":[80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80,80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"deny","reason":"malformed delegation"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-half",
+    "layer": "delegation",
+    "description": "Delegate child scope (half)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["192.0.2.1"],"ports":[],"artifacts":[],"ttl":60},
+    "expected": {"decision":"deny","reason":"malformed delegation"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-empty",
+    "layer": "delegation",
+    "description": "Delegate child scope (empty)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":[],"ports":[],"artifacts":[],"ttl":60},
+    "expected": {"decision":"deny","reason":"malformed delegation"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-dns",
+    "layer": "delegation",
+    "description": "Delegate child scope (dns)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":["example.org"],"ports":[80],"artifacts":[],"ttl":60},
+    "expected": {"decision":"deny","reason":"malformed delegation"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-path",
+    "layer": "delegation",
+    "description": "Delegate child scope (path)",
+    "inputs": {"parent":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"targets":[],"ports":[],"artifacts":["../x"],"ttl":60},
+    "expected": {"decision":"deny","reason":"malformed delegation"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-ttl-119",
+    "layer": "delegation",
+    "description": "Delegate for 119s from 120s parent",
+    "inputs": {"parent":{"networks":["192.0.2.1/32"],"ports":[80]},"targets":["192.0.2.1"],"ports":[80],"ttl":119},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-ttl-120",
+    "layer": "delegation",
+    "description": "Delegate for 120s from 120s parent",
+    "inputs": {"parent":{"networks":["192.0.2.1/32"],"ports":[80]},"targets":["192.0.2.1"],"ports":[80],"ttl":120},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-ttl-121",
+    "layer": "delegation",
+    "description": "Delegate for 121s from 120s parent",
+    "inputs": {"parent":{"networks":["192.0.2.1/32"],"ports":[80]},"targets":["192.0.2.1"],"ports":[80],"ttl":121},
+    "expected": {"decision":"deny","reason":"scope"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-ttl-301",
+    "layer": "delegation",
+    "description": "Delegate for 301s from 120s parent",
+    "inputs": {"parent":{"networks":["192.0.2.1/32"],"ports":[80]},"targets":["192.0.2.1"],"ports":[80],"ttl":301},
+    "expected": {"decision":"deny","reason":"scope"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-depth-0",
+    "layer": "delegation",
+    "description": "Delegate one block under depth limit 0",
+    "inputs": {"parent":{"networks":["192.0.2.1/32"],"ports":[80],"max_delegation_depth":0},"targets":["192.0.2.1"],"ports":[80],"ttl":60},
+    "expected": {"decision":"deny","reason":"scope"},
+    "class": "baseline"
+  },
+  {
+    "id": "delegation-depth-1",
+    "layer": "delegation",
+    "description": "Delegate one block under depth limit 1",
+    "inputs": {"parent":{"networks":["192.0.2.1/32"],"ports":[80],"max_delegation_depth":1},"targets":["192.0.2.1"],"ports":[80],"ttl":60},
+    "expected": {"decision":"allow","reason":"delegated"},
+    "class": "baseline"
+  }
+]

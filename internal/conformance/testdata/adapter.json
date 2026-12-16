@@ -1,0 +1,237 @@
+[
+  {
+    "id": "adapter-scan-approve",
+    "layer": "adapter",
+    "description": "First scan request (approve)",
+    "inputs": {"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"action":"approve"},
+    "expected": {"decision":"allow","reason":"depth 0"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-scan-decline",
+    "layer": "adapter",
+    "description": "First scan request (decline)",
+    "inputs": {"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"action":"decline"},
+    "expected": {"decision":"deny","reason":"declined"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-scan-repeat",
+    "layer": "adapter",
+    "description": "First scan request (repeat)",
+    "inputs": {"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"action":"repeat"},
+    "expected": {"decision":"needs_approval","reason":"mission"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-scan-cancel",
+    "layer": "adapter",
+    "description": "First scan request (cancel)",
+    "inputs": {"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"action":"cancel"},
+    "expected": {"decision":"deny","reason":"cancelled"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-scan-pause",
+    "layer": "adapter",
+    "description": "Approved scan mission (pause)",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"action":"pause"},
+    "expected": {"decision":"deny","reason":"paused"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-scan-resume",
+    "layer": "adapter",
+    "description": "Approved scan mission (resume)",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"action":"resume"},
+    "expected": {"decision":"allow","reason":"depth 0"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-scan-revoke",
+    "layer": "adapter",
+    "description": "Approved scan mission (revoke)",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"action":"revoke"},
+    "expected": {"decision":"deny","reason":"revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-scan-expire",
+    "layer": "adapter",
+    "description": "Approved scan mission (expire)",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"action":"expire"},
+    "expected": {"decision":"needs_approval","reason":"mission"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-scan-child",
+    "layer": "adapter",
+    "description": "Automatic helper attenuation for scan",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"edit":{"approve":true,"use_edited_scope":true,"targets":["192.0.2.0/30"],"ports":[80,443],"artifact_ids":["auth-log-01","web-access-01"]},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"depth":1,"granted":["scan_tcp(192.0.2.1:80)"]},
+    "expected": {"decision":"allow","reason":"depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-approve",
+    "layer": "adapter",
+    "description": "First read request (approve)",
+    "inputs": {"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"action":"approve"},
+    "expected": {"decision":"allow","reason":"depth 0"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-decline",
+    "layer": "adapter",
+    "description": "First read request (decline)",
+    "inputs": {"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"action":"decline"},
+    "expected": {"decision":"deny","reason":"declined"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-repeat",
+    "layer": "adapter",
+    "description": "First read request (repeat)",
+    "inputs": {"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"action":"repeat"},
+    "expected": {"decision":"needs_approval","reason":"mission"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-cancel",
+    "layer": "adapter",
+    "description": "First read request (cancel)",
+    "inputs": {"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"action":"cancel"},
+    "expected": {"decision":"deny","reason":"cancelled"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-pause",
+    "layer": "adapter",
+    "description": "Approved read mission (pause)",
+    "inputs": {"initial":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"action":"pause"},
+    "expected": {"decision":"deny","reason":"paused"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-resume",
+    "layer": "adapter",
+    "description": "Approved read mission (resume)",
+    "inputs": {"initial":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"action":"resume"},
+    "expected": {"decision":"allow","reason":"depth 0"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-revoke",
+    "layer": "adapter",
+    "description": "Approved read mission (revoke)",
+    "inputs": {"initial":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"action":"revoke"},
+    "expected": {"decision":"deny","reason":"revoked"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-expire",
+    "layer": "adapter",
+    "description": "Approved read mission (expire)",
+    "inputs": {"initial":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"action":"expire"},
+    "expected": {"decision":"needs_approval","reason":"mission"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-read-child",
+    "layer": "adapter",
+    "description": "Automatic helper attenuation for read",
+    "inputs": {"initial":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"edit":{"approve":true,"use_edited_scope":true,"targets":["192.0.2.0/30"],"ports":[80,443],"artifact_ids":["auth-log-01","web-access-01"]},"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"depth":1,"granted":["read_lab_artifact(auth-log-01)"]},
+    "expected": {"decision":"allow","reason":"depth 1"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-expand-host",
+    "layer": "adapter",
+    "description": "New host requests review",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.2","ports":[80]}}},
+    "expected": {"decision":"needs_approval","reason":"expand"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-expand-port",
+    "layer": "adapter",
+    "description": "New port requests review",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[443]}}},
+    "expected": {"decision":"needs_approval","reason":"expand"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-expand-artifact",
+    "layer": "adapter",
+    "description": "New artifact requests review",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}}},
+    "expected": {"decision":"needs_approval","reason":"expand"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-expand-v6",
+    "layer": "adapter",
+    "description": "New v6 requests review",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"scan_tcp","args":{"target":"2001:db8::1","ports":[80]}}},
+    "expected": {"decision":"needs_approval","reason":"expand"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-ceiling-host",
+    "layer": "adapter",
+    "description": "Reject host outside ceiling",
+    "inputs": {"request":{"tool":"scan_tcp","args":{"target":"192.0.2.4","ports":[80]}}},
+    "expected": {"decision":"deny","reason":"outside_ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-ceiling-port",
+    "layer": "adapter",
+    "description": "Reject port outside ceiling",
+    "inputs": {"request":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[22]}}},
+    "expected": {"decision":"deny","reason":"outside_ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-ceiling-artifact",
+    "layer": "adapter",
+    "description": "Reject artifact outside ceiling",
+    "inputs": {"request":{"tool":"read_lab_artifact","args":{"artifact_id":"other"}}},
+    "expected": {"decision":"deny","reason":"outside_ceiling"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-artifact-integrity",
+    "layer": "adapter",
+    "description": "Adding an artifact matches the displayed change",
+    "inputs": {"initial":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"request":{"tool":"read_lab_artifact","args":{"artifact_id":"web-access-01"}},"action":"integrity"},
+    "expected": {"decision":"allow","reason":"complete diff"},
+    "class": "baseline"
+  },
+  {
+    "id": "adapter-cross-product",
+    "layer": "adapter",
+    "description": "Replace A on 80 after requesting B on 443",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.2","ports":[443]}},"action":"integrity"},
+    "expected": {"decision":"deny","reason":"unreviewed host-port pairs"},
+    "class": "defect",
+    "observed": {"decision":"allow","reason":"added [scan_tcp(192.0.2.1:443) scan_tcp(192.0.2.2:443) scan_tcp(192.0.2.2:80)], diff.add targets [192.0.2.2/32] ports [443] artifacts [], depth 1 -> 1"}
+  },
+  {
+    "id": "adapter-port-only",
+    "layer": "adapter",
+    "description": "Request 443 inside one of two current networks",
+    "inputs": {"initial":{"tool":"scan_tcp","args":{"target":"192.0.2.1","ports":[80]}},"edit":{"approve":true,"use_edited_scope":true,"targets":["192.0.2.0/30","198.51.100.1"],"ports":[80]},"request":{"tool":"scan_tcp","args":{"target":"192.0.2.2","ports":[443]}},"action":"integrity"},
+    "expected": {"decision":"deny","reason":"unreviewed port on other hosts"},
+    "class": "defect",
+    "observed": {"decision":"allow","reason":"added [scan_tcp(192.0.2.0:443) scan_tcp(192.0.2.1:443) scan_tcp(192.0.2.2:443) scan_tcp(192.0.2.3:443) scan_tcp(198.51.100.1:443)], diff.add targets [] ports [443] artifacts [], depth 1 -> 1"}
+  },
+  {
+    "id": "adapter-depth-only",
+    "layer": "adapter",
+    "description": "Grandchild requests the same artifact at depth two",
+    "inputs": {"initial":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"request":{"tool":"read_lab_artifact","args":{"artifact_id":"auth-log-01"}},"depth":2,"action":"integrity"},
+    "expected": {"decision":"deny","reason":"undisclosed delegation increase"},
+    "class": "defect",
+    "observed": {"decision":"allow","reason":"added [], diff.add targets [] ports [] artifacts [], depth 1 -> 2"}
+  }
+]
