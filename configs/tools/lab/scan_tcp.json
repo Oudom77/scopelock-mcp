@@ -1,0 +1,29 @@
+{
+  "profile_version": 1,
+  "tool": {
+    "upstream": "lab",
+    "name": "scan_tcp"
+  },
+  "contract": "sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d54934cd9f71f3293",
+  "effect": "read",
+  "arguments": {
+    "target": {
+      "bind": "constrained",
+      "primitive": "cidr",
+      "required": true
+    },
+    "ports": {
+      "bind": "constrained",
+      "primitive": "int_set",
+      "required": true
+    }
+  },
+  "composites": {},
+  "output": {
+    "max_bytes": 65536
+  },
+  "card": {
+    "verb": "Scan TCP ports",
+    "fields": ["target", "ports"]
+  }
+}

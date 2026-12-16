@@ -1,0 +1,837 @@
+package compile_test
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eclipse-biscuit/biscuit-go/v2"
+	"github.com/eclipse-biscuit/biscuit-go/v2/datalog"
+	"github.com/eclipse-biscuit/biscuit-go/v2/parser"
+
+	"scopelock-mcp/internal/compile"
+	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/profile"
+)
+
+var updateGolden = flag.Bool("update-golden", false, "regenerate golden datalog fixtures")
+
+const testAudience = "scopelock-lab-gateway"
+
+var (
+	fixedNow = time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
+	fixedExp = time.Date(2026, 12, 16, 14, 30, 0, 0, time.UTC)
+)
+
+func testKeys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
+	t.Helper()
+	var seed [ed25519.SeedSize]byte
+	for i := range seed {
+		seed[i] = byte(42 + i)
+	}
+	priv := ed25519.NewKeyFromSeed(seed[:])
+	return priv.Public().(ed25519.PublicKey), priv
+}
+
+func loadLabProfiles(t *testing.T) (policy.ProfileMap, *profile.Profile, *profile.Profile) {
+	t.Helper()
+	scanP, err := profile.Load(filepath.Join("..", "..", "configs", "tools", "lab", "scan_tcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	artP, err := profile.Load(filepath.Join("..", "..", "configs", "tools", "lab", "read_lab_artifact.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm, err := policy.NewProfileMap(scanP, artP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pm, scanP, artP
+}
+
+func grantFor(t *testing.T, p *profile.Profile, constraints map[string]policy.Constraint) policy.Grant {
+	t.Helper()
+	d, err := p.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy.Grant{
+		Tool:        policy.ToolKey{Upstream: p.Tool.Upstream, Tool: p.Tool.Name},
+		Contract:    p.Contract,
+		Profile:     d,
+		Constraints: constraints,
+	}
+}
+
+func issueToken(t *testing.T, priv ed25519.PrivateKey, scope policy.ScopeV2, profiles policy.ProfileLookup) *biscuit.Biscuit {
+	t.Helper()
+	cb, err := compile.Authority(scope, testAudience, profiles)
+	if err != nil {
+		t.Fatalf("compile.Authority: %v", err)
+	}
+	blk, err := cb.ToBiscuit()
+	if err != nil {
+		t.Fatalf("ToBiscuit: %v", err)
+	}
+	builder := biscuit.NewBuilder(priv)
+	if err := builder.AddBlock(blk); err != nil {
+		t.Fatalf("AddBlock: %v", err)
+	}
+	tok, err := builder.Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	return tok
+}
+
+func attenuateToken(t *testing.T, parent *biscuit.Biscuit, childScope policy.ScopeV2, profiles policy.ProfileLookup) *biscuit.Biscuit {
+	t.Helper()
+	cb, err := compile.Attenuation(childScope, profiles)
+	if err != nil {
+		t.Fatalf("compile.Attenuation: %v", err)
+	}
+	blk, err := cb.ToBiscuit()
+	if err != nil {
+		t.Fatalf("ToBiscuit: %v", err)
+	}
+	bb := parent.CreateBlock()
+	if err := bb.AddBlock(blk); err != nil {
+		t.Fatalf("AddBlock: %v", err)
+	}
+	child, err := parent.Append(rand.Reader, bb.Build())
+	if err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	return child
+}
+
+func authorizeCall(t *testing.T, pub ed25519.PublicKey, tok *biscuit.Biscuit, p *profile.Profile, rawArgs string, opts ...func(*compile.AmbientRequest)) error {
+	t.Helper()
+	ext, err := p.Extract(json.RawMessage(rawArgs))
+	if err != nil {
+		t.Fatalf("Extract(%s): %v", rawArgs, err)
+	}
+	req := compile.AmbientRequest{
+		Profile:   p,
+		Extracted: ext,
+		Contract:  p.Contract,
+		Now:       fixedNow,
+		Audience:  testAudience,
+		Depth:     tok.BlockCount(),
+	}
+	for _, fn := range opts {
+		fn(&req)
+	}
+	facts, err := compile.AmbientFacts(req)
+	if err != nil {
+		t.Fatalf("AmbientFacts: %v", err)
+	}
+	a, err := tok.Authorizer(pub, biscuit.WithWorldOptions(
+		datalog.WithMaxDuration(100*time.Millisecond),
+		datalog.WithMaxFacts(256),
+		datalog.WithMaxIterations(64),
+	))
+	if err != nil {
+		t.Fatalf("Authorizer: %v", err)
+	}
+	for _, f := range facts {
+		a.AddFact(f)
+	}
+	pol, err := parser.FromStringPolicy(compile.AllowPolicySource)
+	if err != nil {
+		t.Fatalf("AllowPolicy: %v", err)
+	}
+	a.AddPolicy(pol)
+	return a.Authorize()
+}
+
+func TestGoldenDatalogStableOver100Runs(t *testing.T) {
+	pm, scanP, artP := loadLabProfiles(t)
+	maxDepth := 2
+
+	cases := []struct {
+		name   string
+		golden string
+		build  func(run int) (compile.CompiledBlock, error)
+	}{
+		{
+			name:   "lab_scan_tcp",
+			golden: filepath.Join("testdata", "lab_scan_tcp.golden"),
+			build: func(run int) (compile.CompiledBlock, error) {
+				// Alternate input ordering across runs to prove canonical stability.
+				ports := []string{"443", "80", "22", "8080"}
+				nets := []string{"192.168.56.110/24", "10.0.0.5"}
+				if run%2 == 1 {
+					ports = []string{"22", "8080", "80", "443", "80"}
+					nets = []string{"10.0.0.5/32", "192.168.56.0/24"}
+				}
+				sc := policy.ScopeV2{
+					Version: 2,
+					Grants: []policy.Grant{grantFor(t, scanP, map[string]policy.Constraint{
+						"target": {Primitive: "cidr", Values: nets},
+						"ports":  {Primitive: "int_set", Values: ports},
+					})},
+					NotAfter: fixedExp,
+				}
+				return compile.Authority(sc, testAudience, pm)
+			},
+		},
+		{
+			name:   "lab_read_lab_artifact",
+			golden: filepath.Join("testdata", "lab_read_lab_artifact.golden"),
+			build: func(run int) (compile.CompiledBlock, error) {
+				arts := []string{"web-access-01", "auth-log-01"}
+				if run%2 == 1 {
+					arts = []string{"auth-log-01", "web-access-01", "auth-log-01"}
+				}
+				sc := policy.ScopeV2{
+					Version: 2,
+					Grants: []policy.Grant{grantFor(t, artP, map[string]policy.Constraint{
+						"artifact_id": {Primitive: "id_set", Values: arts},
+					})},
+					NotAfter: fixedExp,
+				}
+				return compile.Authority(sc, testAudience, pm)
+			},
+		},
+		{
+			name:   "lab_combined_with_scalars",
+			golden: filepath.Join("testdata", "lab_combined.golden"),
+			build: func(run int) (compile.CompiledBlock, error) {
+				gScan := grantFor(t, scanP, map[string]policy.Constraint{
+					"target": {Primitive: "cidr", Values: []string{"192.168.56.0/24"}},
+					"ports":  {Primitive: "int_set", Values: []string{"80", "443"}},
+				})
+				gArt := grantFor(t, artP, map[string]policy.Constraint{
+					"artifact_id": {Primitive: "id_set", Values: []string{"auth-log-01"}},
+				})
+				grants := []policy.Grant{gScan, gArt}
+				if run%2 == 1 {
+					grants = []policy.Grant{gArt, gScan}
+				}
+				sc := policy.ScopeV2{
+					Version:            2,
+					Grants:             grants,
+					NotAfter:           fixedExp,
+					ContextID:          "mission-42",
+					AllowedRole:        policy.RoleWorker,
+					MaxDelegationDepth: &maxDepth,
+				}
+				return compile.Authority(sc, testAudience, pm)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			first, err := tc.build(0)
+			if err != nil {
+				t.Fatalf("run 0: %v", err)
+			}
+			// Verify the compiled block parses cleanly into a real Biscuit block.
+			if _, err := first.ToBiscuit(); err != nil {
+				t.Fatalf("ToBiscuit: %v", err)
+			}
+			rendered := first.RenderGolden()
+
+			for run := 1; run < 100; run++ {
+				cb, err := tc.build(run)
+				if err != nil {
+					t.Fatalf("run %d: %v", run, err)
+				}
+				if got := cb.RenderGolden(); got != rendered {
+					t.Fatalf("non-deterministic compilation on run %d:\nwant:\n%s\ngot:\n%s", run, rendered, got)
+				}
+			}
+
+			if *updateGolden {
+				if err := os.MkdirAll(filepath.Dir(tc.golden), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(tc.golden, []byte(rendered), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+
+			wantBytes, err := os.ReadFile(tc.golden)
+			if err != nil {
+				t.Fatalf("read golden %s: %v", tc.golden, err)
+			}
+			if string(wantBytes) != rendered {
+				t.Fatalf("golden mismatch for %s:\n--- want ---\n%s\n--- got ---\n%s", tc.golden, string(wantBytes), rendered)
+			}
+		})
+	}
+}
+
+func TestBiscuitSingleGrantRoundTrip(t *testing.T) {
+	pub, priv := testKeys(t)
+	pm, scanP, artP := loadLabProfiles(t)
+	maxDepth := 1
+
+	sc := policy.ScopeV2{
+		Version: 2,
+		Grants: []policy.Grant{
+			grantFor(t, scanP, map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{"192.168.56.0/24", "fd00::/64"}},
+				"ports":  {Primitive: "int_set", Values: []string{"80", "443"}},
+			}),
+		},
+		NotAfter:           fixedExp,
+		ContextID:          "ctx-1",
+		AllowedRole:        policy.RoleWorker,
+		MaxDelegationDepth: &maxDepth,
+	}
+	tok := issueToken(t, priv, sc, pm)
+
+	withCtx := func(r *compile.AmbientRequest) {
+		r.ContextID = "ctx-1"
+		r.CallerRole = policy.RoleWorker
+	}
+
+	// Allowed IPv4 and IPv6 calls succeed.
+	if err := authorizeCall(t, pub, tok, scanP, `{"target":"192.168.56.110","ports":[80,443]}`, withCtx); err != nil {
+		t.Fatalf("expected IPv4 allow, got %v", err)
+	}
+	if err := authorizeCall(t, pub, tok, scanP, `{"target":"fd00::1","ports":[443]}`, withCtx); err != nil {
+		t.Fatalf("expected IPv6 allow (129 facts), got %v", err)
+	}
+
+	// Out-of-scope target, port, ungranted tool, wrong contract, wrong audience, expired, wrong context/role/depth all deny.
+	denials := map[string]struct {
+		prof *profile.Profile
+		args string
+		mod  func(*compile.AmbientRequest)
+	}{
+		"wrong target":   {scanP, `{"target":"10.0.0.1","ports":[80]}`, withCtx},
+		"wrong port":     {scanP, `{"target":"192.168.56.110","ports":[22]}`, withCtx},
+		"mixed ports":    {scanP, `{"target":"192.168.56.110","ports":[80,22]}`, withCtx},
+		"ungranted tool": {artP, `{"artifact_id":"auth-log-01"}`, withCtx},
+		"contract drift": {scanP, `{"target":"192.168.56.110","ports":[80]}`, func(r *compile.AmbientRequest) {
+			withCtx(r)
+			r.Contract = "sha256:" + strings.Repeat("f", 64)
+		}},
+		"wrong audience": {scanP, `{"target":"192.168.56.110","ports":[80]}`, func(r *compile.AmbientRequest) {
+			withCtx(r)
+			r.Audience = "other-gateway"
+		}},
+		"expired": {scanP, `{"target":"192.168.56.110","ports":[80]}`, func(r *compile.AmbientRequest) {
+			withCtx(r)
+			r.Now = fixedExp.Add(time.Second)
+		}},
+		"wrong context": {scanP, `{"target":"192.168.56.110","ports":[80]}`, func(r *compile.AmbientRequest) {
+			r.ContextID = "ctx-2"
+			r.CallerRole = policy.RoleWorker
+		}},
+		"wrong role": {scanP, `{"target":"192.168.56.110","ports":[80]}`, func(r *compile.AmbientRequest) {
+			r.ContextID = "ctx-1"
+			r.CallerRole = policy.RoleOrchestrator
+		}},
+		"depth exceeded": {scanP, `{"target":"192.168.56.110","ports":[80]}`, func(r *compile.AmbientRequest) {
+			withCtx(r)
+			r.Depth = 2
+		}},
+	}
+	for name, tc := range denials {
+		if err := authorizeCall(t, pub, tok, tc.prof, tc.args, tc.mod); err == nil {
+			t.Errorf("%s: expected denial, got allow", name)
+		}
+	}
+}
+
+// TestBiscuitGrantsNeverCombine verifies Invariant 1:
+// grant1 A:{80} + grant2 B:{443} allows A:80 and B:443, and MUST deny A:443, B:80, and A:[80,443].
+func TestBiscuitGrantsNeverCombine(t *testing.T) {
+	pub, priv := testKeys(t)
+	pm, scanP, _ := loadLabProfiles(t)
+
+	const hostA = "192.168.56.10"
+	const hostB = "192.168.56.20"
+
+	sc := policy.ScopeV2{
+		Version: 2,
+		Grants: []policy.Grant{
+			grantFor(t, scanP, map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{hostA + "/32"}},
+				"ports":  {Primitive: "int_set", Values: []string{"80"}},
+			}),
+			grantFor(t, scanP, map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{hostB + "/32"}},
+				"ports":  {Primitive: "int_set", Values: []string{"443"}},
+			}),
+		},
+		NotAfter: fixedExp,
+	}
+	tok := issueToken(t, priv, sc, pm)
+
+	// Allowed: single grant covers every field.
+	if err := authorizeCall(t, pub, tok, scanP, `{"target":"`+hostA+`","ports":[80]}`); err != nil {
+		t.Fatalf("A:80 must be allowed, got %v", err)
+	}
+	if err := authorizeCall(t, pub, tok, scanP, `{"target":"`+hostB+`","ports":[443]}`); err != nil {
+		t.Fatalf("B:443 must be allowed, got %v", err)
+	}
+
+	// Denied: cross-product combinations across grants MUST fail.
+	mustDeny := []struct {
+		name string
+		args string
+	}{
+		{"A:443", `{"target":"` + hostA + `","ports":[443]}`},
+		{"B:80", `{"target":"` + hostB + `","ports":[80]}`},
+		{"A:[80,443]", `{"target":"` + hostA + `","ports":[80,443]}`},
+		{"B:[80,443]", `{"target":"` + hostB + `","ports":[80,443]}`},
+	}
+	for _, tc := range mustDeny {
+		if err := authorizeCall(t, pub, tok, scanP, tc.args); err == nil {
+			t.Errorf("%s MUST be denied (grants must never combine)", tc.name)
+		}
+	}
+}
+
+func makeGitHubProfile(t *testing.T) *profile.Profile {
+	t.Helper()
+	p := &profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "github", Name: "get_file_contents"},
+		Contract:       "sha256:" + strings.Repeat("1", 64),
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"path": {Bind: "constrained", Primitive: "path_prefix", Required: true},
+			"ref":  {Bind: "constrained", Primitive: "git_ref", Required: false},
+		},
+		Composites: map[string]profile.CompositeSpec{
+			"repo": {Primitive: "repo", Fields: []string{"owner", "repo"}, Required: true},
+		},
+		Output: profile.OutputSpec{MaxBytes: 262144},
+		Card:   profile.CardSpec{Verb: "Read repository file", Fields: []string{"repo", "path", "ref"}},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestBiscuitRepoDisjunctionStaysIsolatedPerGrant checks that when a grant has
+// both exact and owner/* repo values, its internal disjunction never leaks
+// constraints into another grant.
+func TestBiscuitRepoDisjunctionStaysIsolatedPerGrant(t *testing.T) {
+	pub, priv := testKeys(t)
+	ghP := makeGitHubProfile(t)
+	pm, err := policy.NewProfileMap(ghP)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sc := policy.ScopeV2{
+		Version: 2,
+		Grants: []policy.Grant{
+			grantFor(t, ghP, map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/*", "gamma/one"}},
+				"path": {Primitive: "path_prefix", Values: []string{"docs"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"default"}},
+			}),
+			grantFor(t, ghP, map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"beta/app"}},
+				"path": {Primitive: "path_prefix", Values: []string{"src"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"refs/heads/main"}},
+			}),
+		},
+		NotAfter: fixedExp,
+	}
+	tok := issueToken(t, priv, sc, pm)
+
+	allow := []string{
+		`{"owner":"acme","repo":"anything","path":"docs/readme.md"}`,
+		`{"owner":"gamma","repo":"one","path":"docs"}`,
+		`{"owner":"beta","repo":"app","path":"src/main.go","ref":"refs/heads/main"}`,
+	}
+	for _, args := range allow {
+		if err := authorizeCall(t, pub, tok, ghP, args); err != nil {
+			t.Errorf("expected allow for %s, got %v", args, err)
+		}
+	}
+	deny := []string{
+		`{"owner":"acme","repo":"anything","path":"src/main.go","ref":"refs/heads/main"}`,
+		`{"owner":"gamma","repo":"one","path":"src/main.go","ref":"refs/heads/main"}`,
+		`{"owner":"beta","repo":"app","path":"docs/readme.md"}`,
+		`{"owner":"acme","repo":"anything","path":"docs/readme.md","ref":"refs/heads/main"}`,
+		`{"owner":"gamma","repo":"two","path":"docs/readme.md"}`,
+	}
+	for _, args := range deny {
+		if err := authorizeCall(t, pub, tok, ghP, args); err == nil {
+			t.Errorf("expected deny for %s, got allow", args)
+		}
+	}
+}
+
+// TestAttenuationNarrowingEveryPrimitive verifies monotonic attenuation for all
+// 6 primitives (cidr, int_set, id_set, repo, path_prefix, git_ref):
+//   - child grants allow requests inside child;
+//   - child grants deny requests inside parent but outside child;
+//   - a bogus wider attenuation block STILL cannot authorize anything outside parent.
+func TestAttenuationNarrowingEveryPrimitive(t *testing.T) {
+	pub, priv := testKeys(t)
+	_, scanP, artP := loadLabProfiles(t)
+	ghP := makeGitHubProfile(t)
+	pm, err := policy.NewProfileMap(scanP, artP, ghP)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const sha1 = "0123456789abcdef0123456789abcdef01234567"
+	const sha2 = "fedcba9876543210fedcba9876543210fedcba98"
+
+	cases := []struct {
+		name              string
+		prof              *profile.Profile
+		parentConstraints map[string]policy.Constraint
+		childConstraints  map[string]policy.Constraint
+		wideConstraints   map[string]policy.Constraint
+		allowChild        []string
+		denyChildInParent []string
+		denyParentOutside []string
+	}{
+		{
+			name: "cidr",
+			prof: scanP,
+			parentConstraints: map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{"192.168.56.0/24"}},
+				"ports":  {Primitive: "int_set", Values: []string{"80"}},
+			},
+			childConstraints: map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{"192.168.56.110/32"}},
+				"ports":  {Primitive: "int_set", Values: []string{"80"}},
+			},
+			wideConstraints: map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{"10.0.0.0/8"}},
+				"ports":  {Primitive: "int_set", Values: []string{"80"}},
+			},
+			allowChild:        []string{`{"target":"192.168.56.110","ports":[80]}`},
+			denyChildInParent: []string{`{"target":"192.168.56.111","ports":[80]}`},
+			denyParentOutside: []string{`{"target":"10.0.0.1","ports":[80]}`},
+		},
+		{
+			name: "int_set",
+			prof: scanP,
+			parentConstraints: map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{"192.168.56.110/32"}},
+				"ports":  {Primitive: "int_set", Values: []string{"22", "80", "443", "8080"}},
+			},
+			childConstraints: map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{"192.168.56.110/32"}},
+				"ports":  {Primitive: "int_set", Values: []string{"80", "443"}},
+			},
+			wideConstraints: map[string]policy.Constraint{
+				"target": {Primitive: "cidr", Values: []string{"192.168.56.110/32"}},
+				"ports":  {Primitive: "int_set", Values: []string{"80", "9000"}},
+			},
+			allowChild:        []string{`{"target":"192.168.56.110","ports":[80,443]}`},
+			denyChildInParent: []string{`{"target":"192.168.56.110","ports":[22]}`, `{"target":"192.168.56.110","ports":[80,8080]}`},
+			denyParentOutside: []string{`{"target":"192.168.56.110","ports":[9000]}`},
+		},
+		{
+			name: "id_set",
+			prof: artP,
+			parentConstraints: map[string]policy.Constraint{
+				"artifact_id": {Primitive: "id_set", Values: []string{"auth-log-01", "web-access-01"}},
+			},
+			childConstraints: map[string]policy.Constraint{
+				"artifact_id": {Primitive: "id_set", Values: []string{"auth-log-01"}},
+			},
+			wideConstraints: map[string]policy.Constraint{
+				"artifact_id": {Primitive: "id_set", Values: []string{"auth-log-01", "secret-keys"}},
+			},
+			allowChild:        []string{`{"artifact_id":"auth-log-01"}`},
+			denyChildInParent: []string{`{"artifact_id":"web-access-01"}`},
+			denyParentOutside: []string{`{"artifact_id":"secret-keys"}`},
+		},
+		{
+			name: "repo",
+			prof: ghP,
+			parentConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/*", "beta/tools"}},
+				"path": {Primitive: "path_prefix", Values: []string{"docs"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"default"}},
+			},
+			childConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/site"}},
+				"path": {Primitive: "path_prefix", Values: []string{"docs"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"default"}},
+			},
+			wideConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"evil/*"}},
+				"path": {Primitive: "path_prefix", Values: []string{"docs"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"default"}},
+			},
+			allowChild: []string{`{"owner":"acme","repo":"site","path":"docs/index.md"}`},
+			denyChildInParent: []string{
+				`{"owner":"acme","repo":"other","path":"docs/index.md"}`,
+				`{"owner":"beta","repo":"tools","path":"docs/index.md"}`,
+			},
+			denyParentOutside: []string{`{"owner":"evil","repo":"secret","path":"docs/index.md"}`},
+		},
+		{
+			name: "path_prefix",
+			prof: ghP,
+			parentConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/site"}},
+				"path": {Primitive: "path_prefix", Values: []string{""}},
+				"ref":  {Primitive: "git_ref", Values: []string{"default"}},
+			},
+			childConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/site"}},
+				"path": {Primitive: "path_prefix", Values: []string{"docs/api"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"default"}},
+			},
+			wideConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/site"}},
+				"path": {Primitive: "path_prefix", Values: []string{""}},
+				"ref":  {Primitive: "git_ref", Values: []string{"default"}},
+			},
+			allowChild: []string{
+				`{"owner":"acme","repo":"site","path":"docs/api"}`,
+				`{"owner":"acme","repo":"site","path":"docs/api/v1.md"}`,
+			},
+			denyChildInParent: []string{
+				`{"owner":"acme","repo":"site","path":""}`,
+				`{"owner":"acme","repo":"site","path":"docs"}`,
+				`{"owner":"acme","repo":"site","path":"docs/api2/v1.md"}`,
+				`{"owner":"acme","repo":"site","path":"src/main.go"}`,
+			},
+			denyParentOutside: []string{},
+		},
+		{
+			name: "git_ref",
+			prof: ghP,
+			parentConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/site"}},
+				"path": {Primitive: "path_prefix", Values: []string{"docs"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"default", "refs/heads/main", sha1}},
+			},
+			childConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/site"}},
+				"path": {Primitive: "path_prefix", Values: []string{"docs"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"refs/heads/main"}},
+			},
+			wideConstraints: map[string]policy.Constraint{
+				"repo": {Primitive: "repo", Values: []string{"acme/site"}},
+				"path": {Primitive: "path_prefix", Values: []string{"docs"}},
+				"ref":  {Primitive: "git_ref", Values: []string{"refs/heads/main", sha2}},
+			},
+			allowChild: []string{`{"owner":"acme","repo":"site","path":"docs/a.md","ref":"refs/heads/main"}`},
+			denyChildInParent: []string{
+				`{"owner":"acme","repo":"site","path":"docs/a.md"}`,
+				`{"owner":"acme","repo":"site","path":"docs/a.md","ref":"` + sha1 + `"}`,
+			},
+			denyParentOutside: []string{`{"owner":"acme","repo":"site","path":"docs/a.md","ref":"` + sha2 + `"}`},
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			parentScope := policy.ScopeV2{
+				Version:  2,
+				Grants:   []policy.Grant{grantFor(t, tc.prof, tc.parentConstraints)},
+				NotAfter: fixedExp,
+			}
+			childScope := policy.ScopeV2{
+				Version:  2,
+				Grants:   []policy.Grant{grantFor(t, tc.prof, tc.childConstraints)},
+				NotAfter: fixedExp.Add(-5 * time.Minute),
+			}
+			wideScope := policy.ScopeV2{
+				Version:  2,
+				Grants:   []policy.Grant{grantFor(t, tc.prof, tc.wideConstraints)},
+				NotAfter: fixedExp.Add(time.Hour),
+			}
+
+			if !childScope.SubsetOf(parentScope) {
+				t.Fatalf("expected childScope.SubsetOf(parentScope) == true")
+			}
+
+			rootTok := issueToken(t, priv, parentScope, pm)
+			childTok := attenuateToken(t, rootTok, childScope, pm)
+
+			// Confirm parent allowed denyChildInParent before attenuation.
+			for _, args := range tc.denyChildInParent {
+				if err := authorizeCall(t, pub, rootTok, tc.prof, args); err != nil {
+					t.Fatalf("parent should allow %s before attenuation, got %v", args, err)
+				}
+			}
+
+			// Child allows narrowed set.
+			for _, args := range tc.allowChild {
+				if err := authorizeCall(t, pub, childTok, tc.prof, args); err != nil {
+					t.Fatalf("child should allow %s, got %v", args, err)
+				}
+			}
+			// Child denies everything outside child (even inside parent).
+			for _, args := range tc.denyChildInParent {
+				if err := authorizeCall(t, pub, childTok, tc.prof, args); err == nil {
+					t.Fatalf("child MUST deny %s", args)
+				}
+			}
+			// Child enforces its shorter expiry.
+			if len(tc.allowChild) > 0 {
+				if err := authorizeCall(t, pub, childTok, tc.prof, tc.allowChild[0], func(r *compile.AmbientRequest) {
+					r.Now = fixedExp.Add(-time.Minute) // before parent exp, after child exp
+				}); err == nil {
+					t.Fatal("child MUST deny after child expiry even before parent expiry")
+				}
+			}
+
+			// Hostile widening attenuation STILL cannot bypass parent's checks.
+			wideTok := attenuateToken(t, rootTok, wideScope, pm)
+			for _, args := range tc.denyParentOutside {
+				if err := authorizeCall(t, pub, wideTok, tc.prof, args); err == nil {
+					t.Fatalf("widened child MUST still deny %s outside parent", args)
+				}
+			}
+		})
+	}
+}
+
+func TestFactBudgetRejectionInCompile(t *testing.T) {
+	// Profile exceeding 200 facts (two CIDR fields = 9 + 129 + 129 = 267) must be
+	// rejected by profile validation, ProfileMap, Authority compilation, and AmbientFacts.
+	badProf := &profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "lab", Name: "over_budget"},
+		Contract:       "sha256:" + strings.Repeat("9", 64),
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"src": {Bind: "constrained", Primitive: "cidr", Required: true},
+			"dst": {Bind: "constrained", Primitive: "cidr", Required: true},
+		},
+		Composites: map[string]profile.CompositeSpec{},
+		Output:     profile.OutputSpec{MaxBytes: 1024},
+		Card:       profile.CardSpec{Verb: "Over budget", Fields: []string{"src", "dst"}},
+	}
+	if err := badProf.Validate(); err == nil {
+		t.Fatal("over-budget profile must fail Validate")
+	}
+	if _, err := policy.NewProfileMap(badProf); err == nil {
+		t.Fatal("over-budget profile must fail NewProfileMap")
+	}
+	// Even if forcefully placed into a ProfileMap, compile.Authority must fail closed.
+	forcedMap := policy.ProfileMap{
+		{Upstream: "lab", Tool: "over_budget"}: badProf,
+	}
+	sc := policy.ScopeV2{
+		Version: 2,
+		Grants: []policy.Grant{{
+			Tool:     policy.ToolKey{Upstream: "lab", Tool: "over_budget"},
+			Contract: badProf.Contract,
+			Profile:  "sha256:" + strings.Repeat("8", 64),
+			Constraints: map[string]policy.Constraint{
+				"src": {Primitive: "cidr", Values: []string{"10.0.0.0/8"}},
+				"dst": {Primitive: "cidr", Values: []string{"10.0.0.0/8"}},
+			},
+		}},
+		NotAfter: fixedExp,
+	}
+	if _, err := compile.Authority(sc, testAudience, forcedMap); err == nil {
+		t.Fatal("compile.Authority must reject over-budget profile")
+	}
+	if _, err := compile.AmbientFacts(compile.AmbientRequest{
+		Profile:   badProf,
+		Extracted: &profile.ExtractedArgs{},
+		Contract:  badProf.Contract,
+		Now:       fixedNow,
+		Audience:  testAudience,
+		Depth:     0,
+	}); err == nil {
+		t.Fatal("compile.AmbientFacts must reject over-budget profile")
+	}
+}
+
+func TestTwoFieldsSamePrimitiveNoVarCollision(t *testing.T) {
+	pub, priv := testKeys(t)
+	p := &profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "lab", Name: "copy_artifact"},
+		Contract:       "sha256:" + strings.Repeat("5", 64),
+		Effect:         "write",
+		Arguments: map[string]profile.ArgSpec{
+			"src_id": {Bind: "constrained", Primitive: "id_set", Required: true},
+			"dst_id": {Bind: "constrained", Primitive: "id_set", Required: true},
+		},
+		Composites: map[string]profile.CompositeSpec{},
+		Output:     profile.OutputSpec{MaxBytes: 1024},
+		Card:       profile.CardSpec{Verb: "Copy artifact", Fields: []string{"src_id", "dst_id"}},
+	}
+	pm, err := policy.NewProfileMap(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := policy.ScopeV2{
+		Version: 2,
+		Grants: []policy.Grant{grantFor(t, p, map[string]policy.Constraint{
+			"src_id": {Primitive: "id_set", Values: []string{"src-1"}},
+			"dst_id": {Primitive: "id_set", Values: []string{"dst-2"}},
+		})},
+		NotAfter: fixedExp,
+	}
+	tok := issueToken(t, priv, sc, pm)
+
+	if err := authorizeCall(t, pub, tok, p, `{"src_id":"src-1","dst_id":"dst-2"}`); err != nil {
+		t.Fatalf("distinct values on two id_set fields must be allowed, got %v", err)
+	}
+	if err := authorizeCall(t, pub, tok, p, `{"src_id":"dst-2","dst_id":"src-1"}`); err == nil {
+		t.Fatal("swapped field values must be denied")
+	}
+}
+
+func TestHolderForgedFactsCannotSatisfyAuthorityChecks(t *testing.T) {
+	pub, priv := testKeys(t)
+	pm, scanP, artP := loadLabProfiles(t)
+
+	// Root grants ONLY scan_tcp on 192.168.56.10:80.
+	sc := policy.ScopeV2{
+		Version: 2,
+		Grants: []policy.Grant{grantFor(t, scanP, map[string]policy.Constraint{
+			"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
+			"ports":  {Primitive: "int_set", Values: []string{"80"}},
+		})},
+		NotAfter: fixedExp,
+	}
+	rootTok := issueToken(t, priv, sc, pm)
+
+	// Malicious holder appends an attenuation block forging arg_net, arg_ints, and right.
+	forgedBlk, err := parser.FromStringBlock(`
+		right("lab/read_lab_artifact");
+		arg_net("target", "192.168.56.10/32");
+		arg_ints("ports", [80]);
+		check if true;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bb := rootTok.CreateBlock()
+	if err := bb.AddBlock(forgedBlk); err != nil {
+		t.Fatal(err)
+	}
+	forgedTok, err := rootTok.Append(rand.Reader, bb.Build())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Forged facts MUST NOT allow an out-of-scope target/port or ungranted tool.
+	if err := authorizeCall(t, pub, forgedTok, scanP, `{"target":"10.0.0.1","ports":[443]}`); err == nil {
+		t.Fatal("forged holder facts bypassed authority scope check")
+	}
+	if err := authorizeCall(t, pub, forgedTok, artP, `{"artifact_id":"auth-log-01"}`); err == nil {
+		t.Fatal("forged holder right() fact bypassed authority allow policy")
+	}
+}
