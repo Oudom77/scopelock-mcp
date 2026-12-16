@@ -19,9 +19,10 @@ Inputs: [coupling audit](../research/coupling-audit.md) (code, file:line evidenc
 
 ### Defects found during this audit (fix in Phase 1)
 
-1. **Expansion cards understate authority (cross-product).** Scope is `Networks × Ports`. With a mission for A:80, approving "+ B on 443" signs {A,B}×{80,443}, so A:443 and B:80 are also granted while the difference panel shows only "+ Host B on port 443". The editable fields show the merged lists, so it is not hidden, but the *diff* is not the effective change. `internal/adapter/scope.go:43-62`. Verified by the lead.
+1. **Expansion cards understate authority (cross-product).** Scope is `Networks × Ports`. With a mission for A:80, approving "+ B on 443" signs {A,B}×{80,443}, so A:443 and B:80 are also granted while the difference panel shows only "+ Host B on port 443". The editable fields show the merged lists, so it is not hidden, but the *diff* is not the effective change. `internal/adapter/scope.go:43-62`. Verified by the lead and by the independent reviewer. The general rule is worse than the example: any addition to either list multiplies across the other, so a request for a new port on a host already covered adds that port to *every* current network while the diff names no host.
 2. **Depth-only expansions** can raise the delegation limit with an empty resource diff (audit, "Review risk today").
 3. **Pinning has no per-tool review.** `scopelock-admin pin` pins every advertised tool at once (`cmd/scopelock-admin/main.go:186-229`). Safe today only because the gateway ignores unsupported names; unsafe as soon as tools become generic.
+4. **One drifted tool breaks discovery for all.** If a protected tool drifts, the whole `tools/list` fails with "unverified tool contract" (`internal/firewall/host.go:46`) rather than hiding that one tool. A multi-tool gateway must isolate drift per tool (fail closed for that tool, keep the rest).
 
 ## 2. Goals and non-goals
 
