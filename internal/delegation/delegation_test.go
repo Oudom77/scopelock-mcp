@@ -1,7 +1,6 @@
 package delegation
 
 import (
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/testcap"
 )
 
 const audience = "scopelock-lab-gateway"
@@ -21,15 +22,11 @@ func newService(t *testing.T, now func() time.Time) (*Service, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := auth.NewVerifier(pub, audience)
+	v, err := auth.NewVerifier(pub, audience, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := auth.Issue(priv, audience, policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.0/24")},
-		Ports:    []uint16{22, 80, 443},
-		NotAfter: now().Add(30 * time.Minute),
-	})
+	root, err := auth.Issue(priv, audience, labpolicy.ScopeV2(audience, now().Add(30*time.Minute), []string{"192.168.56.0/24"}, []int{22, 80, 443}, nil), labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +103,7 @@ func TestDelegateProducesVerifiableChild(t *testing.T) {
 	now := time.Now()
 	svc, root := newService(t, func() time.Time { return now })
 	res, err := svc.Delegate(Request{
-		Parent: auth.Encode(root), Targets: []string{"192.168.56.110"}, Ports: []int64{80, 443}, TTL: time.Minute,
+		Parent: auth.Encode(root), Grants: labpolicy.Grants([]string{"192.168.56.110"}, []int{80, 443}, nil), TTL: time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -118,20 +115,20 @@ func TestDelegateProducesVerifiableChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok := policy.ScanRequest(netip.MustParseAddr("192.168.56.110"), []uint16{80}, now)
+	ok := testcap.Request(policy.OpScanTCP, map[string]any{"target": "192.168.56.110", "ports": []uint16{80}}, now)
 	if _, err := svc.Verifier.Authorize(child, ok); err != nil {
 		t.Fatalf("child should authorize its scope: %v", err)
 	}
-	outside := policy.ScanRequest(netip.MustParseAddr("192.168.56.110"), []uint16{22}, now)
+	outside := testcap.Request(policy.OpScanTCP, map[string]any{"target": "192.168.56.110", "ports": []uint16{22}}, now)
 	if _, err := svc.Verifier.Authorize(child, outside); auth.KindOf(err) != auth.KindScope {
 		t.Fatalf("child authorized a port it was not delegated: %v", err)
 	}
 	// Default and maximum lifetime.
-	def, err := svc.Delegate(Request{Parent: auth.Encode(root), Targets: []string{"192.168.56.110"}, Ports: []int64{80}})
+	def, err := svc.Delegate(Request{Parent: auth.Encode(root), Grants: labpolicy.Grants([]string{"192.168.56.110"}, []int{80}, nil)})
 	if err != nil || def.ExpiresAt.Sub(now) > 5*time.Minute || def.ExpiresAt.Sub(now) < 5*time.Minute-time.Second {
 		t.Fatalf("default TTL should be the maximum: %v %v", def.ExpiresAt.Sub(now), err)
 	}
-	if _, err := svc.Delegate(Request{Parent: auth.Encode(root), Targets: []string{"192.168.56.110"}, Ports: []int64{80}, TTL: time.Hour}); auth.KindOf(err) != auth.KindScope {
+	if _, err := svc.Delegate(Request{Parent: auth.Encode(root), Grants: labpolicy.Grants([]string{"192.168.56.110"}, []int{80}, nil), TTL: time.Hour}); auth.KindOf(err) != auth.KindScope {
 		t.Fatalf("TTL above the limit must be refused, got %v", err)
 	}
 }
@@ -158,9 +155,7 @@ func TestTaskCapability(t *testing.T) {
 	}
 	// A file not signed by the trusted issuer is never handed out.
 	_, otherKey, _ := auth.GenerateIssuerKey()
-	forged, _ := auth.Issue(otherKey, audience, policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Ports: []uint16{80}, NotAfter: time.Now().Add(time.Hour),
-	})
+	forged, _ := auth.Issue(otherKey, audience, labpolicy.ScopeV2(audience, time.Now().Add(time.Hour), []string{"10.0.0.0/8"}, []int{80}, nil), labpolicy.Profiles())
 	if err := os.WriteFile(path, []byte(auth.Encode(forged)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -172,11 +167,7 @@ func TestTaskCapability(t *testing.T) {
 func TestStoreScopeOf(t *testing.T) {
 	now := time.Now()
 	s := NewStore(0, func() time.Time { return now })
-	sc := policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")},
-		Ports:    []uint16{80, 443},
-		NotAfter: now.Add(time.Minute),
-	}
+	sc := labpolicy.ScopeV2(audience, now.Add(time.Minute), []string{"10.0.0.0/24"}, []int{80, 443}, nil)
 
 	plain, err := s.Put([]byte("t"), now.Add(time.Minute))
 	if err != nil {
@@ -190,15 +181,15 @@ func TestStoreScopeOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, ok := s.ScopeOf(h)
-	if !ok || len(got.Ports) != 2 || got.Ports[0] != 80 || got.Networks[0].String() != "10.0.0.0/24" {
+	if !ok || len(got.Grants[0].Constraints["ports"].Values) != 2 || got.Grants[0].Constraints["ports"].Values[0] != "80" || got.Grants[0].Constraints["target"].Values[0] != "10.0.0.0/24" {
 		t.Fatalf("ScopeOf = %+v, %v", got, ok)
 	}
 	// Callers cannot mutate the stored record.
-	got.Ports[0] = 22
-	sc.Ports[1] = 22
+	got.Grants[0].Constraints["ports"].Values[0] = "22"
+	sc.Grants[0].Constraints["ports"].Values[1] = "22"
 	again, _ := s.ScopeOf(h)
-	if again.Ports[0] != 80 || again.Ports[1] != 443 {
-		t.Fatalf("stored scope was mutated: %v", again.Ports)
+	if again.Grants[0].Constraints["ports"].Values[0] != "80" || again.Grants[0].Constraints["ports"].Values[1] != "443" {
+		t.Fatalf("stored scope was mutated: %v", again.Grants[0].Constraints["ports"].Values)
 	}
 	// Resolve is unaffected.
 	if tok, kind, err := s.Resolve(h); err != nil || kind != "handle" || string(tok) != "t" {
@@ -225,7 +216,7 @@ func TestDelegateRecordsGrantedScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.Delegate(Request{Parent: parent, Targets: []string{"192.168.56.0/24"}, Ports: []int64{80, 443}, TTL: time.Minute})
+	res, err := svc.Delegate(Request{Parent: parent, Grants: labpolicy.Grants([]string{"192.168.56.0/24"}, []int{80, 443}, nil), TTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +224,7 @@ func TestDelegateRecordsGrantedScope(t *testing.T) {
 	if !ok {
 		t.Fatal("delegated handle has no trusted scope")
 	}
-	if len(sc.Ports) != 2 || sc.Ports[0] != 80 || sc.Ports[1] != 443 || len(sc.Networks) != 1 {
+	if len(sc.Grants[0].Constraints["ports"].Values) != 2 || sc.Grants[0].Constraints["ports"].Values[0] != "443" || sc.Grants[0].Constraints["ports"].Values[1] != "80" || len(sc.Grants[0].Constraints["target"].Values) != 1 {
 		t.Fatalf("recorded scope = %+v", sc)
 	}
 	// The scope is the validated request, never read back from a token: the
@@ -257,11 +248,11 @@ func TestNewestDelegated(t *testing.T) {
 	if _, ok := svc.NewestDelegated(); ok {
 		t.Fatal("a root handle in the store must not be reported as a delegated child")
 	}
-	a, err := svc.Delegate(Request{Parent: auth.Encode(root), Targets: []string{"192.168.56.110"}, Ports: []int64{80}, TTL: time.Minute})
+	a, err := svc.Delegate(Request{Parent: auth.Encode(root), Grants: labpolicy.Grants([]string{"192.168.56.110"}, []int{80}, nil), TTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := svc.Delegate(Request{Parent: auth.Encode(root), Targets: []string{"192.168.56.111"}, Ports: []int64{443}, TTL: 10 * time.Second})
+	b, err := svc.Delegate(Request{Parent: auth.Encode(root), Grants: labpolicy.Grants([]string{"192.168.56.111"}, []int{443}, nil), TTL: 10 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

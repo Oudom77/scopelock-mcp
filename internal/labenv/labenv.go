@@ -12,11 +12,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
@@ -36,13 +36,8 @@ const Audience = "scopelock-lab-gateway"
 
 // DefaultRootScope is the example administrator policy: scan_tcp on
 // 192.168.56.0/24 ports 22/80/443/8080 plus two lab artifacts, for 30 minutes.
-func DefaultRootScope(now time.Time) policy.Scope {
-	return policy.Scope{
-		Networks:  []netip.Prefix{netip.MustParsePrefix("192.168.56.0/24")},
-		Ports:     []uint16{22, 80, 443, 8080},
-		Artifacts: []string{"auth-log-01", "web-access-01"},
-		NotAfter:  now.Add(30 * time.Minute),
-	}
+func DefaultRootScope(now time.Time) policy.ScopeV2 {
+	return labpolicy.ScopeV2(Audience, now.Add(30*time.Minute), []string{"192.168.56.0/24"}, []int{22, 80, 443, 8080}, []string{"auth-log-01", "web-access-01"})
 }
 
 // Options customizes Start.
@@ -177,7 +172,7 @@ func Start(opts Options) (*Env, error) {
 	if e.Pins, err = toolcontract.NewPins(e.BackendURL, tools, now()); err != nil {
 		return fail(err)
 	}
-	if e.RootToken, err = auth.Issue(priv, Audience, DefaultRootScope(now())); err != nil {
+	if e.RootToken, err = auth.Issue(priv, Audience, DefaultRootScope(now()), labpolicy.Profiles()); err != nil {
 		return fail(err)
 	}
 	dir := opts.Dir
@@ -193,7 +188,7 @@ func Start(opts Options) (*Env, error) {
 	}
 
 	// --- gateway: public key only ---
-	if e.Verifier, err = auth.NewVerifier(pub, Audience); err != nil {
+	if e.Verifier, err = auth.NewVerifier(pub, Audience, labpolicy.Profiles()); err != nil {
 		return fail(err)
 	}
 	e.RevocationFile = filepath.Join(dir, "revoked.json")

@@ -241,6 +241,62 @@ def ensure_secrets(scopelock_home: str) -> tuple[str, str]:
     return adapter_secret, host_ui_secret
 
 
+# Test-only wire fixtures. The fake never signs capabilities.
+def make_grant(targets, ports, artifacts):
+    tool = "scan_tcp" if targets else "read_lab_artifact"
+    constraints = {
+        "target": {"primitive": "cidr", "values": targets},
+        "ports": {"primitive": "int_set", "values": sorted(map(str, ports))},
+    } if targets else {"artifact_id": {"primitive": "id_set", "values": artifacts}}
+    return {"tool": {"upstream": "lab", "tool": tool}, "contract": "sha256:" + "0"*64,
+            "profile": "sha256:" + "1"*64, "constraints": constraints}
+
+
+def display(grant):
+    name = grant["tool"]["tool"]
+    return {"op": "lab/" + name, "verb": "Scan TCP ports" if name == "scan_tcp" else "Read lab artifact",
+            "fields": [{"field": k, "primitive": v["primitive"], "display": v["values"]}
+                       for k, v in grant["constraints"].items()]}
+
+
+def scope_digest(scope):
+    wire = json.dumps(scope, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(("scopelock-grant-v2\n" + wire).encode()).hexdigest()
+
+
+def review(prop, scope):
+    old = prop["base_scope"] or {}
+    current = old.get("grants", [])
+    changes = []
+    for field, label in [("audience", "audience"), ("not_after", "expiry"),
+                         ("max_delegation_depth", "delegation depth"), ("context_id", "context")]:
+        if old.get(field) != scope[field]:
+            changes.append({"field": label, "before": str(old.get(field, "")), "after": str(scope[field])})
+    prop.update(proposed_scope=scope, digest=scope_digest(scope), diff={
+        "mode": "diff", "current": list(map(display, current)), "changes": changes,
+        "add": [display(g) for g in scope["grants"] if g not in current],
+    })
+
+
+def can_narrow(prop, scope):
+    prev = prop["proposed_scope"]
+    if not isinstance(scope, dict) or scope.keys() != prev.keys():
+        return False
+    if any(scope[k] != prev[k] for k in prev if k not in ("max_delegation_depth", "not_after", "grants")):
+        return False
+    if not 0 <= scope["max_delegation_depth"] <= prev["max_delegation_depth"]:
+        return False
+    if not time.time() < datetime.fromisoformat(scope["not_after"]).timestamp() <= datetime.fromisoformat(prev["not_after"]).timestamp():
+        return False
+    def subset(g, parent):
+        constraints, allowed = g["constraints"], parent["constraints"]
+        return ({**g, "constraints": allowed} == parent and constraints.keys() == allowed.keys()
+                and all(c["primitive"] == allowed[k]["primitive"] and c["values"]
+                        and set(c["values"]) <= set(allowed[k]["values"]) for k, c in constraints.items()))
+    return (scope["grants"] and all(g in scope["grants"] for g in (prop["base_scope"] or {}).get("grants", []))
+            and all(any(subset(g, parent) for parent in prev["grants"]) for g in scope["grants"]))
+
+
 class ScopeLockState:
     def __init__(self, adapter_secret: str, host_ui_secret: str, audit_path: str | None = None) -> None:
         self.adapter_secret = adapter_secret
@@ -320,7 +376,7 @@ class ScopeLockState:
                 self._emit(
                     "expired",
                     g["context_id"],
-                    f"Mission expired ({describe_scope(g['scope']['targets'], g['scope']['ports'], g['scope']['artifacts'])})",
+                    "Mission expired",
                     session_id=g["owner_session_id"],
                     detail={"grant_id": g["grant_id"]},
                 )
@@ -482,39 +538,20 @@ class ScopeLockState:
                 return g
         return None
 
-    def _allowed_summary_for_session(self, session_id: str) -> dict[str, Any]:
-        grants = self._active_grants_for_session(session_id)
-        targets: list[str] = []
-        ports: list[int] = []
-        artifacts: list[str] = []
-        for g in grants:
-            for t in g["scope"]["targets"]:
-                if t not in targets:
-                    targets.append(t)
-            for p in g["scope"]["ports"]:
-                if p not in ports:
-                    ports.append(p)
-            for a in g["scope"]["artifacts"]:
-                if a not in artifacts:
-                    artifacts.append(a)
-        return {"targets": sorted(targets), "ports": sorted(ports), "artifacts": sorted(artifacts)}
+    def _allowed_summary_for_session(self, session_id: str) -> list[dict[str, Any]]:
+        return [display(g) for cap in self._active_grants_for_session(session_id) for g in cap["scope"]["grants"]]
 
-    def _grant_covers_call(self, grant: dict[str, Any], tool: str, req_targets: list[str], req_ports: list[int], req_artifacts: list[str]) -> bool:
-        sc = grant["scope"]
-        if tool == "scan_tcp":
-            if not req_targets or not req_ports:
-                return False
-            for t in req_targets:
-                if not target_covered(sc["targets"], t):
-                    return False
-            for p in req_ports:
-                if p not in sc["ports"]:
-                    return False
-            return True
-        if tool == "read_lab_artifact":
-            if not req_artifacts:
-                return False
-            return all(a in sc["artifacts"] for a in req_artifacts)
+    def _grant_covers_call(self, grant, tool, req_targets, req_ports, req_artifacts):
+        for g in grant["scope"]["grants"]:
+            if g["tool"]["tool"] != tool:
+                continue
+            c = g["constraints"]
+            if tool == "scan_tcp":
+                if (all(target_covered(c["target"]["values"], t) for t in req_targets)
+                        and set(map(str, req_ports)) <= set(c["ports"]["values"])):
+                    return True
+            elif set(req_artifacts) <= set(c["artifact_id"]["values"]):
+                return True
         return False
 
     def _extract_call_requirements(self, tool: str, args: dict[str, Any]) -> tuple[list[str], list[int], list[str], str | None]:
@@ -611,13 +648,12 @@ class ScopeLockState:
             "expires_at_ts": parent_grant["expires_at_ts"],
             "status": "active",
             "scope": {
-                "targets": list(req_targets),
-                "ports": list(req_ports),
-                "artifacts": list(req_artifacts),
+                "version": 2, "audience": CEILING["audience"],
+                "grants": [make_grant(req_targets, req_ports, req_artifacts)],
                 "not_after": parent_grant["expires_at"],
                 "context_id": child_sess["context_id"],
                 "allowed_role": "worker",
-                "max_delegation_depth": max(0, parent_grant["scope"].get("max_delegation_depth", 1) - 1),
+                "max_delegation_depth": parent_grant["scope"]["max_delegation_depth"],
             },
             "created_at": utc_iso(now),
         }
@@ -647,6 +683,8 @@ class ScopeLockState:
             "session_title": p["session_title"],
             "tool": p["tool"],
             "diff": p["diff"],
+            "digest": p["digest"],
+            "base_scope": p["base_scope"],
             "proposed_scope": p["proposed_scope"],
             "approved_scope": p.get("approved_scope"),
             "created_at": p["created_at"],
@@ -673,15 +711,8 @@ class ScopeLockState:
             "remaining_seconds": rem,
             "status": g["status"],
             "revoked_reason": g.get("revoked_reason", ""),
-            "scope": {
-                "networks": g["scope"]["targets"],
-                "targets": g["scope"]["targets"],
-                "ports": g["scope"]["ports"],
-                "artifacts": g["scope"]["artifacts"],
-                "not_after": g["expires_at"],
-                "context_id": g["context_id"],
-                "allowed_role": g["scope"].get("allowed_role", ""),
-            },
+            "scope": g["scope"],
+            "display": list(map(display, g["scope"]["grants"])),
         }
 
     def handle_call(
@@ -702,7 +733,7 @@ class ScopeLockState:
                     "status": "denied",
                     "reason": sess["status"],
                     "message": f"Session is {sess['status']}.",
-                    "allowed": {"targets": [], "ports": [], "artifacts": []},
+                    "allowed": [],
                 }
             ctx = self.contexts[sess["context_id"]]
             if ctx.get("revoked"):
@@ -717,7 +748,7 @@ class ScopeLockState:
                     "status": "denied",
                     "reason": "revoked",
                     "message": "Authorization has been revoked.",
-                    "allowed": {"targets": [], "ports": [], "artifacts": []},
+                    "allowed": [],
                 }
             if ctx["paused"]:
                 self._emit(
@@ -800,28 +831,10 @@ class ScopeLockState:
 
             if prop is None:
                 root_grant = self._active_root_grant(sess["context_id"])
-                if root_grant:
-                    kind = "expand"
-                    cur_t = list(root_grant["scope"]["targets"])
-                    cur_p = list(root_grant["scope"]["ports"])
-                    cur_a = list(root_grant["scope"]["artifacts"])
-                else:
-                    kind = "mission"
-                    cur_t, cur_p, cur_a = [], [], []
-
-                add_t = [t for t in req_targets if not target_covered(cur_t, t)]
-                add_p = [p for p in req_ports if p not in cur_p]
-                add_a = [a for a in req_artifacts if a not in cur_a]
-
-                merged_t = sorted(set(cur_t + req_targets))
-                merged_p = sorted(set(cur_p + req_ports))
-                merged_a = sorted(set(cur_a + req_artifacts))
-                ops: list[str] = []
-                if merged_t and merged_p:
-                    ops.append("scan_tcp")
-                if merged_a:
-                    ops.append("read_lab_artifact")
-
+                kind = "expand" if root_grant else "mission"
+                base = root_grant["scope"] if root_grant else None
+                grants = list(base["grants"]) if base else []
+                grants.append(make_grant(req_targets, req_ports, req_artifacts))
                 default_ttl = 1800
                 pid = "prop_" + secrets.token_hex(8)
                 now = time.time()
@@ -843,23 +856,14 @@ class ScopeLockState:
                     "args": args,
                     "summary": summary,
                     "task_summary": (intent or summary)[:500],
-                    "diff": {
-                        "add": {"targets": add_t, "ports": add_p, "artifacts": add_a},
-                        "current": {"targets": cur_t, "ports": cur_p, "artifacts": cur_a},
-                    },
-                    "proposed_scope": {
-                        "operations": ops,
-                        "targets": merged_t,
-                        "ports": merged_p,
-                        "artifact_ids": merged_a,
-                        "ttl_seconds": default_ttl,
-                        "allow_delegation": True,
-                        "max_delegation_depth": 2,
-                    },
+                    "base_scope": base,
                     "created_at": utc_iso(now),
                     "expires_at": utc_iso(now + 180),
                     "expires_at_ts": now + 180,
                 }
+                review(prop, {"version": 2, "audience": CEILING["audience"], "context_id": sess["context_id"],
+                              "grants": grants, "not_after": utc_iso(int(now + default_ttl)),
+                              "max_delegation_depth": base["max_delegation_depth"] if base else 2})
                 self.proposals[pid] = prop
                 self._emit(
                     "pending",
@@ -894,6 +898,7 @@ class ScopeLockState:
                     "proposal_id": prop["proposal_id"],
                     "summary": prop["summary"],
                     "diff": prop["diff"],
+                    "digest": prop["digest"],
                 }
 
             if prop["status"] in ("approved", "consumed"):
@@ -906,7 +911,7 @@ class ScopeLockState:
                         return {"status": "ok", "result": result}
                 if sess["role"] == "worker" and sess["parent_session_id"]:
                     for pg in self._active_grants_for_session(sess["parent_session_id"]):
-                        if self._grant_covers_call(pg, tool, req_targets, req_ports, req_artifacts):
+                        if pg["delegation_depth"] < pg["scope"]["max_delegation_depth"] and self._grant_covers_call(pg, tool, req_targets, req_ports, req_artifacts):
                             child_g = self._issue_child_attenuation_locked(sess, pg, req_targets, req_ports, req_artifacts)
                             result = self._execute_tool_locked(sess, child_g, tool, args)
                             return {"status": "ok", "result": result}
@@ -955,6 +960,14 @@ class ScopeLockState:
             now = time.time()
             reason = str(body.get("reason", "")).strip()
 
+            if body.get("digest") != prop["digest"] or prop["digest"] != scope_digest(prop["proposed_scope"]):
+                return None, (400, "INVALID_DECISION", "Digest mismatch")
+            if "edited_scope" in body:
+                if approve or not can_narrow(prop, body["edited_scope"]):
+                    return None, (400, "INVALID_DECISION", "Invalid edit")
+                review(prop, body["edited_scope"])
+                prop["edited"] = True
+                return self._proposal_view_locked(prop), None
             if not approve:
                 prop["status"] = "denied"
                 prop["decided_at"] = utc_iso(now)
@@ -969,48 +982,12 @@ class ScopeLockState:
                 self.cond.notify_all()
                 return self._proposal_view_locked(prop), None
 
-            # Approve (with optional edited scope)
-            use_edited = bool(body.get("use_edited_scope", False))
-            if use_edited:
-                raw_targets = body.get("targets") if body.get("targets") is not None else prop["proposed_scope"]["targets"]
-                raw_ports = body.get("ports") if body.get("ports") is not None else prop["proposed_scope"]["ports"]
-                raw_arts = body.get("artifact_ids") if body.get("artifact_ids") is not None else prop["proposed_scope"]["artifact_ids"]
-                ttl_s = int(body.get("ttl_seconds") or prop["proposed_scope"]["ttl_seconds"])
-                try:
-                    targets = sorted({normalize_target(str(t)) for t in raw_targets if str(t).strip()})
-                except ValueError as exc:
-                    return None, (400, "INVALID_DECISION", f"invalid target: {exc}")
-                ports = sorted({int(p) for p in raw_ports})
-                artifacts = sorted({str(a).strip() for a in raw_arts if str(a).strip()})
-            else:
-                targets = list(prop["proposed_scope"]["targets"])
-                ports = list(prop["proposed_scope"]["ports"])
-                artifacts = list(prop["proposed_scope"]["artifact_ids"])
-                ttl_s = int(body.get("ttl_seconds") or prop["proposed_scope"]["ttl_seconds"])
-
-            ceil_err = validate_against_ceiling(targets, ports, artifacts, ttl_s)
-            if ceil_err:
-                return None, (403, "APPROVAL_CEILING_EXCEEDED", ceil_err)
-
-            if not ((targets and ports) or artifacts):
-                return None, (400, "INVALID_DECISION", "approved scope must grant at least one target+port or artifact")
-
-            ops: list[str] = []
-            if targets and ports:
-                ops.append("scan_tcp")
-            if artifacts:
-                ops.append("read_lab_artifact")
-
-            approved_scope = {
-                "operations": ops,
-                "targets": targets,
-                "ports": ports,
-                "artifact_ids": artifacts,
-                "ttl_seconds": ttl_s,
-                "allow_delegation": bool(body.get("allow_delegation", True)),
-                "max_delegation_depth": int(body.get("max_delegation_depth", 2)),
-            }
-
+            approved_scope = prop["proposed_scope"]
+            use_edited = prop.get("edited", False)
+            exp_iso = approved_scope["not_after"]
+            exp_ts = datetime.fromisoformat(exp_iso).timestamp()
+            if exp_ts <= now:
+                return None, (400, "INVALID_DECISION", "Expired scope")
             ctx = self.contexts[prop["context_id"]]
             root_sid = ctx["root_session"]
 
@@ -1020,8 +997,6 @@ class ScopeLockState:
                     old_g["status"] = "revoked"
                     old_g["revoked_reason"] = "superseded"
 
-            exp_ts = now + ttl_s
-            exp_iso = utc_iso(exp_ts)
             cap_id = "cap_" + secrets.token_hex(8)
             gid = "grant_" + secrets.token_hex(8)
             new_grant = {
@@ -1036,15 +1011,7 @@ class ScopeLockState:
                 "expires_at": exp_iso,
                 "expires_at_ts": exp_ts,
                 "status": "active",
-                "scope": {
-                    "targets": targets,
-                    "ports": ports,
-                    "artifacts": artifacts,
-                    "not_after": exp_iso,
-                    "context_id": prop["context_id"],
-                    "allowed_role": "orchestrator",
-                    "max_delegation_depth": approved_scope["max_delegation_depth"],
-                },
+                "scope": approved_scope,
                 "created_at": utc_iso(now),
             }
             self.grants[gid] = new_grant
@@ -1060,7 +1027,7 @@ class ScopeLockState:
             self._emit(
                 "approved",
                 prop["context_id"],
-                f"{verb}: {describe_scope(targets, ports, artifacts, ttl_s)}",
+                f"{verb}: {describe_call(prop['tool'], prop['args'])}",
                 session_id=prop["session_id"],
                 detail={
                     "proposal_id": pid,

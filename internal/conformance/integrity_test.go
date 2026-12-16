@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/testcap"
 )
 
 // Small enough to exhaustively probe every resource in the issuer ceiling.
@@ -40,21 +43,21 @@ func (r resources) probes() []policy.Request {
 		}
 		for ip := n.Masked().Addr(); n.Contains(ip); ip = ip.Next() {
 			for _, port := range r.Ports {
-				requests = append(requests, policy.ScanRequest(ip, []uint16{port}, epoch))
+				requests = append(requests, testcap.Request(policy.OpScanTCP, map[string]any{"target": ip.String(), "ports": []uint16{port}}, epoch))
 			}
 		}
 	}
 	for _, id := range r.Artifacts {
-		requests = append(requests, policy.ArtifactRequest(id, epoch))
+		requests = append(requests, testcap.Request(policy.OpReadLabArtifact, map[string]string{"artifact_id": id}, epoch))
 	}
 	return requests
 }
 
 func tuple(req policy.Request) string {
-	if req.Operation == policy.OpScanTCP {
-		return fmt.Sprintf("%s(%s)", req.Operation, netip.AddrPortFrom(req.Target.Addr(), req.Ports[0]))
+	if req.Tool.Tool == policy.OpScanTCP {
+		return fmt.Sprintf("%s(%s)", req.Tool.Tool, netip.AddrPortFrom(netip.MustParseAddr(req.Args.Constrained["target"].Canonical), uint16(req.Args.Constrained["ports"].Ints[0])))
 	}
-	return fmt.Sprintf("%s(%s)", req.Operation, req.Artifact)
+	return fmt.Sprintf("%s(%s)", req.Tool.Tool, req.Args.Constrained["artifact_id"].Canonical)
 }
 
 func (r resources) tuples() []string {
@@ -77,9 +80,11 @@ func (l *lab) authority(t *testing.T, g broker.GrantView) authority {
 	check(t, err)
 	token, _, err := l.br.ResolveForCaller(owner, g.GrantID)
 	check(t, err)
-	ceiling, err := reviewCeilingScope()
-	check(t, err)
-	candidates := resources{ceiling.Networks, ceiling.Ports, ceiling.Artifacts}
+	c := reviewCeiling()
+	candidates := resources{Ports: []uint16{80, 443}, Artifacts: c.Artifacts}
+	for _, v := range c.Networks {
+		candidates.Targets = append(candidates.Targets, netip.MustParsePrefix(v))
+	}
 	var a authority
 	var witness policy.Request
 	verify := func(token []byte, req policy.Request) error {
@@ -112,8 +117,7 @@ func (l *lab) authority(t *testing.T, g broker.GrantView) authority {
 	witness.Now, witness.CallerRole = l.now, policy.RoleWorker
 	a.depth = g.DelegationDepth
 	for a.depth < auth.MaxBlocks-1 {
-		token, err = auth.Attenuate(token, ceiling)
-		check(t, err)
+		token = testcap.Append(t, token, g.Scope, 0)
 		err = verify(token, witness)
 		if auth.KindOf(err) == auth.KindScope {
 			break
@@ -127,46 +131,66 @@ func (l *lab) authority(t *testing.T, g broker.GrantView) authority {
 	return a
 }
 
-func reviewCeilingScope() (policy.Scope, error) {
-	c := reviewCeiling()
-	all := approval.CanonicalScope{
-		Targets: c.Networks, Ports: c.Ports, ArtifactIDs: c.Artifacts,
-		AllowDelegation: true, MaxDelegationDepth: 7,
+func shownTuples(t *testing.T, views []approval.GrantView) []string {
+	var result []string
+	for _, v := range views {
+		var r resources
+		for _, f := range v.Fields {
+			switch f.Primitive {
+			case "cidr":
+				for _, n := range f.Display {
+					r.Targets = append(r.Targets, netip.MustParsePrefix(n))
+				}
+			case "int_set":
+				for _, n := range f.Display {
+					port, err := strconv.ParseUint(n, 10, 16)
+					check(t, err)
+					r.Ports = append(r.Ports, uint16(port))
+				}
+			case "id_set":
+				r.Artifacts = f.Display
+			default:
+				t.Fatal("unknown display", f)
+			}
+		}
+		result = append(result, r.tuples()...)
 	}
-	return all.ToPolicyScope("", "", epoch.Add(time.Hour))
+	slices.Sort(result)
+	return slices.Compact(result)
 }
 
-func compareReview(t *testing.T, before, after authority, card approval.CanonicalScope, raw json.RawMessage) outcome {
-	diff := decode[struct{ Current, Add resources }](t, raw)
-	if !slices.Equal(diff.Current.tuples(), before.tuples) {
-		t.Fatal("current panel differs from prior grant")
+func compareReview(t *testing.T, before, after authority, card policy.ScopeV2, raw json.RawMessage, request call) outcome {
+	diff := decode[approval.Card](t, raw)
+	if diff.Mode != "diff" || !slices.Equal(shownTuples(t, diff.Current), before.tuples) {
+		t.Fatal("incorrect current panel")
 	}
-	edit, err := card.ToPolicyScope("", "", after.expiry)
+	if !card.NotAfter.Equal(after.expiry) || !before.expiry.Equal(after.expiry) || *card.MaxDelegationDepth != after.depth {
+		t.Fatal("unexpected deadline or depth")
+	}
+	req, err := policy.Extract(labpolicy.Profiles(), policy.ToolKey{Upstream: "lab", Tool: request.Tool}, request.Args, epoch)
 	check(t, err)
-	fields := resources{edit.Networks, edit.Ports, edit.Artifacts}
-	if !slices.Equal(fields.tuples(), after.tuples) {
-		t.Fatal("editable fields differ from replacement")
+	expected := slices.Clone(before.tuples)
+	if !slices.Contains(expected, tuple(req)) {
+		expected = append(expected, tuple(req))
 	}
-	if !after.expiry.Equal(epoch.Add(time.Duration(card.TTLSeconds)*time.Second)) || after.depth != card.MaxDelegationDepth {
-		t.Fatal("proposal metadata differs from replacement")
+	slices.Sort(expected)
+	if !slices.Equal(expected, after.tuples) {
+		t.Fatalf("authorized %v, reviewed %v", after.tuples, expected)
 	}
-	if !before.expiry.Equal(after.expiry) {
-		t.Fatal("unexpected expiry change")
-	}
-	var added []string
-	for _, v := range before.tuples {
-		if !slices.Contains(after.tuples, v) {
-			t.Fatalf("lost %s", v)
+	if after.depth != before.depth {
+		if len(diff.Add) != 0 || len(diff.Changes) != 1 || diff.Changes[0] != (approval.Change{Field: "delegation depth", Before: strconv.Itoa(before.depth), After: strconv.Itoa(after.depth)}) {
+			t.Fatalf("undisclosed depth: %+v", diff)
 		}
+		return outcome{"deny", "undisclosed delegation increase"}
 	}
-	for _, v := range after.tuples {
-		if !slices.Contains(before.tuples, v) {
-			added = append(added, v)
+	if len(diff.Changes) != 0 || !slices.Equal(shownTuples(t, diff.Add), []string{tuple(req)}) {
+		t.Fatalf("incomplete addition: %+v", diff)
+	}
+	if request.Tool == policy.OpScanTCP {
+		if len(before.tuples) > 1 {
+			return outcome{"deny", "unreviewed port on other hosts"}
 		}
+		return outcome{"deny", "unreviewed host-port pairs"}
 	}
-	shown := diff.Add.tuples()
-	if slices.Equal(added, shown) && before.depth == after.depth {
-		return outcome{"allow", "complete diff"}
-	}
-	return outcome{"allow", fmt.Sprintf("added %v, diff.add targets %v ports %v artifacts %v, depth %d -> %d", added, diff.Add.Targets, diff.Add.Ports, diff.Add.Artifacts, before.depth, after.depth)}
+	return outcome{"allow", "complete diff"}
 }

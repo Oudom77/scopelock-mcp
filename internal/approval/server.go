@@ -586,7 +586,7 @@ type OperatorMissionView struct {
 	Active           bool           `json:"active"`
 	CapabilityID     string         `json:"capability_id,omitempty"`
 	ContextID        string         `json:"context_id,omitempty"`
-	Scope            CanonicalScope `json:"scope,omitempty"`
+	Scope            policy.ScopeV2 `json:"scope,omitempty"`
 	RemainingSeconds int            `json:"remaining_seconds,omitempty"`
 }
 
@@ -698,16 +698,8 @@ func (s *HTTPServer) handleOperatorMission(w http.ResponseWriter, r *http.Reques
 }
 
 type decideRequest struct {
-	ProposalID         string   `json:"proposal_id"`
-	Approve            bool     `json:"approve"`
-	Reason             string   `json:"reason,omitempty"`
-	UseEditedScope     bool     `json:"use_edited_scope,omitempty"`
-	Targets            []string `json:"targets,omitempty"`
-	Ports              []int    `json:"ports,omitempty"`
-	ArtifactIDs        []string `json:"artifact_ids,omitempty"`
-	TTLSeconds         int      `json:"ttl_seconds,omitempty"`
-	AllowDelegation    *bool    `json:"allow_delegation,omitempty"`
-	MaxDelegationDepth *int     `json:"max_delegation_depth,omitempty"`
+	ProposalID string `json:"proposal_id"`
+	DecisionInput
 }
 
 func (s *HTTPServer) handleOperatorDecide(w http.ResponseWriter, r *http.Request) {
@@ -727,7 +719,7 @@ func (s *HTTPServer) handleOperatorDecide(w http.ResponseWriter, r *http.Request
 	}
 
 	if s.isHostUI(r) {
-		params := map[string]any{"approve": req.Approve, "use_edited_scope": req.UseEditedScope}
+		params := map[string]any{"approve": req.Approve, "use_edited_scope": req.EditedScope != nil}
 		if p, ok := s.svc.Get(req.ProposalID); ok {
 			params["proposal_id"] = p.ID
 		}
@@ -735,17 +727,7 @@ func (s *HTTPServer) handleOperatorDecide(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	prop, err := s.svc.Decide(req.ProposalID, DecisionInput{
-		Approve:            req.Approve,
-		Reason:             req.Reason,
-		UseEditedScope:     req.UseEditedScope,
-		Targets:            req.Targets,
-		Ports:              req.Ports,
-		ArtifactIDs:        req.ArtifactIDs,
-		TTLSeconds:         req.TTLSeconds,
-		AllowDelegation:    req.AllowDelegation,
-		MaxDelegationDepth: req.MaxDelegationDepth,
-	})
+	prop, err := s.svc.Decide(req.ProposalID, req.DecisionInput)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrNotFound):
@@ -1155,23 +1137,14 @@ async function activatePreset(label, targets, ports, artifacts, ttl, btn) {
 async function decide(id, approve, btn) {
   if (busy) return;
   const card = document.getElementById('card-' + id);
-  const payload = { proposal_id: id, approve: approve };
-  if (approve && card) {
+  if (!card) return;
+  const payload = { proposal_id: id, approve, digest: card.dataset.digest, reason:card.querySelector('[name=reason]').value.trim() };
+  if (approve && card.editor && card.editor.value !== card.editor.defaultValue) {
     try {
-      payload.use_edited_scope = true;
-      payload.targets = parseCSV(card.querySelector('[name=targets]').value);
-      payload.ports = parsePortsStrict(card.querySelector('[name=ports]').value);
-      payload.artifact_ids = parseCSV(card.querySelector('[name=artifacts]').value);
-      payload.ttl_seconds = Number(card.querySelector('[name=ttl]').value || 0);
-      payload.allow_delegation = card.querySelector('[name=allow_delegation]').checked;
-      payload.max_delegation_depth = payload.allow_delegation ? Number(card.querySelector('[name=max_depth]').value || 1) : 0;
-      payload.reason = card.querySelector('[name=reason]').value.trim();
-    } catch (err) {
-      flash(err.message, true);
-      return;
-    }
-  } else if (card) {
-    payload.reason = card.querySelector('[name=reason]').value.trim() || 'denied by operator';
+      payload.edited_scope = JSON.parse(card.editor.value);
+      if (!payload.edited_scope) throw new Error('Missing edited scope');
+      payload.approve = false;
+    } catch (err) { flash(err.message,true);return; }
   }
   busy = true;
   if (btn) btn.disabled = true;
@@ -1186,7 +1159,8 @@ async function decide(id, approve, btn) {
       flash('Decision failed: ' + (data.error || res.statusText), true);
       return;
     }
-    flash(approve ? ('Approved & signed Biscuit ' + (data.capability_id || '') + ' (now your active mission)') : ('Denied proposal ' + id), false);
+    flash(data.status === 'pending' ? 'Review the updated scope and digest before approving.' : approve ? ('Approved & signed Biscuit ' + (data.capability_id || '') + ' (now your active mission)') : ('Denied proposal ' + id), false);
+    card.remove();
     renderedPending.delete(id);
     await refresh();
   } finally {
@@ -1218,6 +1192,13 @@ async function revokeGrant(capId, ctxId, btn) {
   }
 }
 
+function describeGrant(g) {
+  return g.verb+' ('+g.op+') '+g.fields.map(f=>f.field+' ('+f.primitive+') '+JSON.stringify(f.display)).join(' · ');
+}
+function reviewLines(d) {
+  if (d.mode==='full') return ['Approve the complete scope',d.full];
+  return [...d.current.map(g=>'Current · '+describeGrant(g)),...d.add.map(g=>'+ '+describeGrant(g)),...d.changes.map(c=>c.field+' '+(c.before?c.before+' → ':'')+c.after)];
+}
 function buildPendingCard(p) {
   const s = p.proposed_scope || {};
   const div = document.createElement('div');
@@ -1238,27 +1219,20 @@ function buildPendingCard(p) {
     '</div>' +
     '<p class="summary">' + esc(p.task_summary) + '</p>' +
     (badges ? '<div class="badges">' + badges + '</div>' : '') +
-    '<div class="grid">' +
-      '<div><label>Targets / CIDRs (editable)</label><input type="text" name="targets" value="' + esc((s.targets || []).join(', ')) + '"></div>' +
-      '<div><label>TCP Ports (editable)</label><input type="text" name="ports" value="' + esc((s.ports || []).join(', ')) + '"></div>' +
-      '<div><label>Lab Artifacts (editable)</label><input type="text" name="artifacts" value="' + esc((s.artifact_ids || []).join(', ')) + '"></div>' +
-      '<div><label>Grant TTL (seconds)</label><input type="number" name="ttl" min="10" max="' + esc(maxTTLSec) + '" value="' + esc(s.ttl_seconds || 600) + '"></div>' +
-      '<div><label>Max Delegation Depth</label><input type="number" name="max_depth" min="0" max="3" value="' + esc(s.max_delegation_depth ?? 1) + '"' + (s.allow_delegation ? '' : ' disabled') + '></div>' +
-      '<div class="checkrow"><input type="checkbox" name="allow_delegation" ' + (s.allow_delegation ? 'checked' : '') + '> <span>Allow subagent delegation (required for investigator)</span></div>' +
-    '</div>' +
+    '<strong>Scope digest ' + esc(p.digest.slice(0,19)) + '</strong>' +
+    reviewLines(p.diff).map(line=>'<p style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(line)+'</p>').join('') +
+    (p.diff.mode==='full' ? '' : '<details><summary>Edit scope and request a new review</summary><textarea rows="12" style="width:100%">'+esc(JSON.stringify(s,null,2))+'</textarea></details>') +
     '<div style="margin-bottom:12px"><label>Operator note / reason (optional)</label><input type="text" name="reason" placeholder="Optional note or denial reason"></div>' +
     '<div class="actions">' +
       '<button class="btn-approve" data-action="approve" data-id="' + esc(p.proposal_id) + '">Approve &amp; Sign Biscuit</button>' +
       '<button class="btn-deny" data-action="deny" data-id="' + esc(p.proposal_id) + '">Deny Request</button>' +
     '</div>';
 
-  const chk = div.querySelector('[name=allow_delegation]');
-  const depthInput = div.querySelector('[name=max_depth]');
-  chk.addEventListener('change', () => {
-    depthInput.disabled = !chk.checked;
-    if (!chk.checked) depthInput.value = '0';
-    else if (Number(depthInput.value) <= 0) depthInput.value = '1';
-  });
+  div.dataset.digest=p.digest;
+  div.editor=div.querySelector('textarea');
+  if (div.editor) div.editor.oninput=()=>{
+    div.querySelector('[data-action=approve]').textContent=div.editor.value===div.editor.defaultValue?'Approve & Sign Biscuit':'Review updated scope';
+  };
   return div;
 }
 
@@ -1351,9 +1325,7 @@ async function refresh() {
         const sc = am.scope || {};
         ms.innerHTML =
           '<span class="status st-approved" style="margin-right:8px">ACTIVE MISSION</span>' +
-          '<code>targets=' + esc((sc.targets || []).join(',')) +
-          ' ports=[' + esc((sc.ports || []).join(',')) + ']' +
-          (sc.artifact_ids && sc.artifact_ids.length ? ' artifacts=' + esc(sc.artifact_ids.join(',')) : '') +
+          '<code>'+esc(JSON.stringify(sc.grants))+
           '</code> &bull; Biscuit <code>' + esc(am.capability_id) + '</code> &bull; expires in <strong>' + esc(formatMMSS(am.remaining_seconds)) + '</strong> ' +
           '<button class="btn-revoke" style="margin-left:10px" data-action="revoke" data-cap="' + esc(am.capability_id) + '" data-ctx="' + esc(am.context_id) + '">Revoke Mission</button>';
       } else {
@@ -1386,6 +1358,8 @@ async function refresh() {
       const emptyEl = pList.querySelector('.empty');
       if (emptyEl) emptyEl.remove();
       for (const p of pending) {
+        const prior = document.getElementById('card-' + p.proposal_id);
+        if (prior && prior.dataset.digest !== p.digest) { prior.remove();renderedPending.delete(p.proposal_id); }
         if (!renderedPending.has(p.proposal_id)) {
           const card = buildPendingCard(p);
           pList.prepend(card);
@@ -1438,11 +1412,7 @@ async function refresh() {
       } else {
         tbody.innerHTML = history.map(p => {
           const sc = p.approved_scope || p.proposed_scope || {};
-          const scopeText =
-            (sc.targets && sc.targets.length ? 'targets=' + sc.targets.join(',') + ' ' : '') +
-            (sc.ports && sc.ports.length ? 'ports=[' + sc.ports.join(',') + '] ' : '') +
-            (sc.artifact_ids && sc.artifact_ids.length ? 'artifacts=' + sc.artifact_ids.join(',') + ' ' : '') +
-            'ttl=' + (sc.ttl_seconds || 0) + 's';
+          const scopeText = reviewLines(p.diff).join(" · ");
           let stClass = 'st-expired', stLabel = p.status;
           if (p.revoked) { stClass = 'st-revoked'; stLabel = 'revoked'; }
           else if (p.status === 'denied') { stClass = 'st-denied'; stLabel = 'denied'; }

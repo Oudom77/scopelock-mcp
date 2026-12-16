@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/adapter"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
@@ -94,7 +95,7 @@ func run(listen, upstream, pubFile, pinsFile, capFile, revFile, sessFile, approv
 	if err != nil {
 		return fmt.Errorf("issuer public key: %w", err)
 	}
-	verifier, err := auth.NewVerifier(pub, audience)
+	verifier, err := auth.NewVerifier(pub, audience, labpolicy.Profiles())
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -83,7 +82,7 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 	var pending *proposalView
 	var reason, summary string
 	resp := s.gateway.HostCall(r.Context(), r.Header.Get(firewall.HeaderSessionToken), in.Tool, in.Args, func(req policy.Request) firewall.Selection {
-		summary = display(narrow(req)).summary()
+		summary = s.display(narrow(req)).summary()
 		var grantID string
 		grantID, pending, reason = s.selectGrant(r.Context(), caller, req, in)
 		if reason != "" {
@@ -104,7 +103,7 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 		fail(w, 400, "invalid_call", "Unknown protected tool or invalid tool arguments.")
 		return
 	case audit.ApprovalPending:
-		respond(w, 200, object{"status": "needs_approval", "proposal_id": pending.ID, "kind": pending.Kind, "summary": pending.Summary, "diff": pending.Diff})
+		respond(w, 200, object{"status": "needs_approval", "proposal_id": pending.ID, "kind": pending.Kind, "summary": pending.Summary, "diff": pending.Diff, "digest": pending.Digest})
 		return
 	case audit.CapabilityRevoked:
 		reason = "revoked"
@@ -119,7 +118,7 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 			reason = strings.ToLower(resp.Category)
 		}
 	}
-	allowed := display(policy.Scope{})
+	allowed := s.display(policy.ScopeV2{})
 	if _, err := s.broker.Sessions.Authenticate(r.Header.Get(firewall.HeaderSessionToken)); err == nil {
 		allowed = s.allowed(caller)
 	} else {
@@ -164,7 +163,7 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 	p := s.open[key]
 	if in.ProposalID != "" {
 		p = s.proposals[in.ProposalID]
-		if p == nil || p.key != key || !slices.Equal(p.ports, req.Ports) {
+		if p == nil || p.key != key {
 			s.mu.Unlock()
 			return "", nil, "invalid_proposal"
 		}
@@ -245,7 +244,7 @@ func (s *server) covered(tree *mission, caller session.Session, req policy.Reque
 		return false
 	}
 	sc := tree.current.Scope
-	if !delta(sc, req).empty() {
+	if !req.Grant().CoveredBy(sc.Grants) {
 		return false
 	}
 	chain, err := s.broker.Sessions.SessionChain(caller.ID)
@@ -263,7 +262,7 @@ func (s *server) grantLocked(tree *mission, caller session.Session, req policy.R
 		if g.OwnerSessionID != caller.ID || g.RootCapabilityID != tree.current.CapabilityID || !s.broker.Now().Before(g.ExpiresAt) {
 			continue
 		}
-		if delta(g.Scope, req).empty() && slices.Equal(g.Scope.Ports, req.Ports) {
+		if len(g.Scope.Grants) == 1 && req.Grant().SubsetOf(g.Scope.Grants[0]) && g.Scope.Grants[0].SubsetOf(req.Grant()) {
 			return g.GrantID, ""
 		}
 	}
@@ -280,7 +279,7 @@ func (s *server) grantLocked(tree *mission, caller session.Session, req policy.R
 		return "", grantError(err)
 	}
 	tree.grants = append(tree.grants, out.Grant)
-	s.events.add(tree.id, caller.ID, "delegated", "Helper allowed to "+display(out.Grant.Scope).summary()+".", object{"grant_id": out.Grant.GrantID})
+	s.events.add(tree.id, caller.ID, "delegated", "Helper allowed to "+s.display(out.Grant.Scope).summary()+".", object{"grant_id": out.Grant.GrantID})
 	return out.Grant.GrantID, ""
 }
 
@@ -289,17 +288,12 @@ func (s *server) grantLocked(tree *mission, caller session.Session, req policy.R
 func (s *server) allowed(caller session.Session) scope {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := display(policy.Scope{})
+	out := s.display(policy.ScopeV2{})
 	for _, g := range s.contexts[caller.ContextID].grants {
 		if g.OwnerSessionID != caller.ID || s.grantStatus(g) != "active" {
 			continue
 		}
-		own := display(g.Scope)
-		out.Artifacts = append(out.Artifacts, own.Artifacts...)
-		if len(out.Targets) == 0 || slices.Equal(own.Targets, out.Targets) {
-			out.Targets = own.Targets
-			out.Ports = append(out.Ports, own.Ports...)
-		}
+		out = append(out, s.display(g.Scope)...)
 	}
 	return out
 }

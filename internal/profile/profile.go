@@ -572,6 +572,8 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 	// that could hide extra properties from static binding checks.
 	forbiddenSchemaKeywords := []string{
 		"$ref",
+		"$dynamicRef",
+		"$recursiveRef",
 		"oneOf",
 		"anyOf",
 		"allOf",

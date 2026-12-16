@@ -73,7 +73,7 @@ func LiveLabTools(t *testing.T) map[string]*mcp.Tool {
 	t.Helper()
 	const secret = "0123456789abcdef0123456789abcdef"
 	mock := mocktool.New()
-	srv := httptest.NewServer(mock.MCPHandler(secret))
+	srv := httptest.NewTestServer(t, mock.MCPHandler(secret))
 	defer srv.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -83,7 +83,7 @@ func LiveLabTools(t *testing.T) map[string]*mcp.Tool {
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: srv.URL,
 		HTTPClient: &http.Client{
-			Transport: bearerRT{token: secret, next: http.DefaultTransport},
+			Transport: bearerRT{token: secret, next: srv.Client().Transport},
 		},
 	}, nil)
 	if err != nil {

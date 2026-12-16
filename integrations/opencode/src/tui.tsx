@@ -3,6 +3,7 @@ import { createMemo, createSignal } from "solid-js"
 import {
   decideProposal,
   fetchAdapterState,
+  fetchProposal,
   fetchEventHistory,
   pauseContext,
   resumeContext,
@@ -107,6 +108,11 @@ export default Plugin.define({
         () => (
           <MissionCard
             proposal={proposal}
+            load={async () => {
+              const res = await fetchProposal(cfg, proposal.proposal_id)
+              if (!res.data) throw new Error(res.error || "Cannot verify pending card")
+              return { ...proposal, ...res.data }
+            }}
             theme={ctx.theme}
             keymap={ctx.keymap}
             onDecisionStart={() => {
@@ -117,6 +123,10 @@ export default Plugin.define({
               if (!res.ok) {
                 decided = false
                 return res.error || "Decision failed"
+              }
+              if (res.data?.status === "pending") {
+                decided = false
+                return { ...proposal, ...res.data }
               }
               decided = true
               activeDialogKind = "none"

@@ -444,7 +444,7 @@ export function MissionControl(props: MissionControlProps) {
                 {missionState().isRevoked
                   ? "Revoked. Start a new OpenCode session to begin a new mission."
                   : activeRootGrant()
-                    ? `Allowed scope: ${formatScopePlain(activeRootGrant()!.scope)}`
+                    ? `Allowed scope: ${formatScopePlain(activeRootGrant()!.display)}`
                     : "Allowed scope: none (agent will ask before using protected tools)"}
               </text>
 
@@ -582,8 +582,8 @@ export function MissionControl(props: MissionControlProps) {
                     }
                     const scopeSummary = primaryGrant
                       ? isWorker
-                        ? `narrowed: ${formatScopePlain(primaryGrant.scope)} · ${rem()}`
-                        : `mission: ${formatScopePlain(primaryGrant.scope)} · ${rem()}`
+                        ? `narrowed: ${formatScopePlain(primaryGrant.display)} · ${rem()}`
+                        : `mission: ${formatScopePlain(primaryGrant.display)} · ${rem()}`
                       : "no active grant"
                     return (
                       <box flexDirection="column">

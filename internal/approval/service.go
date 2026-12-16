@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/revocation"
@@ -155,11 +157,6 @@ func (s *Service) Submit(in ProposalInput) (Proposal, error) {
 		maxDepth = 0
 	}
 
-	scope, err := NormalizeAndValidate(in.Targets, in.Ports, in.ArtifactIDs, in.TTLSeconds, allowDel, maxDepth, s.ceiling)
-	if err != nil {
-		return Proposal{}, err
-	}
-
 	ctxID := strings.TrimSpace(in.ContextID)
 	if ctxID == "" {
 		ctxID, err = randomID("ctx_")
@@ -206,7 +203,40 @@ func (s *Service) Submit(in ProposalInput) (Proposal, error) {
 		return Proposal{}, ErrQueueFull
 	}
 
+	// Resolve the base from trusted approval history. Never let a
+	// submitter supply the authority that the card may omit.
+	var old policy.ScopeV2
+	var base *policy.ScopeV2
+	if in.BaseCapabilityID != "" {
+		for _, prior := range s.proposals {
+			if prior.CapabilityID == in.BaseCapabilityID && prior.Status == StatusConsumed && prior.SessionID != "" && prior.ContextID == ctxID && sessID != "" && prior.ApprovedScope != nil {
+				old = prior.ApprovedScope.Clone()
+				base = &old
+				break
+			}
+		}
+		if base == nil || !now.Before(old.NotAfter) || s.IsRevoked(in.BaseCapabilityID, ctxID) {
+			s.mu.Unlock()
+			return Proposal{}, ErrInvalidProposal
+		}
+	}
+	bind := ""
+	if sessID != "" {
+		bind = ctxID
+	}
+	grants := append(slices.Clone(old.Grants), in.Grants...)
+	scope, err := proposed(s.audience, bind, grants, in.TTLSeconds, maxDepth, now, s.ceiling)
+	if err != nil {
+		s.mu.Unlock()
+		return Proposal{}, err
+	}
+	digest, err := scope.Digest()
+	if err != nil {
+		s.mu.Unlock()
+		return Proposal{}, err
+	}
 	prop := Proposal{
+		Digest: digest, BaseScope: base, Diff: RenderCard(old, scope, labpolicy.Profiles()),
 		ID:                   propID,
 		Status:               StatusPending,
 		CreatedAt:            now,
@@ -232,13 +262,13 @@ func (s *Service) Submit(in ProposalInput) (Proposal, error) {
 	cb := s.onProposal
 	s.mu.Unlock()
 	if cb != nil {
-		cb(prop)
+		cb(prop.snapshot())
 	}
-	return prop, nil
+	return prop.snapshot(), nil
 }
 
-// Decide records the authenticated human operator's decision (Approve with
-// optional scope edits, or Deny). On approval, it freezes ApprovedScope,
+// Decide requires the digest shown to the authenticated operator. Edits
+// return a new pending review. Approval freezes ApprovedScope,
 // computes its SHA-256 hash, signs the Biscuit using issuerKey directly from
 // ApprovedScope, and wakes any waiting gateway request.
 func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error) {
@@ -253,15 +283,57 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		return Proposal{}, ErrNotFound
 	}
 	if prop.Status == StatusExpired {
-		return prop, ErrExpired
+		return prop.snapshot(), ErrExpired
 	}
 	if prop.Status != StatusPending {
-		return prop, ErrNotPending
+		return prop.snapshot(), ErrNotPending
 	}
 
+	if dec.Digest == "" || dec.Digest != prop.Digest {
+		return Proposal{}, ErrScopeTampered
+	}
 	reason := strings.TrimSpace(dec.Reason)
 	if len(reason) > MaxNoteItemLen {
 		reason = reason[:MaxNoteItemLen]
+	}
+
+	if dec.EditedScope != nil {
+		if dec.Approve || prop.Diff.Mode == "full" {
+			return Proposal{}, ErrInvalidProposal
+		}
+		edited, err := validateScope(*dec.EditedScope, prop.CreatedAt, s.ceiling)
+		if err != nil {
+			return Proposal{}, err
+		}
+		if edited.ContextID != prop.ProposedScope.ContextID || edited.Audience != s.audience {
+			return Proposal{}, ErrInvalidProposal
+		}
+		var old policy.ScopeV2
+		if prop.BaseScope != nil {
+			old = *prop.BaseScope
+			if !edited.SubsetOf(prop.ProposedScope) {
+				return Proposal{}, ErrInvalidProposal
+			}
+			for _, g := range old.Grants {
+				if !slices.ContainsFunc(edited.Grants, func(candidate policy.Grant) bool { return reflect.DeepEqual(g, candidate) }) {
+					return Proposal{}, ErrInvalidProposal
+				}
+			}
+		}
+		digest, err := edited.Digest()
+		if err != nil {
+			return Proposal{}, err
+		}
+		prop.ProposedScope = edited
+		prop.Digest = digest
+		prop.Diff = RenderCard(old, edited, labpolicy.Profiles())
+		previous := s.proposals[proposalID]
+		s.proposals[proposalID] = prop
+		if err := s.saveLocked(); err != nil {
+			s.proposals[proposalID] = previous
+			return Proposal{}, err
+		}
+		return prop.snapshot(), nil
 	}
 
 	if !dec.Approve {
@@ -274,71 +346,28 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		s.proposals[proposalID] = prop
 		_ = s.saveLocked()
 		s.wakeLocked(proposalID)
-		return prop, nil
+		return prop.snapshot(), nil
 	}
 
-	approvedScope := prop.ProposedScope
-	if dec.UseEditedScope {
-		allowDel := prop.ProposedScope.AllowDelegation
-		if dec.AllowDelegation != nil {
-			allowDel = *dec.AllowDelegation
-		}
-		maxDepth := prop.ProposedScope.MaxDelegationDepth
-		if dec.MaxDelegationDepth != nil {
-			maxDepth = *dec.MaxDelegationDepth
-		}
-		ttlSec := dec.TTLSeconds
-		if ttlSec == 0 {
-			ttlSec = prop.ProposedScope.TTLSeconds
-		}
-		norm, err := NormalizeAndValidate(dec.Targets, dec.Ports, dec.ArtifactIDs, ttlSec, allowDel, maxDepth, s.ceiling)
-		if err != nil {
-			return Proposal{}, err
-		}
-		approvedScope = norm
-	} else {
-		// Re-validate stored proposed scope against ceiling defensively.
-		norm, err := NormalizeAndValidate(
-			approvedScope.Targets,
-			approvedScope.Ports,
-			approvedScope.ArtifactIDs,
-			approvedScope.TTLSeconds,
-			approvedScope.AllowDelegation,
-			approvedScope.MaxDelegationDepth,
-			s.ceiling,
-		)
-		if err != nil {
-			return Proposal{}, err
-		}
-		approvedScope = norm
-	}
-
-	scopeHash, err := HashCanonicalScope(approvedScope)
+	approvedScope, err := validateScope(prop.ProposedScope, prop.CreatedAt, s.ceiling)
 	if err != nil {
 		return Proposal{}, err
 	}
-
-	grantExp := now.Add(time.Duration(approvedScope.TTLSeconds) * time.Second)
-	// Cryptographically bind ContextID into Biscuit Block 0 whenever the
-	// proposal originated from an authenticated broker session. In legacy
-	// handle mode (no session token), leave Biscuit ContextID empty so worker
-	// handle verification succeeds while CapabilityID revocation still cascades.
-	bindContext := ""
-	if prop.SessionID != "" {
-		bindContext = prop.ContextID
+	if !now.Before(approvedScope.NotAfter) {
+		return Proposal{}, ErrExpired
 	}
-	polScope, err := approvedScope.ToPolicyScope(bindContext, "", grantExp)
-	if err != nil {
-		return Proposal{}, err
+	scopeHash, err := approvedScope.Digest()
+	if err != nil || scopeHash != dec.Digest {
+		return Proposal{}, ErrScopeTampered
 	}
-
-	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, polScope)
+	grantExp := approvedScope.NotAfter
+	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, approvedScope, labpolicy.Profiles())
 	if err != nil {
 		return Proposal{}, fmt.Errorf("approval: issue biscuit: %w", err)
 	}
 
 	pub := s.issuerKey.Public().(ed25519.PublicKey)
-	verifier, err := auth.NewVerifier(pub, s.audience)
+	verifier, err := auth.NewVerifier(pub, s.audience, labpolicy.Profiles())
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -395,7 +424,7 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		return Proposal{}, err
 	}
 	s.wakeLocked(proposalID)
-	return prop, nil
+	return prop.snapshot(), nil
 }
 
 // IssueDirectMission lets the authenticated human operator activate a scoped
@@ -410,13 +439,14 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, err
 	}
-	allowDel := ceilMaxDepth > 0
+
 	depth := min(2, ceilMaxDepth)
-	scope, err := NormalizeAndValidate(targets, ports, artifacts, ttlSeconds, allowDel, depth, s.ceiling)
+	now := s.now().UTC()
+	scope, err := proposed(s.audience, "", labpolicy.Grants(targets, ports, artifacts), ttlSeconds, depth, now, s.ceiling)
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, err
 	}
-	scopeHash, err := HashCanonicalScope(scope)
+	scopeHash, err := scope.Digest()
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, err
 	}
@@ -432,18 +462,13 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := s.now().UTC()
-	grantExp := now.Add(time.Duration(scope.TTLSeconds) * time.Second)
-	polScope, err := scope.ToPolicyScope("", "", grantExp)
-	if err != nil {
-		return Proposal{}, IssuedGrant{}, err
-	}
-	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, polScope)
+	grantExp := scope.NotAfter
+	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, scope, labpolicy.Profiles())
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, fmt.Errorf("approval: issue mission biscuit: %w", err)
 	}
 	pub := s.issuerKey.Public().(ed25519.PublicKey)
-	verifier, err := auth.NewVerifier(pub, s.audience)
+	verifier, err := auth.NewVerifier(pub, s.audience, labpolicy.Profiles())
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, err
 	}
@@ -468,16 +493,16 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 
 	scopeCopy := scope
 	prop := Proposal{
-		ID:                  propID,
-		Status:              StatusConsumed,
-		CreatedAt:           now,
-		ExpiresAt:           grantExp,
-		DecidedAt:           &now,
-		ConsumedAt:          &now,
-		DecisionReason:      "activated directly via mission preset",
-		TaskSummary:         label,
-		ContextID:           ctxID,
-		ProposedScope:       scope,
+		ID:             propID,
+		Status:         StatusConsumed,
+		CreatedAt:      now,
+		ExpiresAt:      grantExp,
+		DecidedAt:      &now,
+		ConsumedAt:     &now,
+		DecisionReason: "activated directly via mission preset",
+		TaskSummary:    label,
+		ContextID:      ctxID,
+		ProposedScope:  scope, Digest: scopeHash, Diff: RenderCard(policy.ScopeV2{}, scope, labpolicy.Profiles()),
 		ApprovedScope:       &scopeCopy,
 		ApprovedScopeHash:   scopeHash,
 		CapabilityID:        info.ID,
@@ -501,7 +526,8 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 		s.activeMission = prevActive
 		return Proposal{}, IssuedGrant{}, err
 	}
-	return prop, grant, nil
+	grant.ApprovedScope = grant.ApprovedScope.Clone()
+	return prop.snapshot(), grant, nil
 }
 
 // ActiveMission returns the currently active human-approved mission grant, if
@@ -525,7 +551,9 @@ func (s *Service) ActiveMission() (IssuedGrant, bool) {
 		s.activeMission = nil
 		return IssuedGrant{}, false
 	}
-	return *s.activeMission, true
+	g := *s.activeMission
+	g.ApprovedScope = g.ApprovedScope.Clone()
+	return g, true
 }
 
 // Withdraw cancels a pending proposal or revokes any capability already issued
@@ -577,7 +605,7 @@ func (s *Service) withdraw(proposalID, reason string) (Proposal, bool, error) {
 			return Proposal{}, false, err
 		}
 		s.wakeLocked(proposalID)
-		return prop, true, nil
+		return prop.snapshot(), true, nil
 
 	case StatusApproved, StatusConsumed:
 		if prop.CapabilityID != "" && s.revocation != nil {
@@ -595,11 +623,11 @@ func (s *Service) withdraw(proposalID, reason string) (Proposal, bool, error) {
 			return Proposal{}, false, err
 		}
 		s.wakeLocked(proposalID)
-		return prop, true, nil
+		return prop.snapshot(), true, nil
 
 	default:
 		clearActive()
-		return prop, false, nil
+		return prop.snapshot(), false, nil
 	}
 }
 
@@ -618,38 +646,41 @@ func (s *Service) Consume(proposalID string) (IssuedGrant, Proposal, error) {
 	}
 	switch prop.Status {
 	case StatusConsumed:
-		return IssuedGrant{}, prop, ErrAlreadyConsumed
+		return IssuedGrant{}, prop.snapshot(), ErrAlreadyConsumed
 	case StatusDenied:
-		return IssuedGrant{}, prop, ErrDenied
+		return IssuedGrant{}, prop.snapshot(), ErrDenied
 	case StatusCancelled:
-		return IssuedGrant{}, prop, ErrCancelled
+		return IssuedGrant{}, prop.snapshot(), ErrCancelled
 	case StatusExpired:
-		return IssuedGrant{}, prop, ErrExpired
+		return IssuedGrant{}, prop.snapshot(), ErrExpired
 	case StatusPending:
-		return IssuedGrant{}, prop, errors.New("approval: proposal is still pending human review")
+		return IssuedGrant{}, prop.snapshot(), errors.New("approval: proposal is still pending human review")
 	case StatusApproved:
 	default:
-		return IssuedGrant{}, prop, fmt.Errorf("approval: unexpected proposal status %q", prop.Status)
+		return IssuedGrant{}, prop.snapshot(), fmt.Errorf("approval: unexpected proposal status %q", prop.Status)
 	}
 
 	if prop.ApprovedScope == nil {
-		return IssuedGrant{}, prop, ErrScopeTampered
+		return IssuedGrant{}, prop.snapshot(), ErrScopeTampered
 	}
-	recomputed, err := HashCanonicalScope(*prop.ApprovedScope)
-	if err != nil || recomputed != prop.ApprovedScopeHash {
-		return IssuedGrant{}, prop, ErrScopeTampered
+	recomputed, err := prop.ApprovedScope.Digest()
+	if err != nil || recomputed != prop.ApprovedScopeHash || recomputed != prop.Digest {
+		return IssuedGrant{}, prop.snapshot(), ErrScopeTampered
 	}
 
 	grant, ok := s.readyGrants[proposalID]
 	if !ok {
-		return IssuedGrant{}, prop, ErrAlreadyConsumed
+		return IssuedGrant{}, prop.snapshot(), ErrAlreadyConsumed
+	}
+	if d, e := grant.ApprovedScope.Digest(); e != nil || d != recomputed || grant.ApprovedScopeHash != d {
+		return IssuedGrant{}, Proposal{}, ErrScopeTampered
 	}
 	if !now.Before(grant.ExpiresAt) {
 		delete(s.readyGrants, proposalID)
 		prop.Status = StatusExpired
 		s.proposals[proposalID] = prop
 		_ = s.saveLocked()
-		return IssuedGrant{}, prop, ErrExpired
+		return IssuedGrant{}, prop.snapshot(), ErrExpired
 	}
 
 	delete(s.readyGrants, proposalID)
@@ -657,9 +688,10 @@ func (s *Service) Consume(proposalID string) (IssuedGrant, Proposal, error) {
 	prop.ConsumedAt = &now
 	s.proposals[proposalID] = prop
 	if err := s.saveLocked(); err != nil {
-		return IssuedGrant{}, prop, err
+		return IssuedGrant{}, prop.snapshot(), err
 	}
-	return grant, prop, nil
+	grant.ApprovedScope = grant.ApprovedScope.Clone()
+	return grant, prop.snapshot(), nil
 }
 
 // WaitAndConsume blocks until the human decides on proposalID, the proposal
@@ -696,7 +728,7 @@ func (s *Service) WaitAndConsume(ctx context.Context, proposalID string) (Issued
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return IssuedGrant{}, prop, ctx.Err()
+			return IssuedGrant{}, prop.snapshot(), ctx.Err()
 		}
 	}
 }
@@ -707,7 +739,7 @@ func (s *Service) Get(proposalID string) (Proposal, bool) {
 	defer s.mu.Unlock()
 	s.expirePendingLocked(s.now().UTC())
 	p, ok := s.proposals[proposalID]
-	return p, ok
+	return p.snapshot(), ok
 }
 
 // List returns all stored proposals newest-first.
@@ -717,7 +749,7 @@ func (s *Service) List() []Proposal {
 	s.expirePendingLocked(s.now().UTC())
 	out := make([]Proposal, 0, len(s.proposals))
 	for _, p := range s.proposals {
-		out = append(out, p)
+		out = append(out, p.snapshot())
 	}
 	slices.SortFunc(out, func(a, b Proposal) int {
 		if a.CreatedAt.After(b.CreatedAt) {

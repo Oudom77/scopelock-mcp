@@ -1,0 +1,162 @@
+package approval
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/primitive"
+)
+
+type FieldView struct {
+	Field     string   `json:"field"`
+	Primitive string   `json:"primitive"`
+	Display   []string `json:"display"`
+}
+type GrantView struct {
+	Op     string      `json:"op"`
+	Verb   string      `json:"verb"`
+	Fields []FieldView `json:"fields"`
+}
+type Change struct {
+	Field  string `json:"field"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+type Card struct {
+	Mode    string      `json:"mode"`
+	Current []GrantView `json:"current"`
+	Add     []GrantView `json:"add"`
+	Changes []Change    `json:"changes"`
+	Full    string      `json:"full,omitempty"`
+}
+
+func Describe(g policy.Grant, profiles *policy.ProfileMap) (GrantView, bool) {
+	p, ok := profiles.Lookup(g.Tool)
+	if !ok {
+		return GrantView{}, false
+	}
+	op, err := g.Tool.OperationID()
+	if err != nil {
+		return GrantView{}, false
+	}
+	v := GrantView{Op: op, Verb: p.Card.Verb, Fields: []FieldView{}}
+	for _, name := range p.Card.Fields {
+		c, ok := g.Constraints[name]
+		if !ok {
+			return GrantView{}, false
+		}
+		prim, ok := primitive.Lookup(c.Primitive)
+		if !ok {
+			return GrantView{}, false
+		}
+		values := prim.Describe(c.Values)
+		// Only lossless descriptions can stand in for the actual constraints.
+		sorted := slices.Clone(values)
+		slices.Sort(sorted)
+		if len(values) == 0 || !slices.Equal(sorted, c.Values) {
+			return GrantView{}, false
+		}
+		v.Fields = append(v.Fields, FieldView{name, c.Primitive, values})
+	}
+	return v, len(v.Fields) == len(g.Constraints)
+}
+
+func (v GrantView) Summary() string {
+	parts := []string{v.Verb}
+	for _, f := range v.Fields {
+		parts = append(parts, f.Field+" "+strings.Join(f.Display, ", "))
+	}
+	return strings.Join(parts, " ")
+}
+
+// RenderCard receives normalized scopes. When an exact description is
+// unavailable, the entire canonical proposal replaces the difference.
+func RenderCard(old, next policy.ScopeV2, profiles *policy.ProfileMap) Card {
+	card := Card{Mode: "diff", Current: []GrantView{}, Add: []GrantView{}, Changes: []Change{}}
+	full := func() Card {
+		raw, _ := next.CanonicalJSON()
+		return Card{Mode: "full", Full: string(raw), Current: []GrantView{}, Add: []GrantView{}, Changes: []Change{}}
+	}
+	for _, g := range old.Grants {
+		v, ok := Describe(g, profiles)
+		if !ok {
+			return full()
+		}
+		card.Current = append(card.Current, v)
+	}
+	for _, g := range next.Grants {
+		v, ok := Describe(g, profiles)
+		if !ok {
+			return full()
+		}
+		if !g.CoveredBy(old.Grants) {
+			card.Add = append(card.Add, v)
+		}
+	}
+	scalar := func(name, a, b string) {
+		if old.Version == 0 || a != b {
+			if old.Version == 0 {
+				a = ""
+			}
+			card.Changes = append(card.Changes, Change{name, a, b})
+		}
+	}
+	depth := func(n *int) string {
+		if n == nil {
+			return "unrestricted"
+		}
+		return strconv.Itoa(*n)
+	}
+	optional := func(v string) string {
+		if v == "" {
+			return "unrestricted"
+		}
+		return strconv.Quote(v)
+	}
+	scalar("audience", old.Audience, next.Audience)
+	scalar("expiry", old.NotAfter.Format(time.RFC3339), next.NotAfter.Format(time.RFC3339))
+	scalar("delegation depth", depth(old.MaxDelegationDepth), depth(next.MaxDelegationDepth))
+	scalar("role", optional(old.AllowedRole), optional(next.AllowedRole))
+	scalar("context", optional(old.ContextID), optional(next.ContextID))
+	return card
+}
+
+func cloneViews(views []GrantView) []GrantView {
+	out := slices.Clone(views)
+	for i, v := range out {
+		out[i].Fields = slices.Clone(v.Fields)
+		for j, f := range v.Fields {
+			out[i].Fields[j].Display = slices.Clone(f.Display)
+		}
+	}
+	return out
+}
+
+func (p Proposal) snapshot() Proposal {
+	// No slice, map or pointer in the pending record may escape the lock.
+	p.ExplicitRequirements = slices.Clone(p.ExplicitRequirements)
+	p.InferredPermissions = slices.Clone(p.InferredPermissions)
+	p.AmbiguousOrMissing = slices.Clone(p.AmbiguousOrMissing)
+	p.ProposedScope = p.ProposedScope.Clone()
+	if p.ApprovedScope != nil {
+		s := p.ApprovedScope.Clone()
+		p.ApprovedScope = &s
+	}
+	if p.BaseScope != nil {
+		s := p.BaseScope.Clone()
+		p.BaseScope = &s
+	}
+	for _, dst := range []**time.Time{&p.DecidedAt, &p.ConsumedAt, &p.CapabilityExpiresAt} {
+		if *dst != nil {
+			t := **dst
+			*dst = &t
+		}
+	}
+	p.Diff.Current = cloneViews(p.Diff.Current)
+	p.Diff.Add = cloneViews(p.Diff.Add)
+	p.Diff.Changes = slices.Clone(p.Diff.Changes)
+	return p
+}

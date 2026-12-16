@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
@@ -46,7 +48,7 @@ func newLab(t *testing.T) *lab {
 	pub, key, err := auth.GenerateIssuerKey()
 	check(t, err)
 	l := &lab{now: epoch, key: key, log: &audit.Recorder{}}
-	v, err := auth.NewVerifier(pub, "lab")
+	v, err := auth.NewVerifier(pub, "lab", labpolicy.Profiles())
 	check(t, err)
 	reg, err := session.NewRegistry("", l.clock)
 	check(t, err)
@@ -78,7 +80,7 @@ func (l *lab) startGateway(t *testing.T, cfg firewall.Config) {
 	check(t, err)
 }
 
-func (l *lab) root(t *testing.T, sc policy.Scope) (session.Session, string, broker.GrantView) {
+func (l *lab) root(t *testing.T, sc policy.ScopeV2) (session.Session, string, broker.GrantView) {
 	root, bearer, err := l.br.Sessions.CreateRoot("mission", "", time.Hour)
 	check(t, err)
 	if sc.NotAfter.IsZero() {
@@ -87,7 +89,7 @@ func (l *lab) root(t *testing.T, sc policy.Scope) (session.Session, string, brok
 	if sc.ContextID == "" {
 		sc.ContextID = root.ContextID
 	}
-	token, err := auth.Issue(l.key, "lab", sc)
+	token, err := auth.Issue(l.key, "lab", sc, labpolicy.Profiles())
 	check(t, err)
 	view, err := l.br.BindRoot(root, token, sc.NotAfter, sc)
 	check(t, err)
@@ -98,7 +100,7 @@ type firewallInput struct {
 	Tool            string
 	Args            json.RawMessage
 	Raw             string
-	Scope           policy.Scope
+	Scope           fixtureScope
 	Variant, Action string
 	Seconds         int
 	Forwarded       json.RawMessage
@@ -142,7 +144,7 @@ func runFirewall(t *testing.T, raw json.RawMessage) outcome {
 
 func (l *lab) hostCall(t *testing.T, in firewallInput) firewall.Response {
 	l.gateway(t, nil)
-	root, bearer, view := l.root(t, in.Scope)
+	root, bearer, view := l.root(t, in.Scope.ScopeV2)
 	if in.Variant != "" {
 		check(t, l.mock.SetVariant(in.Variant))
 	}
@@ -185,7 +187,12 @@ func runContract(t *testing.T, raw json.RawMessage) outcome {
 		defer func() { http.DefaultTransport = original }()
 		http.DefaultTransport = httptest.NewTestServer(t, mocktool.New().MCPHandler(secret)).Client().Transport
 		path := filepath.Join(t.TempDir(), "pins.json")
-		check(t, pin([]string{"--upstream", endpoint, "--out", path}))
+		if err := pin([]string{"--upstream", endpoint, "--out", path}); err != nil {
+			if _, e := os.Stat(path); !os.IsNotExist(e) {
+				t.Fatal("unexpected pin file")
+			}
+			return outcome{"deny", err.Error()}
+		}
 		pins, err := toolcontract.Load(path)
 		check(t, err)
 		var names []string
@@ -247,4 +254,32 @@ func runContract(t *testing.T, raw json.RawMessage) outcome {
 		t.Fatal("unknown contract action")
 	}
 	return outcome{}
+}
+
+func TestPinOnlyReviewedTools(t *testing.T) {
+	secret := strings.Repeat("x", 32)
+	t.Setenv("SCOPELOCK_BACKEND_SECRET", secret)
+	mock := mocktool.New()
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	http.DefaultTransport = httptest.NewTestServer(t, mock.MCPHandler(secret)).Client().Transport
+	path := filepath.Join(t.TempDir(), "pins.json")
+	args := []string{"--upstream", endpoint, "--out", path, "--tool", policy.OpReadLabArtifact}
+	check(t, pin(args))
+	pins, err := toolcontract.Load(path)
+	check(t, err)
+	if _, ok := pins.Tools[policy.OpReadLabArtifact]; !ok || len(pins.Tools) != 1 {
+		t.Fatal("unreviewed tool pinned")
+	}
+	args = append(args, "--tool", policy.OpScanTCP)
+	check(t, pin(args))
+	pins, err = toolcontract.Load(path)
+	check(t, err)
+	if len(pins.Tools) != 2 {
+		t.Fatal("explicit lab bootstrap failed")
+	}
+	check(t, mock.SetVariant(mocktool.VariantDescriptionChanged))
+	if err := pin(args); err == nil {
+		t.Fatal("new definition pinned without a matching reviewed profile")
+	}
 }

@@ -7,10 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/testcap"
 )
 
 func runSession(t *testing.T, raw json.RawMessage) outcome {
@@ -20,7 +22,7 @@ func runSession(t *testing.T, raw json.RawMessage) outcome {
 	}](t, raw)
 	l := newLab(t)
 	b := l.br
-	sc := policy.Scope{Artifacts: []string{"auth-log-01"}, MaxDelegationDepth: approval.IntPtr(2)}
+	sc := policy.ScopeV2{Version: 2, Audience: "lab", Grants: labpolicy.Grants(nil, nil, []string{"auth-log-01"}), MaxDelegationDepth: approval.IntPtr(2)}
 	root, bearer, grant := l.root(t, sc)
 	caller, id := root, grant.GrantID
 	var middle broker.GrantView
@@ -104,7 +106,7 @@ func runSession(t *testing.T, raw json.RawMessage) outcome {
 	if view.DelegationDepth != in.Depth {
 		t.Fatal("unexpected delegation depth")
 	}
-	req := policy.ArtifactRequest("auth-log-01", l.now)
+	req := testcap.Request(policy.OpReadLabArtifact, map[string]string{"artifact_id": "auth-log-01"}, l.now)
 	req.ContextID, req.CallerRole = caller.ContextID, caller.Role
 	_, err = b.Verifier.Authorize(token, req)
 	return authResult(t, err)
@@ -118,14 +120,13 @@ func (l *lab) service(t *testing.T, ceiling *approval.Ceiling) *approval.Service
 
 func runApproval(t *testing.T, raw json.RawMessage) outcome {
 	in := decode[struct {
-		Proposal approval.ProposalInput
-		Decision approval.DecisionInput
+		Proposal selection
+		Decision decision
 		Action   string
 	}](t, raw)
 	l := newLab(t)
 	svc := l.service(t, &approval.Ceiling{Networks: []string{"192.0.2.0/24", "2001:db8::/64"}, Ports: []int{80, 443, 65535}, Artifacts: []string{"auth-log-01", "web-access-01"}})
-	in.Proposal.TaskSummary = "Inspect lab"
-	p, err := svc.Submit(in.Proposal)
+	p, err := svc.Submit(approval.ProposalInput{TaskSummary: "Inspect lab", Grants: labpolicy.Grants(in.Proposal.Targets, in.Proposal.Ports, in.Proposal.IDs), TTLSeconds: in.Proposal.TTL})
 	check(t, err)
 	switch in.Action {
 	case "withdraw":
@@ -134,13 +135,13 @@ func runApproval(t *testing.T, raw json.RawMessage) outcome {
 	case "expire":
 		l.now = p.ExpiresAt
 	case "repeat":
-		_, err = svc.Decide(p.ID, in.Decision)
+		_, err = review(t, svc, p, in.Decision)
 		check(t, err)
 	case "", "replay", "expire-grant":
 	default:
 		t.Fatal("unknown action")
 	}
-	decided, err := svc.Decide(p.ID, in.Decision)
+	decided, err := review(t, svc, p, in.Decision)
 	switch {
 	case errors.Is(err, approval.ErrInvalidProposal):
 		return outcome{"deny", "invalid edit"}
@@ -170,5 +171,5 @@ func runApproval(t *testing.T, raw json.RawMessage) outcome {
 		t.Fatal("issued grant differs from decision")
 	}
 	sc := grant.ApprovedScope
-	return outcome{"allow", fmt.Sprintf("%s %ds depth %d", decided.Status, sc.TTLSeconds, sc.MaxDelegationDepth)}
+	return outcome{"allow", fmt.Sprintf("%s %ds depth %d", decided.Status, int(sc.NotAfter.Sub(epoch)/time.Second), *sc.MaxDelegationDepth)}
 }

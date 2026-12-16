@@ -39,16 +39,16 @@ var (
 // GrantView is non-secret metadata safe to return to callers and audit logs.
 // It NEVER contains raw Biscuit bytes or reusable bearer credentials.
 type GrantView struct {
-	GrantID          string       `json:"grant_id"`
-	ContextID        string       `json:"context_id"`
-	OwnerSessionID   string       `json:"owner_session_id"`
-	OwnerRole        string       `json:"owner_role"`
-	ParentGrantID    string       `json:"parent_grant_id,omitempty"`
-	CapabilityID     string       `json:"capability_id"`
-	RootCapabilityID string       `json:"root_capability_id"`
-	DelegationDepth  int          `json:"delegation_depth"`
-	ExpiresAt        time.Time    `json:"expires_at,omitempty"`
-	Scope            policy.Scope `json:"scope,omitempty"`
+	GrantID          string         `json:"grant_id"`
+	ContextID        string         `json:"context_id"`
+	OwnerSessionID   string         `json:"owner_session_id"`
+	OwnerRole        string         `json:"owner_role"`
+	ParentGrantID    string         `json:"parent_grant_id,omitempty"`
+	CapabilityID     string         `json:"capability_id"`
+	RootCapabilityID string         `json:"root_capability_id"`
+	DelegationDepth  int            `json:"delegation_depth"`
+	ExpiresAt        time.Time      `json:"expires_at,omitempty"`
+	Scope            policy.ScopeV2 `json:"scope,omitempty"`
 	// Keep the full ID for revocation checks after PurgeExpired removes the
 	// credential. Only the short capability IDs belong in API responses.
 	RootRevocationID string `json:"-"`
@@ -107,7 +107,7 @@ func newGrantID() (string, error) {
 
 // BindRoot verifies a root Biscuit capability and binds it to an authenticated
 // orchestrator session inside the broker. Raw token bytes remain server-side.
-func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expiresAt time.Time, approved ...policy.Scope) (GrantView, error) {
+func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expiresAt time.Time, approved ...policy.ScopeV2) (GrantView, error) {
 	if orchSession.Role != policy.RoleOrchestrator || len(approved) > 1 {
 		return GrantView{}, fmt.Errorf("%w: root grants may only bind to orchestrator sessions", ErrUnauthorizedGrant)
 	}
@@ -121,6 +121,12 @@ func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expires
 	inf, err := b.Verifier.Inspect(rootToken)
 	if err != nil {
 		return GrantView{}, err
+	}
+	if inf.Depth != 0 || inf.Scope.Audience != b.Verifier.Audience() {
+		return GrantView{}, ErrUnauthorizedGrant
+	}
+	if expiresAt.IsZero() || expiresAt.After(inf.Scope.NotAfter) {
+		expiresAt = inf.Scope.NotAfter
 	}
 	chain, err := b.Sessions.SessionChain(orchSession.ID)
 	if err != nil {
@@ -137,7 +143,7 @@ func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expires
 	if err != nil {
 		return GrantView{}, err
 	}
-	view := GrantView{
+	view := GrantView{Scope: inf.Scope,
 		GrantID:          gid,
 		ContextID:        orchSession.ContextID,
 		OwnerSessionID:   orchSession.ID,
@@ -153,7 +159,15 @@ func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expires
 	// Optional trusted approval metadata is for display and scope planning.
 	// Only the signed Biscuit authorizes execution.
 	if len(approved) == 1 {
-		view.Scope = approved[0]
+		norm, err := approved[0].Normalize(b.Verifier.Profiles())
+		if err != nil {
+			return GrantView{}, err
+		}
+		digest, _ := norm.Digest()
+		signed, _ := inf.Scope.Digest()
+		if signed != digest {
+			return GrantView{}, ErrUnauthorizedGrant
+		}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -163,6 +177,7 @@ func (b *Broker) BindRoot(orchSession session.Session, rootToken []byte, expires
 		revocationIDs: append([]string(nil), inf.RevocationIDs...),
 	}
 	b.bySession[orchSession.ID] = append(b.bySession[orchSession.ID], gid)
+	view.Scope = view.Scope.Clone()
 	return view, nil
 }
 
@@ -181,7 +196,7 @@ type DelegationOutput struct {
 // inside the broker.
 // Only trusted host code can specify a registered child. The ordinary
 // delegation API remains orchestrator-only.
-func (b *Broker) Delegate(parent session.Session, parentGrantID string, scope policy.Scope, ttl time.Duration, childID ...string) (DelegationOutput, error) {
+func (b *Broker) Delegate(parent session.Session, parentGrantID string, scope policy.ScopeV2, ttl time.Duration, childID ...string) (DelegationOutput, error) {
 	if len(childID) == 0 && parent.Role != policy.RoleOrchestrator {
 		return DelegationOutput{}, fmt.Errorf("%w: only orchestrator sessions may delegate", ErrUnauthorizedGrant)
 	}
@@ -220,6 +235,15 @@ func (b *Broker) Delegate(parent session.Session, parentGrantID string, scope po
 	}
 
 	// Inherit the stable root ContextID and restrict the child block to worker role.
+	if scope.Version == 0 {
+		scope.Version = 2
+	}
+	if scope.Audience == "" {
+		scope.Audience = b.Verifier.Audience()
+	}
+	if scope.MaxDelegationDepth == nil {
+		scope.MaxDelegationDepth = parentView.Scope.MaxDelegationDepth
+	}
 	scope.ContextID = parent.ContextID
 	scope.AllowedRole = policy.RoleWorker
 	scope.NotAfter = now.Add(ttl)
@@ -230,7 +254,7 @@ func (b *Broker) Delegate(parent session.Session, parentGrantID string, scope po
 			}
 		}
 	}
-	scope, err = scope.Normalize()
+	scope, err = scope.Normalize(b.Verifier.Profiles())
 	if err != nil {
 		return DelegationOutput{}, err
 	}
@@ -238,7 +262,7 @@ func (b *Broker) Delegate(parent session.Session, parentGrantID string, scope po
 	if _, err := b.Verifier.ValidateSubset(parentToken, scope, now); err != nil {
 		return DelegationOutput{}, err
 	}
-	childToken, err := auth.Attenuate(parentToken, scope)
+	childToken, err := b.Verifier.Attenuate(parentToken, scope)
 	if err != nil {
 		return DelegationOutput{}, err
 	}
@@ -279,6 +303,7 @@ func (b *Broker) Delegate(parent session.Session, parentGrantID string, scope po
 	b.bySession[workerSess.ID] = append(b.bySession[workerSess.ID], gid)
 	b.mu.Unlock()
 
+	childView.Scope = childView.Scope.Clone()
 	return DelegationOutput{
 		Grant:           childView,
 		WorkerSession:   workerSess,
@@ -353,6 +378,7 @@ func (b *Broker) ResolveForCaller(callerSession session.Session, grantID string)
 		}
 		return nil, GrantView{}, err
 	}
+	g.view.Scope = g.view.Scope.Clone()
 	return append([]byte(nil), g.token...), g.view, nil
 }
 

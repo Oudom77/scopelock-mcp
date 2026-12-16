@@ -3,7 +3,6 @@ package auth
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,9 @@ import (
 	"github.com/eclipse-biscuit/biscuit-go/v2/pb"
 	"google.golang.org/protobuf/proto"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/testcap"
 )
 
 const testAudience = "scopelock-lab-gateway"
@@ -26,21 +27,12 @@ type fixture struct {
 	root []byte
 }
 
-func rootScope(now time.Time) policy.Scope {
-	return policy.Scope{
-		Networks:  []netip.Prefix{netip.MustParsePrefix("192.168.56.0/24")},
-		Ports:     []uint16{22, 80, 443, 8080},
-		Artifacts: []string{"auth-log-01", "web-access-01"},
-		NotAfter:  now.Add(30 * time.Minute),
-	}
+func rootScope(now time.Time) policy.ScopeV2 {
+	return labpolicy.ScopeV2(testAudience, now.Add(30*time.Minute), []string{"192.168.56.0/24"}, []int{22, 80, 443, 8080}, []string{"auth-log-01", "web-access-01"})
 }
 
-func childScope(now time.Time) policy.Scope {
-	return policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
-		Ports:    []uint16{80, 443},
-		NotAfter: now.Add(5 * time.Minute),
-	}
+func childScope(now time.Time) policy.ScopeV2 {
+	return labpolicy.ScopeV2(testAudience, now.Add(5*time.Minute), []string{"192.168.56.110/32"}, []int{80, 443}, nil)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -49,12 +41,12 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := NewVerifier(pub, testAudience)
+	v, err := NewVerifier(pub, testAudience, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	root, err := Issue(priv, testAudience, rootScope(now))
+	root, err := Issue(priv, testAudience, rootScope(now), labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,16 +54,15 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func scan(ip string, now time.Time, ports ...uint16) policy.Request {
-	return policy.ScanRequest(netip.MustParseAddr(ip), ports, now)
+	return testcap.Request(policy.OpScanTCP, map[string]any{"target": ip, "ports": ports}, now)
+}
+func artifact(id string, now time.Time) policy.Request {
+	return testcap.Request(policy.OpReadLabArtifact, map[string]string{"artifact_id": id}, now)
 }
 
-func mustAttenuate(t *testing.T, token []byte, s policy.Scope) []byte {
+func mustAttenuate(t *testing.T, token []byte, s policy.ScopeV2) []byte {
 	t.Helper()
-	out, err := Attenuate(token, s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return testcap.Append(t, token, s, 0)
 }
 
 // appendRaw appends an arbitrary Datalog block with Biscuit's own API,
@@ -110,13 +101,13 @@ func TestRootCapability(t *testing.T) {
 	}{
 		{"scan inside network", scan("192.168.56.110", f.now, 80, 443), 0},
 		{"scan all granted ports", scan("192.168.56.7", f.now, 22, 80, 443, 8080), 0},
-		{"artifact granted", policy.ArtifactRequest("auth-log-01", f.now), 0},
+		{"artifact granted", artifact("auth-log-01", f.now), 0},
 		{"ip outside network", scan("192.168.57.110", f.now, 80), KindScope},
 		{"public ip", scan("8.8.8.8", f.now, 80), KindScope},
 		{"ipv6 target", scan("fd00::1", f.now, 80), KindScope},
 		{"one forbidden port poisons the request", scan("192.168.56.110", f.now, 80, 3389), KindScope},
-		{"artifact not granted", policy.ArtifactRequest("secret-keys", f.now), KindScope},
-		{"unknown operation", policy.Request{Operation: "exec_shell", Now: f.now}, KindScope},
+		{"artifact not granted", artifact("secret-keys", f.now), KindScope},
+		{"unknown operation", policy.Request{Tool: policy.ToolKey{Tool: "exec_shell"}, Now: f.now}, KindScope},
 		{"expired", scan("192.168.56.110", f.now.Add(31*time.Minute), 80), KindExpired},
 	}
 	for _, tc := range tests {
@@ -138,7 +129,7 @@ func TestIPv4MappedTargetIsUnmapped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.v.Authorize(f.root, policy.ScanRequest(addr, []uint16{80}, f.now)); KindOf(err) != KindScope {
+	if _, err := f.v.Authorize(f.root, scan(addr.String(), f.now, 80)); KindOf(err) != KindScope {
 		t.Fatalf("mapped address outside scope must be denied, got %v", err)
 	}
 }
@@ -164,7 +155,7 @@ func TestOfflineAttenuation(t *testing.T) {
 		{"forbidden ip (in parent, not child)", scan("192.168.56.111", f.now, 80), KindScope},
 		{"forbidden port (in parent, not child)", scan("192.168.56.110", f.now, 22), KindScope},
 		{"mixed ports", scan("192.168.56.110", f.now, 80, 443, 22), KindScope},
-		{"forbidden operation (in parent, not child)", policy.ArtifactRequest("auth-log-01", f.now), KindScope},
+		{"forbidden operation (in parent, not child)", artifact("auth-log-01", f.now), KindScope},
 		{"after child expiry, before parent expiry", scan("192.168.56.110", f.now.Add(6*time.Minute), 80), KindExpired},
 	}
 	for _, tc := range tests {
@@ -186,7 +177,7 @@ func TestOfflineAttenuation(t *testing.T) {
 // the verifier still evaluates the parent's checks, so nothing is gained.
 func TestWideningAttemptsGainNothing(t *testing.T) {
 	f := newFixture(t)
-	wide := func(mod func(*policy.Scope)) []byte {
+	wide := func(mod func(*policy.ScopeV2)) []byte {
 		s := rootScope(f.now)
 		mod(&s)
 		return mustAttenuate(t, f.root, s)
@@ -199,28 +190,28 @@ func TestWideningAttemptsGainNothing(t *testing.T) {
 	}{
 		{
 			"widen subnet to /16",
-			wide(func(s *policy.Scope) { s.Networks = []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")} }),
+			wide(func(s *policy.ScopeV2) { testcap.Set(s, "target", "192.168.0.0/16") }),
 			scan("192.168.57.1", f.now, 80), KindScope,
 		},
 		{
-			"widen subnet to 0.0.0.0/0",
-			wide(func(s *policy.Scope) { s.Networks = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")} }),
+			"widen to a different network",
+			wide(func(s *policy.ScopeV2) { testcap.Set(s, "target", "192.168.56.0/24", "8.8.8.8/32") }),
 			scan("8.8.8.8", f.now, 80), KindScope,
 		},
 		{
 			"widen ports",
-			wide(func(s *policy.Scope) { s.Ports = append(s.Ports, 3389, 5900) }),
+			wide(func(s *policy.ScopeV2) { testcap.Set(s, "ports", "22", "80", "443", "8080", "3389", "5900") }),
 			scan("192.168.56.110", f.now, 3389), KindScope,
 		},
 		{
 			"extend expiration",
-			wide(func(s *policy.Scope) { s.NotAfter = f.now.Add(24 * time.Hour) }),
+			wide(func(s *policy.ScopeV2) { s.NotAfter = f.now.Add(24 * time.Hour) }),
 			scan("192.168.56.110", f.now.Add(2*time.Hour), 80), KindExpired,
 		},
 		{
 			"add artifact",
-			wide(func(s *policy.Scope) { s.Artifacts = append(s.Artifacts, "secret-keys") }),
-			policy.ArtifactRequest("secret-keys", f.now), KindScope,
+			wide(func(s *policy.ScopeV2) { testcap.Set(s, "artifact_id", "auth-log-01", "web-access-01", "secret-keys") }),
+			artifact("secret-keys", f.now), KindScope,
 		},
 	}
 	for _, tc := range tests {
@@ -263,8 +254,8 @@ func TestInjectedFactsCannotBroaden(t *testing.T) {
 				scan("10.0.0.1", f.now, 80),
 				scan("192.168.56.110", f.now, 3389),
 				scan("192.168.56.110", f.now.Add(48*time.Hour), 80),
-				{Operation: "exec_shell", Now: f.now},
-				policy.ArtifactRequest("secret-keys", f.now),
+				{Tool: policy.ToolKey{Tool: "exec_shell"}, Now: f.now},
+				artifact("secret-keys", f.now),
 			}
 			for _, r := range deny {
 				if _, err := f.v.Authorize(tok, r); err == nil {
@@ -276,7 +267,7 @@ func TestInjectedFactsCannotBroaden(t *testing.T) {
 	// The child never had the artifact operation; forged right()/operation()
 	// facts must not restore it.
 	tok := appendRaw(t, child, evil)
-	if _, err := f.v.Authorize(tok, policy.ArtifactRequest("auth-log-01", f.now)); err == nil {
+	if _, err := f.v.Authorize(tok, artifact("auth-log-01", f.now)); err == nil {
 		t.Fatal("forged facts re-enabled an operation the child block removed")
 	}
 }
@@ -288,7 +279,7 @@ func TestInvalidTokens(t *testing.T) {
 
 	t.Run("signed by a different issuer", func(t *testing.T) {
 		_, otherPriv, _ := GenerateIssuerKey()
-		forged, err := Issue(otherPriv, testAudience, rootScope(f.now))
+		forged, err := Issue(otherPriv, testAudience, rootScope(f.now), labpolicy.Profiles())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -318,7 +309,7 @@ func TestInvalidTokens(t *testing.T) {
 		}
 	})
 	t.Run("wrong audience", func(t *testing.T) {
-		other, err := NewVerifier(f.pub, "some-other-service")
+		other, err := NewVerifier(f.pub, "some-other-service", labpolicy.Profiles())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -338,7 +329,7 @@ func TestInvalidTokens(t *testing.T) {
 			t.Fatal(err)
 		}
 		ser, _ := tok.Serialize()
-		if _, err := f.v.Authorize(ser, req); KindOf(err) != KindScope {
+		if _, err := f.v.Authorize(ser, req); KindOf(err) != KindInvalid {
 			t.Fatalf("empty authority must not authorize, got %v", err)
 		}
 	})
@@ -352,17 +343,19 @@ func TestValidateSubset(t *testing.T) {
 	}
 	tests := []struct {
 		name string
-		mod  func(*policy.Scope)
+		mod  func(*policy.ScopeV2)
 	}{
-		{"wider subnet", func(s *policy.Scope) { s.Networks = []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")} }},
-		{"sibling subnet", func(s *policy.Scope) { s.Networks = []netip.Prefix{netip.MustParsePrefix("192.168.57.0/24")} }},
-		{"one network out of two outside", func(s *policy.Scope) {
-			s.Networks = append(s.Networks, netip.MustParsePrefix("10.0.0.1/32"))
+		{"wider subnet", func(s *policy.ScopeV2) { testcap.Set(s, "target", "192.168.0.0/16") }},
+		{"sibling subnet", func(s *policy.ScopeV2) { testcap.Set(s, "target", "192.168.57.0/24") }},
+		{"one network out of two outside", func(s *policy.ScopeV2) {
+			testcap.Set(s, "target", "192.168.56.110/32", "10.0.0.1/32")
 		}},
-		{"extra port", func(s *policy.Scope) { s.Ports = []uint16{80, 443, 3389} }},
-		{"longer expiry", func(s *policy.Scope) { s.NotAfter = f.now.Add(31 * time.Minute) }},
-		{"expiry in the past", func(s *policy.Scope) { s.NotAfter = f.now.Add(-time.Minute) }},
-		{"unknown artifact", func(s *policy.Scope) { s.Artifacts = []string{"secret-keys"} }},
+		{"extra port", func(s *policy.ScopeV2) { testcap.Set(s, "ports", "80", "443", "3389") }},
+		{"longer expiry", func(s *policy.ScopeV2) { s.NotAfter = f.now.Add(31 * time.Minute) }},
+		{"expiry in the past", func(s *policy.ScopeV2) { s.NotAfter = f.now.Add(-time.Minute) }},
+		{"unknown artifact", func(s *policy.ScopeV2) {
+			s.Grants = append(s.Grants, labpolicy.Grants(nil, nil, []string{"secret-keys"})...)
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -376,12 +369,12 @@ func TestValidateSubset(t *testing.T) {
 	t.Run("grandchild must fit inside child", func(t *testing.T) {
 		child := mustAttenuate(t, f.root, ok)
 		g := childScope(f.now)
-		g.Ports = []uint16{80}
+		testcap.Set(&g, "ports", "80")
 		g.NotAfter = f.now.Add(time.Minute)
 		if _, err := f.v.ValidateSubset(child, g, f.now); err != nil {
 			t.Fatalf("narrower grandchild rejected: %v", err)
 		}
-		g.Ports = []uint16{22} // in root, not in child
+		testcap.Set(&g, "ports", "22") // in root, not in child
 		if _, err := f.v.ValidateSubset(child, g, f.now); KindOf(err) != KindScope {
 			t.Fatalf("grandchild wider than child accepted: %v", err)
 		}
@@ -404,7 +397,7 @@ func TestMultiHopAttenuation(t *testing.T) {
 	if _, err := f.v.Authorize(tok, scan("192.168.56.110", f.now, 80)); err != nil {
 		t.Fatalf("chain at max depth should verify: %v", err)
 	}
-	if _, err := Attenuate(tok, childScope(f.now)); KindOf(err) != KindInvalid {
+	if _, err := f.v.Attenuate(tok, childScope(f.now)); KindOf(err) != KindInvalid {
 		t.Fatalf("chain longer than MaxBlocks must be refused, got %v", err)
 	}
 }
@@ -428,7 +421,7 @@ func TestInfoNeverContainsToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inf.ID) != 16 || inf.Depth != 0 || len(inf.Attenuations) != 0 || !strings.Contains(inf.Dump, `right("scan_tcp")`) {
+	if len(inf.ID) != 16 || inf.Depth != 0 || len(inf.Attenuations) != 0 || !strings.Contains(inf.Dump, `right("lab/scan_tcp")`) {
 		t.Fatalf("unexpected info: %+v", inf)
 	}
 }
@@ -503,16 +496,12 @@ func TestIPv6TargetAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := NewVerifier(pub, testAudience)
+	v, err := NewVerifier(pub, testAudience, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	tok, err := Issue(priv, testAudience, policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("fd00:1234::/64")},
-		Ports:    []uint16{443},
-		NotAfter: now.Add(10 * time.Minute),
-	})
+	tok, err := Issue(priv, testAudience, labpolicy.ScopeV2(testAudience, now.Add(10*time.Minute), []string{"fd00:1234::/64"}, []int{443}, nil), labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +521,7 @@ func FuzzCapabilityDoesNotPanic(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	v, err := NewVerifier(pub, testAudience)
+	v, err := NewVerifier(pub, testAudience, labpolicy.Profiles())
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -551,7 +540,7 @@ func TestContextAndRoleBindingAcrossDelegationChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := NewVerifier(pub, testAudience)
+	v, err := NewVerifier(pub, testAudience, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +550,7 @@ func TestContextAndRoleBindingAcrossDelegationChain(t *testing.T) {
 	// conflicting per-session equality check.
 	rootScope := rootScope(now)
 	rootScope.ContextID = "ctx_task_01"
-	root, err := Issue(priv, testAudience, rootScope)
+	root, err := Issue(priv, testAudience, rootScope, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,8 +572,8 @@ func TestContextAndRoleBindingAcrossDelegationChain(t *testing.T) {
 	child := mustAttenuate(t, root, cs)
 
 	// Grandchild further narrows ports to 443 only.
-	gs := cs
-	gs.Ports = []uint16{443}
+	gs := cs.Clone()
+	testcap.Set(&gs, "ports", "443")
 	gs.NotAfter = now.Add(2 * time.Minute)
 	if _, err := v.ValidateSubset(child, gs, now); err != nil {
 		t.Fatalf("valid grandchild rejected: %v", err)
@@ -632,10 +621,10 @@ func TestContextAndRoleBindingAcrossDelegationChain(t *testing.T) {
 
 	// Injected context/role facts in an adversarial block cannot spoof gateway facts.
 	spoofed := appendRaw(t, child, `context("ctx_task_01"); caller_role("worker");`)
-	if _, err := v.Authorize(spoofed, wrongCtx); KindOf(err) != KindScope {
+	if _, err := v.Authorize(spoofed, wrongCtx); KindOf(err) != KindInvalid {
 		t.Fatalf("spoofed context fact bypassed root context check: %v", err)
 	}
-	if _, err := v.Authorize(spoofed, wrongRole); KindOf(err) != KindScope {
+	if _, err := v.Authorize(spoofed, wrongRole); KindOf(err) != KindInvalid {
 		t.Fatalf("spoofed caller_role fact bypassed child role check: %v", err)
 	}
 }
@@ -647,7 +636,7 @@ func TestDelegationDepthEnforcementAndZeroTimestampRejection(t *testing.T) {
 	d0 := 0
 	s0 := rootScope(f.now)
 	s0.MaxDelegationDepth = &d0
-	root0, err := Issue(f.priv, testAudience, s0)
+	root0, err := Issue(f.priv, testAudience, s0, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +657,7 @@ func TestDelegationDepthEnforcementAndZeroTimestampRejection(t *testing.T) {
 	d1 := 1
 	s1 := rootScope(f.now)
 	s1.MaxDelegationDepth = &d1
-	root1, err := Issue(f.priv, testAudience, s1)
+	root1, err := Issue(f.priv, testAudience, s1, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,5 +679,208 @@ func TestDelegationDepthEnforcementAndZeroTimestampRejection(t *testing.T) {
 	// 4. Padding-only base64 Decode("====") MUST return KindInvalid.
 	if _, err := Decode("===="); KindOf(err) != KindInvalid {
 		t.Fatalf("expected KindInvalid on padding-only Decode, got %v", err)
+	}
+}
+
+func TestIndependentHalvesAndDelegation(t *testing.T) {
+	f := newFixture(t)
+	for _, pair := range [][4]string{{"0.0.0.0/1", "128.0.0.0/1", "1.2.3.4", "192.0.2.1"}, {"::/1", "8000::/1", "::1", "ffff::1"}} {
+		sc := labpolicy.ScopeV2(testAudience, f.now.Add(time.Hour), []string{pair[0]}, []int{80}, nil)
+		sc.Grants = append(sc.Grants, labpolicy.Grants([]string{pair[1]}, []int{443}, nil)...)
+		root, err := Issue(f.priv, testAudience, sc, labpolicy.Profiles())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, ip := range pair[2:] {
+			for j, ports := range [][]uint16{{80}, {443}, {80, 443}} {
+				_, err := f.v.Authorize(root, scan(ip, f.now, ports...))
+				if (i == j) != (err == nil) {
+					t.Fatalf("%s %v: %v", ip, ports, err)
+				}
+			}
+		}
+		for _, ports := range [][]int{{80, 443}, {80}} {
+			child := labpolicy.ScopeV2(testAudience, sc.NotAfter, pair[:2], ports, nil)
+			if _, err = f.v.Attenuate(root, child); KindOf(err) != KindScope {
+				t.Fatalf("combined grants: %v", err)
+			}
+		}
+		// Even when every individual address/port pair is allowed, a single
+		// child grant cannot take coverage from two different parents.
+		sc.Grants = append(sc.Grants, labpolicy.Grants([]string{pair[1]}, []int{80}, nil)...)
+		root, err = Issue(f.priv, testAudience, sc, labpolicy.Profiles())
+		if err != nil {
+			t.Fatal(err)
+		}
+		union := labpolicy.ScopeV2(testAudience, sc.NotAfter, pair[:2], []int{80}, nil)
+		if _, err = f.v.ValidateSubset(root, union, f.now); KindOf(err) != KindScope {
+			t.Fatalf("union preflight: %v", err)
+		}
+		if _, err = f.v.Inspect(testcap.Append(t, root, union, 0)); KindOf(err) != KindScope {
+			t.Fatalf("union parent: %v", err)
+		}
+	}
+}
+
+func TestBlockContextAndSemantics(t *testing.T) {
+	f := newFixture(t)
+	sc, err := rootScope(f.now).Normalize(labpolicy.Profiles())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, ctx, err := compileBlock(sc, testAudience, labpolicy.Profiles(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	altered := sc.Clone()
+	altered.NotAfter = altered.NotAfter.Add(time.Hour)
+	alt, err := altered.CanonicalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, other, _ := GenerateIssuerKey()
+	for _, tc := range []struct {
+		name, ctx string
+		key       ed25519.PrivateKey
+		source    string
+	}{
+		{"wrong signing key", string(alt), other, ""},
+		{"different checks", string(alt), f.priv, ""},
+		{"absent", "", f.priv, ""},
+		{"unsupported version", strings.Replace(ctx, `"version":2`, `"version":3`, 1), f.priv, ""},
+		{"duplicate", `{"version":2,` + ctx[1:], f.priv, ""},
+		{"noncanonical", ctx + " ", f.priv, ""},
+		{"v1", "", f.priv, `right("lab/scan_tcp");`},
+		{"missing semantics", ctx, f.priv, `right("lab/scan_tcp");`},
+		{"unsupported semantics", ctx, f.priv, `right("lab/scan_tcp"); check if semantics("scopelock-v3");`},
+		{"ambiguous semantics", ctx, f.priv, `right("lab/scan_tcp"); check if semantics("scopelock-v2") or semantics("other");`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			block := parsed
+			if tc.source != "" {
+				var err error
+				block, err = parser.FromStringBlock(tc.source)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			b, err := buildBlock(tc.key, nil, block, tc.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			token, err := b.Serialize()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.v.Inspect(token); err == nil {
+				t.Fatal("accepted invalid preflight")
+			}
+			if _, err = f.v.Authorize(token, scan("192.168.56.110", f.now, 80)); err == nil {
+				t.Fatal("accepted invalid authorization")
+			}
+		})
+	}
+	parent, _ := biscuit.Unmarshal(f.root)
+	bb := parent.CreateBlock()
+	child, _, err := compileBlock(sc, sc.Audience, labpolicy.Profiles(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bb.SetContext(string(alt))
+	if err = bb.AddBlock(child); err != nil {
+		t.Fatal(err)
+	}
+	forged, err := parent.Append(rand.Reader, bb.Build())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := forged.Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.v.Authorize(raw, scan("192.168.56.110", f.now, 80)); err == nil {
+		t.Fatal("mismatched attenuation checks")
+	}
+}
+
+func TestUniversalPrefixRejectedAtIssuance(t *testing.T) {
+	f := newFixture(t)
+	for _, prefix := range []string{"0.0.0.0/0", "::/0"} {
+		sc := labpolicy.ScopeV2(testAudience, f.now.Add(time.Hour), []string{prefix}, []int{80}, nil)
+		if token, err := Issue(f.priv, testAudience, sc, labpolicy.Profiles()); err == nil || len(token) != 0 || !strings.Contains(err.Error(), "/0 prefix is forbidden") {
+			t.Fatalf("unexpected issuance result for %s: %v", prefix, err)
+		}
+	}
+}
+
+// A replacement block can be internally consistent and have its own valid
+// proof, yet be signed by a key the preceding block never authorized.
+func TestForgedAttenuationContextSignedByDifferentKey(t *testing.T) {
+	f := newFixture(t)
+	original := testcap.Append(t, f.root, childScope(f.now), 0)
+	_, other, err := GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRoot, err := Issue(other, testAudience, rootScope(f.now), labpolicy.Profiles())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := childScope(f.now)
+	testcap.Set(&changed, "ports", "22", "80")
+	replacement := testcap.Append(t, otherRoot, changed, 0)
+	var valid, foreign pb.Biscuit
+	if err := proto.Unmarshal(original, &valid); err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.Unmarshal(replacement, &foreign); err != nil {
+		t.Fatal(err)
+	}
+	valid.Blocks[0] = foreign.Blocks[0]
+	valid.Proof = foreign.Proof
+	forged, err := proto.Marshal(&valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifiedScopes(forged, labpolicy.Profiles(), true); err != nil {
+		t.Fatalf("fixture must have matching context and checks: %v", err)
+	}
+	if _, err := f.v.Inspect(forged); KindOf(err) != KindInvalid {
+		t.Fatalf("foreign signing key accepted for preflight: %v", err)
+	}
+	if _, err := f.v.Authorize(forged, scan("192.168.56.110", f.now, 22)); KindOf(err) != KindInvalid {
+		t.Fatalf("foreign signing key accepted: %v", err)
+	}
+}
+
+func TestPreflightRejectsScalarWideningAtAnyBlock(t *testing.T) {
+	f := newFixture(t)
+	child := childScope(f.now)
+	d := 2
+	child.MaxDelegationDepth = &d
+	parent, err := f.v.Attenuate(f.root, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"expiry", "depth", "removed depth"} {
+		t.Run(name, func(t *testing.T) {
+			next := child.Clone()
+			switch name {
+			case "expiry":
+				next.NotAfter = next.NotAfter.Add(time.Second)
+			case "depth":
+				*next.MaxDelegationDepth++
+			case "removed depth":
+				next.MaxDelegationDepth = nil
+			}
+			if _, err := f.v.Attenuate(parent, next); KindOf(err) != KindScope {
+				t.Fatalf("attenuation accepted: %v", err)
+			}
+			chain := testcap.Append(t, parent, next, 0)
+			chain = testcap.Append(t, chain, child, 0)
+			if _, err := f.v.Inspect(chain); KindOf(err) != KindScope {
+				t.Fatalf("invalid intermediate scope passed: %v", err)
+			}
+		})
 	}
 }

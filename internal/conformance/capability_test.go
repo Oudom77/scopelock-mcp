@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,12 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eclipse-biscuit/biscuit-go/v2"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/compile"
 	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/testcap"
 )
 
 func authResult(t *testing.T, err error) outcome {
@@ -38,10 +39,11 @@ func authResult(t *testing.T, err error) outcome {
 }
 
 type authInput struct {
-	Scope                   policy.Scope
+	Scope                   fixtureScope
 	Audience                string
-	Child                   *policy.Scope
+	Child                   *fixtureScope
 	Blocks                  int
+	FactTotal               int `json:"fact_total"`
 	ExtraFacts              int `json:"extra_facts"`
 	Bytes                   int
 	Tool                    string
@@ -55,42 +57,70 @@ func runAuth(t *testing.T, raw json.RawMessage) outcome {
 	in := decode[authInput](t, raw)
 	pub, key, err := auth.GenerateIssuerKey()
 	check(t, err)
-	v, err := auth.NewVerifier(pub, "lab")
+	v, err := auth.NewVerifier(pub, "lab", labpolicy.Profiles())
 	check(t, err)
 	if in.Audience == "" {
 		in.Audience = "lab"
 	}
 	in.Scope.NotAfter = epoch.Add(120 * time.Second)
-	token, err := auth.Issue(key, in.Audience, in.Scope)
+	in.Scope.Audience = in.Audience
+	token, err := auth.Issue(key, in.Audience, in.Scope.ScopeV2, labpolicy.Profiles())
 	if err != nil {
+		// Match the frozen reason vocabulary to the actual v2 validation error.
+		for detail, reason := range map[string]string{
+			"at least one grant": "grants no operation", "empty constraint": "scan_tcp needs both networks and ports",
+			"int_set:": "port 0 is not a valid TCP port", "exceeds maximum 64": "at most 64 entries per list",
+			"max_delegation_depth must": "max_delegation_depth must be between 0 and 7", "invalid allowed_role": "invalid allowed role", "invalid context_id": "invalid context id",
+			"IPv4-mapped IPv6 prefix length": "IPv4-mapped IPv6 prefix length must be >= 96", "id_set:": "invalid artifact id",
+		} {
+			if strings.Contains(err.Error(), detail) {
+				return outcome{"deny", "scope: " + reason}
+			}
+		}
+		if strings.Contains(err.Error(), "/0 prefix is forbidden") {
+			return outcome{"deny", "scope"}
+		}
 		return outcome{"deny", err.Error()}
+	}
+	now := epoch.Add(time.Duration(in.Seconds) * time.Second)
+	req := testcap.Request(in.Tool, map[string]any{"target": in.Target.Addr().String(), "ports": in.Ports}, now)
+	if in.Tool == policy.OpReadLabArtifact {
+		req = testcap.Request(in.Tool, map[string]string{"artifact_id": in.Artifact}, now)
+	}
+	req.ContextID, req.CallerRole = in.Context, in.Role
+	if in.Target.IsValid() && !in.Target.IsSingleIP() {
+		// These rows probe containment of a whole delegation prefix.
+		probe := in.Scope.Clone()
+		testcap.Set(&probe, "target", in.Target.String())
+		if _, err := v.ValidateSubset(token, probe, now); err != nil {
+			return authResult(t, err)
+		}
 	}
 	if in.Child != nil {
 		if in.Child.NotAfter.IsZero() {
 			in.Child.NotAfter = in.Scope.NotAfter
 		}
-		token, err = auth.Attenuate(token, *in.Child)
-		check(t, err)
+		token = testcap.Append(t, token, in.Child.ScopeV2, 0)
 	}
 	for i := 1; i < in.Blocks; i++ {
-		token, err = auth.Attenuate(token, in.Scope)
+		token, err = v.Attenuate(token, in.Scope.ScopeV2)
 		if err != nil {
 			return authResult(t, err)
 		}
 	}
-	if in.ExtraFacts > 0 {
-		// Holder facts are local to the appended block. Leave issuer checks,
-		// rights and ambient request facts entirely to ScopeLock.
-		b, err := biscuit.Unmarshal(token)
+	if in.FactTotal > 0 {
+		p, _ := v.Profiles().Lookup(req.Tool)
+		facts, err := compile.AmbientFacts(compile.AmbientRequest{Profile: p, Extracted: req.Args, Contract: req.Contract, Now: now, Audience: "lab", Depth: 1, ContextID: in.Context, CallerRole: in.Role})
 		check(t, err)
-		block := b.CreateBlock()
-		for i := range in.ExtraFacts {
-			check(t, block.AddFact(biscuit.Fact{Predicate: biscuit.Predicate{Name: "padding", IDs: []biscuit.Term{biscuit.Integer(i)}}}))
+		rights, err := in.Scope.Operations()
+		check(t, err)
+		in.ExtraFacts = in.FactTotal - len(facts) - len(rights)
+		if in.ExtraFacts <= 0 {
+			t.Fatal("invalid padding")
 		}
-		padded, err := b.Append(rand.Reader, block.Build())
-		check(t, err)
-		token, err = padded.Serialize()
-		check(t, err)
+	}
+	if in.ExtraFacts > 0 {
+		token = testcap.Append(t, token, in.Scope.ScopeV2, in.ExtraFacts)
 	}
 	if in.Bytes > 0 {
 		// Pad the outer envelope with an unknown protobuf field so the exact
@@ -101,18 +131,14 @@ func runAuth(t *testing.T, raw json.RawMessage) outcome {
 			t.Fatal("unexpected wire size")
 		}
 	}
-	req := policy.Request{
-		Operation: in.Tool, Target: in.Target, Ports: in.Ports, Artifact: in.Artifact,
-		ContextID: in.Context, CallerRole: in.Role, Now: epoch.Add(time.Duration(in.Seconds) * time.Second),
-	}
 	_, err = v.Authorize(token, req)
 	return authResult(t, err)
 }
 
 type delegationInput struct {
-	Parent    policy.Scope
+	Parent    fixtureScope
 	Targets   []string
-	Ports     []int64
+	Ports     []int
 	Artifacts []string
 	TTL       int
 	ParentTTL int `json:"parent_ttl"`
@@ -134,7 +160,7 @@ func runDelegation(t *testing.T, raw json.RawMessage) outcome {
 	default:
 		t.Fatal("unknown delegation path")
 	}
-	token, err := auth.Issue(l.key, "lab", in.Parent)
+	token, err := auth.Issue(l.key, "lab", in.Parent.ScopeV2, labpolicy.Profiles())
 	check(t, err)
 	svc := delegation.Service{Verifier: l.br.Verifier, Store: delegation.NewStore(0, l.clock), MaxTTL: 5 * time.Minute, Now: l.clock}
 	ref := auth.Encode(token)
@@ -143,7 +169,7 @@ func runDelegation(t *testing.T, raw json.RawMessage) outcome {
 		check(t, err)
 	}
 	res, err := svc.Delegate(delegation.Request{
-		Parent: ref, Targets: in.Targets, Ports: in.Ports, Artifacts: in.Artifacts, TTL: time.Duration(in.TTL) * time.Second,
+		Parent: ref, Grants: labpolicy.Grants(in.Targets, in.Ports, in.Artifacts), TTL: time.Duration(in.TTL) * time.Second,
 	})
 	if err != nil && in.Path != "" {
 		return outcome{"deny", err.Error()}
@@ -168,8 +194,8 @@ func runDelegation(t *testing.T, raw json.RawMessage) outcome {
 }
 
 func (l *lab) brokerDelegation(t *testing.T, in delegationInput) outcome {
-	parent, _, grant := l.root(t, in.Parent)
-	childScope := policy.Scope{Artifacts: in.Artifacts}
+	parent, _, grant := l.root(t, in.Parent.ScopeV2)
+	childScope := policy.ScopeV2{Grants: labpolicy.Grants(nil, nil, in.Artifacts)}
 	var registered []string
 	switch in.Path {
 	case "broker-worker":
@@ -200,11 +226,11 @@ func (l *lab) brokerDelegation(t *testing.T, in delegationInput) outcome {
 
 // Probe the signed boundary directly so session expiry cannot mask a
 // longer-lived child. The exact deadline offset comes from the golden row.
-func (l *lab) signedLifetime(t *testing.T, token []byte, scope policy.Scope, expiry time.Time) outcome {
+func (l *lab) signedLifetime(t *testing.T, token []byte, scope policy.ScopeV2, expiry time.Time) outcome {
 	if !scope.NotAfter.Equal(expiry) {
 		t.Fatal("grant expiry differs from the stored scope")
 	}
-	req := policy.ArtifactRequest(scope.Artifacts[0], expiry)
+	req := testcap.Request(policy.OpReadLabArtifact, map[string]string{"artifact_id": scope.Grants[0].Constraints["artifact_id"].Values[0]}, expiry)
 	req.ContextID, req.CallerRole = scope.ContextID, policy.RoleWorker
 	_, err := l.br.Verifier.Authorize(token, req)
 	check(t, err)

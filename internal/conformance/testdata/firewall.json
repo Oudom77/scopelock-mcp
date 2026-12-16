@@ -490,10 +490,11 @@
   {
     "id": "firewall-scan-case",
     "layer": "firewall",
-    "description": "Single uppercased field name accepted by Go",
+    "description": "Uppercased field names fail exact profile matching",
     "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"scan_tcp","args":{"TARGET":"192.0.2.1","PORTS":[80]}},
-    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
-    "class": "baseline"
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "correction",
+    "correction": "Exact profile field names are required to avoid ambiguous argument keys"
   },
   {
     "id": "firewall-read-extra",
@@ -634,10 +635,11 @@
   {
     "id": "firewall-read-case",
     "layer": "firewall",
-    "description": "Single uppercased field name accepted by Go",
+    "description": "Uppercased field names fail exact profile matching",
     "inputs": {"scope":{"networks":["192.0.2.0/24","2001:db8::/64"],"ports":[80,443],"artifacts":["auth-log-01","web-access-01"]},"tool":"read_lab_artifact","args":{"ARTIFACT_ID":"auth-log-01"}},
-    "expected": {"decision":"allow","reason":"AUTH_ALLOWED"},
-    "class": "baseline"
+    "expected": {"decision":"deny","reason":"TOOL_ARGUMENT_DENIED"},
+    "class": "correction",
+    "correction": "Exact profile field names are required to avoid ambiguous argument keys"
   },
   {
     "id": "firewall-json-truncated",

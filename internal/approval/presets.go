@@ -37,7 +37,7 @@ func MissionPresets(c *Ceiling) []MissionPreset {
 		return fallbackMissionPresets()
 	}
 
-	ceilScope, maxTTL, _, err := c.parsed()
+	_, maxTTL, _, err := c.parsed()
 	if err != nil {
 		return []MissionPreset{}
 	}
@@ -62,11 +62,12 @@ func MissionPresets(c *Ceiling) []MissionPreset {
 		}
 	}
 
-	ports := make([]int, len(ceilScope.Ports))
-	for i, p := range ceilScope.Ports {
-		ports[i] = int(p)
-	}
-	artifacts := slices.Clone(ceilScope.Artifacts)
+	ports := slices.Clone(c.Ports)
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	artifacts := slices.Clone(c.Artifacts)
+	slices.Sort(artifacts)
+	artifacts = slices.Compact(artifacts)
 
 	webPorts := intersectWebPorts(ports)
 	webArtifacts := filterWebArtifacts(artifacts)

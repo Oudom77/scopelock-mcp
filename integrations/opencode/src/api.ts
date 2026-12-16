@@ -59,13 +59,15 @@ export async function fetchProposal(
 ): Promise<ApiResult<ProposalView>> {
   if (cfg.urlError) return { ok: false, error: cfg.urlError }
   try {
-    const resp = await fetch(`${cfg.adapterUrl}/adapter/v1/proposals/${encodeURIComponent(proposalId)}`, {
-      headers: adapterHeaders(cfg),
+    const resp = await fetch(`${cfg.approvalUrl}/operator/proposals`, {
+      headers: hostUIHeaders(cfg),
       redirect: "error",
       signal: AbortSignal.timeout(2000),
     })
     if (!resp.ok) return { ok: false, status: resp.status, error: await parseError(resp) }
-    return { ok: true, data: (await resp.json()) as ProposalView }
+    const { proposals } = (await resp.json()) as { proposals: ProposalView[] }
+    const data = proposals.find((p) => p.proposal_id === proposalId && p.status === "pending")
+    return data ? { ok: true, data } : { ok: false, error: "Proposal is no longer pending" }
   } catch (err: any) {
     return { ok: false, error: String(err?.message || "Failed to load proposal") }
   }

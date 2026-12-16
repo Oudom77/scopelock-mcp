@@ -83,7 +83,7 @@ func TestActionableReasonsOtherCategories(t *testing.T) {
 	}{
 		"expired":           {audit.CapabilityExpired, "capability has expired", "Arm a new mission"},
 		"revoked":           {audit.CapabilityRevoked, "revoked", "fresh mission"},
-		"contract mismatch": {audit.ToolContractMismatch, "mismatch", "scopelock-admin pin --upstream <url> --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json"},
+		"contract mismatch": {audit.ToolContractMismatch, "mismatch", "scopelock-admin pin --tool <reviewed-tool> --upstream <url> --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json"},
 		"no mission":        {audit.TaskCapabilityMissing, "no active mission", "Approve a step-up request"},
 		"rate limited":      {audit.RateLimited, "too many", "Wait for the cooldown"},
 	}

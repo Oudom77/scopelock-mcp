@@ -53,7 +53,7 @@ secrets/backend.secret: | build
 setup: build secrets/issuer.key secrets/backend.secret
 	go mod download
 	@$(MOCK) --listen 127.0.0.1:19000 --control-listen "" --secret-file secrets/backend.secret & echo $$! > .mock.pid; sleep 1; \
-	  $(ADMIN) pin --upstream http://127.0.0.1:19000/mcp --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json; rc=$$?; \
+	  $(ADMIN) pin --tool scan_tcp --tool read_lab_artifact --upstream http://127.0.0.1:19000/mcp --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json; rc=$$?; \
 	  kill `cat .mock.pid`; rm -f .mock.pid; exit $$rc
 	$(ADMIN) issue --key secrets/issuer.key --policy configs/root-policy.json --out state/task.cap
 	@echo "setup complete. Next: make up  (or: ./bin/scopelock opencode)"
@@ -91,7 +91,7 @@ demo-live: build
 docker-setup: build secrets/issuer.key secrets/backend.secret
 	mkdir -p state
 	docker compose up -d --build backend
-	docker compose run --rm admin pin --upstream http://backend:9000/mcp --backend-secret-file /work/secrets/backend.secret --out /work/state/contracts.pinned.json
+	docker compose run --rm admin pin --tool scan_tcp --tool read_lab_artifact --upstream http://backend:9000/mcp --backend-secret-file /work/secrets/backend.secret --out /work/state/contracts.pinned.json
 	$(ADMIN) issue --key secrets/issuer.key --policy configs/root-policy.json --out state/task.cap
 
 docker-up:

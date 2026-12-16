@@ -1,0 +1,106 @@
+{
+  "read_lab_artifact": {
+    "description": "Return a synthetic lab artifact by identifier.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "description": "identifier of a predefined lab artifact",
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact_id"
+      ],
+      "type": "object"
+    },
+    "name": "read_lab_artifact",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "synthetic": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "content",
+        "synthetic"
+      ],
+      "type": "object"
+    }
+  },
+  "scan_tcp": {
+    "description": "Report the simulated state of TCP ports on a lab host.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "ports": {
+          "description": "TCP ports to check",
+          "items": {
+            "type": "integer"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "target": {
+          "description": "IPv4 or IPv6 address of the lab host",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "ports"
+      ],
+      "type": "object"
+    },
+    "name": "scan_tcp",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "results": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "port": {
+                "type": "integer"
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "port",
+              "state"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "simulated": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "results",
+        "simulated"
+      ],
+      "type": "object"
+    }
+  }
+}

@@ -36,8 +36,9 @@ Native OpenCode (`v2.2.5+`) server and TUI plugin for **ScopeLock Flow** (`docs/
   - `🛡 ScopeLock · ACTIVE 29m 42s` — active mission with a live countdown.
   - `🛡 ScopeLock · PAUSED` — mission is paused (all protected calls are denied without revoking).
   - `🛡 ScopeLock · REVOKED` — mission was revoked for this OpenCode session (start a new OpenCode session to begin a new mission).
-- **Mission Card**: appears automatically inside OpenCode the first time the agent requests protected authority. Shows a plain-language summary of what the agent wants, inline-editable **Targets**, **Ports**, and **Artifacts** (`Tab` to edit), a **Duration** picker (`5m / 15m / 30m / 1h`), **Approve** (`Enter`) / **Deny** (`Esc`), and a collapsed **Technical details** expander (`d`) — IDs are never shown unless you open details.
-- **Difference Card**: when the agent needs more authority than the active mission allows, a Difference Card highlights **only what is new** (e.g. `+ Port 8080 on 10.0.0.5`) alongside the already-approved scope. Approving signs a fresh mission and supersedes the previous grant.
+- **Mission Card** shows each grant separately, including its operation, typed fields, canonical CIDRs and the short SHA-256 scope digest. Use ↑ and ↓ to page through long cards. Press Enter to approve or Esc to deny.
+- **Narrowing** uses Tab to cycle through available edits. Press Enter to send the edit, then review the updated card and digest. A second Enter approves that revision. Full mode displays the complete canonical scope and allows only a decision on the whole proposal.
+- **Difference Card** shows each new grant outside the existing authority and each change to expiry, delegation depth, role or context. Approving replaces the mission and preserves the previous grants independently.
 - **Mission Control Overlay**: open anytime with **`Alt+M`**, the Command Palette (`Ctrl+P` → **ScopeLock: Mission Control**), **`/scopelock`**, or by clicking the shield status slot. Shows:
   - Active mission scope and live countdown.
   - **Session Tree** with helper/sub-agent sessions nested under their parent, including automatically narrowed (attenuated) helper scopes.
@@ -70,6 +71,9 @@ Be explicit about what native in-TUI approvals protect against — and what they
 A `FLOW.md`-compliant fake adapter (`:18090`) and approval service (`:18095`) plus an end-to-end tmux verification driver live under `dev/`:
 
 ```bash
+# Test typed card rendering, digest binding and edits with Node 22.6+
+npm --prefix integrations/opencode test
+
 # Run the full tmux E2E suite against the dev fake (autostart/stop, built-in guard,
 # Mission Card, Difference Card, Mission Control, pause/resume/revoke, abort/cancel, leak grep)
 python3 integrations/opencode/dev/verify_e2e.py

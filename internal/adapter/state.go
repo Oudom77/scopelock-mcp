@@ -15,7 +15,8 @@ import (
 
 type grantState struct {
 	broker.GrantView
-	Status string `json:"status"`
+	Display scope  `json:"display"`
+	Status  string `json:"status"`
 }
 
 func (s *server) grantStatus(g broker.GrantView) string {
@@ -90,7 +91,7 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 			if g.GrantID != tree.current.GrantID {
 				status = s.grantStatus(g)
 			}
-			grants = append(grants, grantState{g, status})
+			grants = append(grants, grantState{g, s.display(g.Scope), status})
 		}
 		for _, p := range s.open {
 			if p.view.ContextID == tree.id && p.view.ID != "" && p.view.Status == "pending" {

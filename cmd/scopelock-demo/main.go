@@ -18,16 +18,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"os"
 	"strings"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/labenv"
 	"scopelock-mcp/internal/mcpclient"
 	"scopelock-mcp/internal/mocktool"
-	"scopelock-mcp/internal/policy"
 )
 
 type demo struct {
@@ -199,7 +198,7 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 		}
 		ctxScope := labenv.DefaultRootScope(time.Now())
 		ctxScope.ContextID = "ctx_demo_task"
-		ctxRoot, err := auth.Issue(env.IssuerKey, labenv.Audience, ctxScope)
+		ctxRoot, err := auth.Issue(env.IssuerKey, labenv.Audience, ctxScope, labpolicy.Profiles())
 		if err != nil {
 			return err
 		}
@@ -207,10 +206,7 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 		if err != nil {
 			return err
 		}
-		del, err := env.Broker.Delegate(orchSess, rootGrant.GrantID, policy.Scope{
-			Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
-			Ports:    []uint16{80, 443},
-		}, 5*time.Minute)
+		del, err := env.Broker.Delegate(orchSess, rootGrant.GrantID, labpolicy.ScopeV2(labenv.Audience, time.Time{}, []string{"192.168.56.110/32"}, []int{80, 443}, nil), 5*time.Minute)
 		if err != nil {
 			return err
 		}

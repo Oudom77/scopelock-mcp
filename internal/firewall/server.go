@@ -48,6 +48,12 @@ func callerHostFromContext(ctx context.Context) string {
 // The tool definitions below are the gateway's own reviewed text. They are
 // what the agent sees. Upstream tool descriptions are never relayed.
 
+const grantsParam = `"grants":{"type":"array","minItems":1,"maxItems":32,"description":"Independent ScopeV2 grants. Omit targets, ports and artifact_ids when using grants.","items":{
+ "type":"object","additionalProperties":false,"required":["tool","contract","profile","constraints"],"properties":{
+ "tool":{"type":"object","additionalProperties":false,"required":["upstream","tool"],"properties":{"upstream":{"type":"string"},"tool":{"type":"string"}}},
+ "contract":{"type":"string"},"profile":{"type":"string"},
+ "constraints":{"type":"object","additionalProperties":{"type":"object","additionalProperties":false,"required":["primitive","values"],"properties":{"primitive":{"type":"string"},"values":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":64}}}}
+ }}}`
 const capabilityParam = `"capability":{"type":"string","description":"Optional capability reference (cap_... handle or base64url Biscuit token) when not using an authenticated broker session."}`
 const grantIDParam = `"grant_id":{"type":"string","description":"Optional non-secret broker grant identifier when multiple grants are bound to the session."}`
 
@@ -78,6 +84,7 @@ var (
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 			`"capability":{"type":"string","description":"Parent capability reference (omit when using an authenticated broker session, or when the gateway is in implicit-grant mode and get_task_capability returned no capability)."},` +
 			grantIDParam + `,` +
+			grantsParam + `,` +
 			`"targets":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Hosts or networks the worker may scan: IP addresses or CIDR prefixes, e.g. [\"192.168.56.110\"]. Requires ports."},` +
 			`"ports":{"type":"array","maxItems":64,"items":{"type":"integer","minimum":1,"maximum":65535},"description":"TCP ports the worker may scan, e.g. [80,443]. Requires targets."},` +
 			`"artifact_ids":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Lab artifacts the worker may read. Omit if none."},` +
@@ -93,6 +100,7 @@ var (
 		Description: "Request Just-in-Time Step-Up human approval when no active mission exists (get_task_capability returned TASK_CAPABILITY_UNAVAILABLE) OR when the user's task requires targets, ports, or artifacts outside the active mission's approved_scope. Clearly separate explicit user requirements from AI-inferred permissions. Returns the human-approved scope (and result.capability (cap_...) unless the gateway is in implicit-grant mode) on approval, or decision:deny if rejected or timed out.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_summary"],"properties":{` +
 			`"task_summary":{"type":"string","maxLength":500,"description":"Concise plain-English summary of the user's task and why these permissions are requested."},` +
+			grantsParam + `,` +
 			`"targets":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Requested lab IP addresses or CIDR ranges for scan_tcp, e.g. [\"192.168.56.110\"]. Requires ports."},` +
 			`"ports":{"type":"array","maxItems":64,"items":{"type":"integer","minimum":1,"maximum":65535},"description":"Requested TCP ports for scan_tcp, e.g. [80, 443]. Requires targets."},` +
 			`"artifact_ids":{"type":"array","maxItems":64,"items":{"type":"string"},"description":"Requested lab artifact IDs for read_lab_artifact, e.g. [\"web-access-01\"]. Omit if none."},` +

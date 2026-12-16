@@ -51,7 +51,7 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 	for _, t := range a.Targets {
 		p, err := policy.ParseNetwork(t)
 		if err != nil {
-			deny(&ev, audit.ToolArgumentDenied, err.Error())
+			deny(&ev, audit.ToolArgumentDenied, "invalid network")
 			return g.finish(ev, nil)
 		}
 		normTargets = append(normTargets, p.String())
@@ -102,11 +102,14 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 		return g.finish(ev, nil)
 	}
 
+	grants, err := requestedGrants(a.Grants, a.Targets, normPorts, a.ArtifactIDs)
+	if err != nil || (a.Grants != nil && a.Ports != nil) {
+		deny(&ev, audit.ToolArgumentDenied, "ambiguous or invalid grant selection")
+		return g.finish(ev, nil)
+	}
 	propIn := approval.ProposalInput{
 		TaskSummary:          strings.TrimSpace(a.TaskSummary),
-		Targets:              normTargets,
-		Ports:                normPorts,
-		ArtifactIDs:          a.ArtifactIDs,
+		Grants:               grants,
 		TTLSeconds:           int(a.TTLSeconds),
 		AllowDelegation:      a.AllowDelegation,
 		MaxDelegationDepth:   a.MaxDelegationDepth,
@@ -127,7 +130,7 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 				deny(&ev, audit.ApprovalCeilingDenied, apiErr.Message)
 			case "INVALID_PROPOSAL":
 				g.cfg.Limiter.RecordInvalid(rateKey)
-				deny(&ev, audit.ToolArgumentDenied, apiErr.Message)
+				deny(&ev, audit.ToolArgumentDenied, "invalid proposal")
 			default:
 				deny(&ev, audit.ApprovalUnavailable, apiErr.Message)
 			}
@@ -140,10 +143,10 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 	ev.ContextID = submitResp.Proposal.ContextID
 	ev.Params = map[string]any{
 		"proposal_id":  submitResp.Proposal.ID,
-		"targets":      submitResp.Proposal.ProposedScope.Targets,
-		"ports":        submitResp.Proposal.ProposedScope.Ports,
-		"artifact_ids": submitResp.Proposal.ProposedScope.ArtifactIDs,
-		"ttl_seconds":  submitResp.Proposal.ProposedScope.TTLSeconds,
+		"targets":      normTargets,
+		"ports":        normPorts,
+		"artifact_ids": a.ArtifactIDs,
+		"ttl_seconds":  a.TTLSeconds,
 	}
 
 	waitResp, err := g.cfg.ApprovalClient.WaitAndConsume(ctx, submitResp.Proposal.ID)
@@ -182,6 +185,11 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 	inf, err := g.cfg.Verifier.Inspect(tokenBytes)
 	if err != nil {
 		denyAuth(&ev, err, audit.InvalidCapability)
+		return g.finish(ev, nil)
+	}
+	if !matchesIssuedGrant(inf, grant) || grant.ApprovedScopeHash != waitResp.Proposal.Digest ||
+		grant.ProposalID != submitResp.Proposal.ID || grant.ContextID != submitResp.Proposal.ContextID || waitResp.Proposal.ID != grant.ProposalID {
+		deny(&ev, audit.InvalidCapability, "approved scope mismatch")
 		return g.finish(ev, nil)
 	}
 	setCapability(&ev, inf)
@@ -250,4 +258,18 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 		out["note"] = "Human approved and signed a fresh Biscuit capability. Use this handle ONLY as the parent for delegate_capability within approved_scope, and never print it to the user."
 	}
 	return g.finish(ev, out)
+}
+
+// Bind the returned metadata to the verified token before displaying,
+// caching or binding a grant, including when retrieving an active mission.
+func matchesIssuedGrant(inf auth.Info, grant *approval.IssuedGrant) bool {
+	if inf.Depth != 0 || inf.ID != grant.CapabilityID || !inf.Scope.NotAfter.Equal(grant.ExpiresAt) || (inf.Scope.ContextID != "" && inf.Scope.ContextID != grant.ContextID) {
+		return false
+	}
+	signed, err := inf.Scope.Digest()
+	if err != nil || signed != grant.ApprovedScopeHash {
+		return false
+	}
+	reviewed, err := grant.ApprovedScope.Digest()
+	return err == nil && reviewed == signed
 }

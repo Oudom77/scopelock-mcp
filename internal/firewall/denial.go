@@ -2,13 +2,13 @@ package firewall
 
 import (
 	"fmt"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/primitive"
 )
 
 // Scope-denial causes recorded in the audit Params["scope_denial_cause"].
@@ -48,100 +48,65 @@ type denialDetail struct {
 //
 // When trusted is false, granted is ignored and the result reports only the
 // requested values with cause "unknown".
-func describeScopeDenial(req policy.Request, granted policy.Scope, trusted bool) denialDetail {
+func describeScopeDenial(req policy.Request, granted policy.ScopeV2, trusted bool) denialDetail {
 	d := denialDetail{Cause: causeUnknown}
-	switch req.Operation {
-	case policy.OpScanTCP:
-		if req.Target.IsValid() {
-			d.OffendingTarget = req.Target.String()
-		}
-		d.OffendingPorts = slices.Clone(req.Ports)
-	case policy.OpReadLabArtifact:
-		d.OffendingArtifact = req.Artifact
-	}
-	if !trusted {
-		d.Reason = untrustedReason(req)
-		return d
-	}
-
-	d.Trusted = true
-	for _, n := range granted.Networks {
-		d.AllowedTargets = append(d.AllowedTargets, n.String())
-	}
-	d.AllowedPorts = slices.Clone(granted.Ports)
-	d.AllowedArtifacts = slices.Clone(granted.Artifacts)
-
-	switch req.Operation {
-	case policy.OpScanTCP:
-		if !granted.GrantsScan() {
-			d.Cause = causeOperation
-			d.Reason = "scan_tcp is not granted by this capability"
-			return d
-		}
-		if !targetAllowed(req.Target, granted.Networks) {
-			d.Cause = causeTarget
-			d.Reason = fmt.Sprintf("target %s is outside the granted networks [%s]",
-				req.Target.Addr(), strings.Join(d.AllowedTargets, ","))
-			return d
-		}
-		var bad []uint16
-		for _, p := range req.Ports {
-			if !slices.Contains(granted.Ports, p) {
-				bad = append(bad, p)
+	if req.Args != nil {
+		d.OffendingArtifact = req.Args.Constrained["artifact_id"].Canonical
+		if target := req.Args.Constrained["target"]; target.Valid() {
+			d.OffendingTarget = req.Grant().Constraints["target"].Values[0]
+			for _, v := range req.Args.Constrained["ports"].Ints {
+				d.OffendingPorts = append(d.OffendingPorts, uint16(v))
 			}
 		}
-		if len(bad) > 0 {
-			d.Cause = causePorts
-			d.OffendingPorts = bad
-			d.Reason = fmt.Sprintf("port(s) %s are outside the granted ports [%s]",
-				joinPorts(bad), joinPorts(granted.Ports))
-			return d
-		}
-	case policy.OpReadLabArtifact:
-		if !granted.GrantsArtifacts() {
-			d.Cause = causeOperation
-			d.Reason = "read_lab_artifact is not granted by this capability"
-			return d
-		}
-		if !slices.Contains(granted.Artifacts, req.Artifact) {
-			d.Cause = causeArtifact
-			d.Reason = fmt.Sprintf("artifact %s is outside the granted artifacts [%s]",
-				req.Artifact, strings.Join(granted.Artifacts, ","))
-			return d
-		}
-	default:
-		d.Cause = causeOperation
-		d.Reason = fmt.Sprintf("operation %s is not granted by this capability", req.Operation)
+	}
+	d.Reason = fmt.Sprintf("%s of %s port(s) %s is not permitted by this capability", req.Tool.Tool, d.OffendingTarget+d.OffendingArtifact, joinPorts(d.OffendingPorts))
+	if !trusted {
 		return d
 	}
-	// The request fits the scope the gateway recorded, so the denial came from
-	// something else (context, role, delegation depth, a narrower block...).
-	d.Reason = untrustedReason(req)
-	return d
-}
-
-func untrustedReason(req policy.Request) string {
-	switch req.Operation {
-	case policy.OpScanTCP:
-		return fmt.Sprintf("scan_tcp of %s port(s) %s is not permitted by this capability",
-			req.Target.Addr(), joinPorts(req.Ports))
-	case policy.OpReadLabArtifact:
-		return fmt.Sprintf("read_lab_artifact of %s is not permitted by this capability", req.Artifact)
-	}
-	return fmt.Sprintf("operation %s is not permitted by this capability", req.Operation)
-}
-
-func targetAllowed(target netip.Prefix, networks []netip.Prefix) bool {
-	if !target.IsValid() {
-		return false
-	}
-	addr := target.Addr().Unmap()
-	for _, n := range networks {
-		if n.Contains(addr) {
-			return true
+	d.Trusted = true
+	var matches []policy.Grant
+	for _, g := range granted.Grants {
+		if g.Tool == req.Tool {
+			matches = append(matches, g)
 		}
 	}
-	return false
+	if len(matches) == 0 {
+		d.Cause = causeOperation
+		d.Reason = req.Tool.Tool + " is not granted by this capability"
+		return d
+	}
+	// A flat diagnostic is sound only for a single grant. Do not suggest
+	// that a port from one applies to the networks of another.
+	if len(matches) != 1 {
+		return d
+	}
+	c := matches[0].Constraints
+	if d.OffendingArtifact != "" {
+		d.AllowedArtifacts = c["artifact_id"].Values
+		if !slices.Contains(d.AllowedArtifacts, d.OffendingArtifact) {
+			d.Cause = causeArtifact
+			d.Reason = fmt.Sprintf("artifact %s is outside the granted artifacts [%s]", d.OffendingArtifact, strings.Join(d.AllowedArtifacts, ","))
+		}
+	} else if d.OffendingTarget != "" {
+		d.AllowedTargets = c["target"].Values
+		for _, raw := range c["ports"].Values {
+			v, _ := strconv.Atoi(raw)
+			d.AllowedPorts = append(d.AllowedPorts, uint16(v))
+		}
+		slices.Sort(d.AllowedPorts)
+		target := req.Args.Constrained["target"]
+		if !(primitive.CIDR{}).Covers(d.AllowedTargets, target) {
+			d.Cause = causeTarget
+			d.Reason = fmt.Sprintf("target %s is outside the granted networks [%s]", target.Canonical, strings.Join(d.AllowedTargets, ","))
+		} else {
+			d.OffendingPorts = slices.DeleteFunc(d.OffendingPorts, func(v uint16) bool { return slices.Contains(d.AllowedPorts, v) })
+			if len(d.OffendingPorts) > 0 {
+				d.Cause = causePorts
+				d.Reason = fmt.Sprintf("port(s) %s are outside the granted ports [%s]", joinPorts(d.OffendingPorts), joinPorts(d.AllowedPorts))
+			}
+		}
+	}
+	return d
 }
 
 func joinPorts(ports []uint16) string {
@@ -155,8 +120,8 @@ func joinPorts(ports []uint16) string {
 // hasScope reports whether a scope grants anything at all. An empty scope is
 // treated as "no trusted record" (e.g. a broker root grant, whose GrantView
 // does not carry a scope).
-func hasScope(s policy.Scope) bool {
-	return len(s.Networks) > 0 || len(s.Ports) > 0 || len(s.Artifacts) > 0
+func hasScope(s policy.ScopeV2) bool {
+	return len(s.Grants) > 0
 }
 
 // enrichScopeDenial records the requested target/ports/artifact (and, only
@@ -165,7 +130,7 @@ func hasScope(s policy.Scope) bool {
 // concise, non-secret reason. It runs only after the authorization decision
 // has been made and never changes it. Tokens, cap_ handles, and slsess_
 // session tokens are never written.
-func enrichScopeDenial(ev *audit.Event, req policy.Request, granted policy.Scope, trusted bool) {
+func enrichScopeDenial(ev *audit.Event, req policy.Request, granted policy.ScopeV2, trusted bool) {
 	d := describeScopeDenial(req, granted, trusted)
 	if ev.Params == nil {
 		ev.Params = map[string]any{}

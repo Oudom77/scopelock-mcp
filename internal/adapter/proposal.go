@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,50 +20,22 @@ import (
 	"scopelock-mcp/internal/strictjson"
 )
 
-type proposalKey struct{ caller, tool, target, ports string }
+type proposalKey struct{ caller, tool, args string }
 
 func keyFor(caller string, req policy.Request) proposalKey {
-	target := req.Artifact
-	if req.Target.IsValid() {
-		target = req.Target.String()
-	}
-	var ports string
-	if len(req.Ports) > 0 {
-		sorted := slices.Clone(req.Ports)
-		slices.Sort(sorted)
-		parts := make([]string, len(sorted))
-		for i, p := range sorted {
-			parts[i] = strconv.Itoa(int(p))
-		}
-		ports = strings.Join(parts, ",")
-	}
-	return proposalKey{caller, req.Operation, target, ports}
-}
-
-func rawArgsFor(req policy.Request) json.RawMessage {
-	if req.Operation == policy.OpScanTCP {
-		ports := make([]int, len(req.Ports))
-		for i, p := range req.Ports {
-			ports[i] = int(p)
-		}
-		b, _ := json.Marshal(object{"target": req.Target.Addr().String(), "ports": ports})
-		return b
-	}
-	b, _ := json.Marshal(object{"artifact_id": req.Artifact})
-	return b
+	return proposalKey{caller, req.Tool.Tool, string(req.Args.CanonicalJSON)}
 }
 
 type proposalView struct {
 	approval.Proposal
-	Kind    string     `json:"kind"`
-	Summary string     `json:"summary"`
-	Diff    difference `json:"diff"`
+	Kind    string `json:"kind"`
+	Summary string `json:"summary"`
 }
 
 type proposal struct {
-	key            proposalKey
-	view           proposalView
-	ports          []uint16
+	key  proposalKey
+	view proposalView
+
 	rawArgs        json.RawMessage
 	baseGrant      string
 	missionExpired bool
@@ -193,8 +163,8 @@ func (s *server) withdraw(p *proposal, reason string) {
 // even when the HTTP client disconnects or several polls resume together.
 func (s *server) startLocked(caller session.Session, tree *mission, req policy.Request, intent string) *proposal {
 	key := keyFor(caller.ID, req)
-	d := delta(tree.current.Scope, req)
-	summary := display(narrow(req)).summary()
+
+	summary := s.display(narrow(req)).summary()
 	kind := "mission"
 	if tree.current.GrantID != "" {
 		kind = "expand"
@@ -204,9 +174,10 @@ func (s *server) startLocked(caller session.Session, tree *mission, req policy.R
 	}
 	in := approval.ProposalInput{
 		SessionID: caller.ID, ContextID: tree.id, TaskSummary: intent, TTLSeconds: tree.ttlSeconds,
-		Targets:     append(d.Current.Targets, d.Add.Targets...),
-		Ports:       append(d.Current.Ports, d.Add.Ports...),
-		ArtifactIDs: append(d.Current.Artifacts, d.Add.Artifacts...),
+		BaseCapabilityID: tree.current.CapabilityID,
+	}
+	if !req.Grant().CoveredBy(tree.current.Scope.Grants) {
+		in.Grants = []policy.Grant{req.Grant()}
 	}
 	if tree.current.GrantID != "" {
 		sc := tree.current.Scope
@@ -222,8 +193,8 @@ func (s *server) startLocked(caller session.Session, tree *mission, req policy.R
 			in.MaxDelegationDepth = &depth
 		}
 	}
-	p := &proposal{key: key, ports: req.Ports, rawArgs: rawArgsFor(req), baseGrant: tree.current.GrantID, ready: make(chan struct{}), done: make(chan struct{}),
-		view: proposalView{Kind: kind, Summary: summary, Diff: d}}
+	p := &proposal{key: key, rawArgs: req.Args.CanonicalJSON, baseGrant: tree.current.GrantID, ready: make(chan struct{}), done: make(chan struct{}),
+		view: proposalView{Kind: kind, Summary: summary}}
 	p.view.ContextID = tree.id
 	s.open[key] = p
 	go s.submit(tree, p, in)
@@ -363,15 +334,15 @@ func (s *server) bindLocked(tree *mission, p *proposal, grant *approval.IssuedGr
 	if !s.broker.Now().Before(grant.ExpiresAt) {
 		return "expired"
 	}
-	hash, err := approval.HashCanonicalScope(grant.ApprovedScope)
-	if err != nil || hash != grant.ApprovedScopeHash || hash != p.view.ApprovedScopeHash {
+	sc, err := grant.ApprovedScope.Normalize(s.broker.Verifier.Profiles())
+	if err != nil || sc.ContextID != tree.id || !sc.NotAfter.Equal(grant.ExpiresAt) {
+		return "invalid_grant"
+	}
+	hash, err := sc.Digest()
+	if err != nil || hash != grant.ApprovedScopeHash || hash != p.view.ApprovedScopeHash || hash != p.view.Digest {
 		return "invalid_grant"
 	}
 	token, err := auth.Decode(grant.Token)
-	if err != nil {
-		return "invalid_grant"
-	}
-	sc, err := grant.ApprovedScope.ToPolicyScope(tree.id, "", grant.ExpiresAt)
 	if err != nil {
 		return "invalid_grant"
 	}
@@ -391,11 +362,11 @@ func (s *server) bindLocked(tree *mission, p *proposal, grant *approval.IssuedGr
 		}
 		s.events.add(tree.id, root.ID, "superseded", "Previous mission replaced.", object{"grant_id": p.baseGrant})
 	}
-	tree.ttlSeconds = grant.ApprovedScope.TTLSeconds
+	tree.ttlSeconds = int(sc.NotAfter.Sub(p.view.CreatedAt.Truncate(time.Second)) / time.Second)
 	tree.ended = false
 	tree.current = view
 	tree.grants = append(tree.grants, view)
-	s.events.add(tree.id, root.ID, "approved", fmt.Sprintf("Approved to %s for %s.", display(sc).summary(), time.Duration(grant.ApprovedScope.TTLSeconds)*time.Second), object{"proposal_id": p.view.ID, "grant_id": view.GrantID})
+	s.events.add(tree.id, root.ID, "approved", fmt.Sprintf("Approved to %s for %s.", s.display(sc).summary(), time.Duration(tree.ttlSeconds)*time.Second), object{"proposal_id": p.view.ID, "grant_id": view.GrantID})
 	return ""
 }
 

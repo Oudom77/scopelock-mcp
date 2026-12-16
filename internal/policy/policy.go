@@ -5,12 +5,16 @@
 package policy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
-	"sort"
+	"strconv"
 	"time"
+
+	"scopelock-mcp/internal/primitive"
+	"scopelock-mcp/internal/profile"
 )
 
 // Operation names and caller roles.
@@ -22,111 +26,6 @@ const (
 	MaxPortsPerRequest = 64
 	MaxScopeEntries    = 64
 )
-
-// Scope is the set of permissions a capability block grants (authority block)
-// or restricts to (attenuation block).
-//
-// A nil/empty Networks+Ports pair means scan_tcp is not granted; an empty
-// Artifacts slice means read_lab_artifact is not granted.
-//
-// ContextID is the stable root authorization context (task/root-session ID)
-// shared across a delegation tree. Setting ContextID on a root capability binds
-// the entire tree to that context without conflicting across child sessions.
-// AllowedRole, when set on an attenuation block (e.g., "worker"), restricts
-// exercise of that capability to callers authenticated with that role.
-type Scope struct {
-	Networks    []netip.Prefix `json:"networks,omitempty"`
-	Ports       []uint16       `json:"ports,omitempty"`
-	Artifacts   []string       `json:"artifacts,omitempty"`
-	NotAfter    time.Time      `json:"not_after"`
-	ContextID   string         `json:"context_id,omitempty"`
-	AllowedRole string         `json:"allowed_role,omitempty"`
-	// MaxDelegationDepth, when non-nil, cryptographically bounds the number of
-	// Biscuit attenuation blocks allowed (0 = no delegation permitted).
-	MaxDelegationDepth *int `json:"max_delegation_depth,omitempty"`
-}
-
-// GrantsScan reports whether the scope includes the scan_tcp operation.
-func (s Scope) GrantsScan() bool { return len(s.Networks) > 0 && len(s.Ports) > 0 }
-
-// GrantsArtifacts reports whether the scope includes read_lab_artifact.
-func (s Scope) GrantsArtifacts() bool { return len(s.Artifacts) > 0 }
-
-// Operations lists the operations the scope grants.
-func (s Scope) Operations() []string {
-	var ops []string
-	if s.GrantsScan() {
-		ops = append(ops, OpScanTCP)
-	}
-	if s.GrantsArtifacts() {
-		ops = append(ops, OpReadLabArtifact)
-	}
-	return ops
-}
-
-// Normalize validates the scope and returns a canonical copy: prefixes
-// masked, ports and artifacts sorted and de-duplicated.
-func (s Scope) Normalize() (Scope, error) {
-	out := Scope{
-		NotAfter:    s.NotAfter.UTC().Truncate(time.Second),
-		ContextID:   s.ContextID,
-		AllowedRole: s.AllowedRole,
-	}
-	if s.MaxDelegationDepth != nil {
-		if *s.MaxDelegationDepth < 0 || *s.MaxDelegationDepth > 7 {
-			return Scope{}, errors.New("scope: max_delegation_depth must be between 0 and 7")
-		}
-		d := *s.MaxDelegationDepth
-		out.MaxDelegationDepth = &d
-	}
-	if out.ContextID != "" && !ValidIdentifier(out.ContextID) {
-		return Scope{}, errors.New("scope: invalid context id")
-	}
-	if out.AllowedRole != "" && out.AllowedRole != RoleOrchestrator && out.AllowedRole != RoleWorker {
-		return Scope{}, errors.New("scope: invalid allowed role")
-	}
-	if s.NotAfter.IsZero() {
-		return Scope{}, errors.New("scope: expiration is required")
-	}
-	if (len(s.Networks) == 0) != (len(s.Ports) == 0) {
-		return Scope{}, errors.New("scope: scan_tcp needs both networks and ports")
-	}
-	if len(s.Networks) > MaxScopeEntries || len(s.Ports) > MaxScopeEntries || len(s.Artifacts) > MaxScopeEntries {
-		return Scope{}, fmt.Errorf("scope: at most %d entries per list", MaxScopeEntries)
-	}
-	for _, p := range s.Networks {
-		norm, err := normalizePrefix(p)
-		if err != nil {
-			return Scope{}, err
-		}
-		if !slices.Contains(out.Networks, norm) {
-			out.Networks = append(out.Networks, norm)
-		}
-	}
-	sort.Slice(out.Networks, func(i, j int) bool { return out.Networks[i].String() < out.Networks[j].String() })
-	for _, p := range s.Ports {
-		if p == 0 {
-			return Scope{}, errors.New("scope: port 0 is not a valid TCP port")
-		}
-		if !slices.Contains(out.Ports, p) {
-			out.Ports = append(out.Ports, p)
-		}
-	}
-	slices.Sort(out.Ports)
-	for _, a := range s.Artifacts {
-		if !ValidArtifactID(a) {
-			return Scope{}, errors.New("scope: invalid artifact id")
-		}
-		if !slices.Contains(out.Artifacts, a) {
-			out.Artifacts = append(out.Artifacts, a)
-		}
-	}
-	slices.Sort(out.Artifacts)
-	if !out.GrantsScan() && !out.GrantsArtifacts() {
-		return Scope{}, errors.New("scope: grants no operation")
-	}
-	return out, nil
-}
 
 // ValidArtifactID accepts only short lowercase identifiers. Anything that
 // could be read as a path (slashes, dots, backslashes) is rejected here, long
@@ -162,84 +61,74 @@ func ValidIdentifier(id string) bool {
 	return true
 }
 
-// Request is one concrete, already type-checked tool call to authorize.
+// Request holds the canonical arguments extracted from a verified profile.
 type Request struct {
-	Operation string
-	// Target is the single address a scan_tcp call names. For delegation
-	// subset probes TargetPrefix is set instead (see ContainingPrefixes).
-	Target netip.Prefix
-	Ports  []uint16
-	// Artifact is the identifier a read_lab_artifact call names.
-	Artifact string
-	// ContextID is the authenticated root authorization context supplied by
-	// the gateway/broker, never by untrusted tool arguments.
-	ContextID string
-	// CallerRole is the authenticated caller role ("orchestrator" or "worker")
-	// supplied by the gateway/broker, never by untrusted tool arguments.
-	CallerRole string
-	// Now is the evaluation time supplied by the gateway, never the client.
-	Now time.Time
+	Tool                  ToolKey
+	Args                  *profile.ExtractedArgs
+	Contract              string
+	ContextID, CallerRole string
+	Now                   time.Time
 }
 
-// ScanRequest builds a Request for scanning a single address.
-func ScanRequest(target netip.Addr, ports []uint16, now time.Time) Request {
-	target = target.Unmap()
-	return Request{
-		Operation: OpScanTCP,
-		Target:    netip.PrefixFrom(target, target.BitLen()),
-		Ports:     ports,
-		Now:       now,
+func Extract(profiles *ProfileMap, key ToolKey, raw json.RawMessage, now time.Time) (Request, error) {
+	r := Request{Tool: key, Now: now}
+	p, ok := profiles.Lookup(key)
+	if !ok {
+		return r, errors.New("unknown operation")
 	}
+	r.Contract = p.Contract
+	var err error
+	r.Args, err = p.Extract(raw)
+	return r, err
 }
 
-// ArtifactRequest builds a Request for reading one lab artifact.
-func ArtifactRequest(id string, now time.Time) Request {
-	return Request{Operation: OpReadLabArtifact, Artifact: id, Now: now}
-}
-
-// ContainingPrefixes returns every CIDR prefix that fully contains p, from
-// p itself up to the /0 default route, computed with net/netip.
-//
-// This is how ScopeLock bridges CIDR containment into Biscuit Datalog, which
-// has no IP arithmetic: the gateway asserts one target_within("<prefix>")
-// fact for each returned prefix, and a capability check such as
-//
-//	check if target_within("192.168.56.0/24")
-//
-// succeeds exactly when the request target lies inside 192.168.56.0/24.
-// The facts are derived by the gateway from the real tool argument; the
-// client never supplies them.
-func normalizePrefix(p netip.Prefix) (netip.Prefix, error) {
-	if !p.IsValid() {
-		return netip.Prefix{}, errors.New("scope: invalid network prefix")
-	}
-	if p.Addr().Zone() != "" {
-		return netip.Prefix{}, errors.New("scope: zoned addresses are not supported")
-	}
-	if p.Addr().Is4In6() {
-		if p.Bits() < 96 {
-			return netip.Prefix{}, errors.New("scope: IPv4-mapped IPv6 prefix length must be >= 96")
+// Grant is the narrowest constraint expressible for this request. Only
+// extracted arguments enter proposal generation or delegation planning.
+func (r Request) Grant() Grant {
+	g := Grant{Tool: r.Tool, Contract: r.Contract, Profile: r.Args.ProfileDigest, Constraints: map[string]Constraint{}}
+	for name, a := range r.Args.Constrained {
+		vals := []string{a.Canonical}
+		if a.Primitive == "int_set" {
+			vals = nil
+			for _, i := range a.Ints {
+				vals = append(vals, strconv.FormatInt(i, 10))
+			}
+		} else if a.Primitive == "cidr" {
+			addr := netip.MustParseAddr(a.Canonical)
+			vals[0] = netip.PrefixFrom(addr, addr.BitLen()).String()
 		}
-		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		g.Constraints[name] = Constraint{Primitive: a.Primitive, Values: vals}
 	}
-	p = p.Masked()
-	if !p.IsValid() {
-		return netip.Prefix{}, errors.New("scope: invalid network prefix")
-	}
-	return p, nil
+	return g
 }
 
-func ContainingPrefixes(p netip.Prefix) []netip.Prefix {
-	norm, err := normalizePrefix(p)
-	if err != nil {
-		return nil
+func (g Grant) CoveredBy(grants []Grant) bool {
+	return slices.ContainsFunc(grants, g.SubsetOf)
+}
+
+func (s ScopeV2) Clone() ScopeV2 {
+	out := s
+	out.Grants = slices.Clone(s.Grants)
+	for i, g := range s.Grants {
+		out.Grants[i].Constraints = map[string]Constraint{}
+		for k, v := range g.Constraints {
+			v.Values = slices.Clone(v.Values)
+			out.Grants[i].Constraints[k] = v
+		}
 	}
-	addr := norm.Addr()
-	out := make([]netip.Prefix, 0, norm.Bits()+1)
-	for bits := norm.Bits(); bits >= 0; bits-- {
-		out = append(out, netip.PrefixFrom(addr, bits).Masked())
+	if s.MaxDelegationDepth != nil {
+		d := *s.MaxDelegationDepth
+		out.MaxDelegationDepth = &d
 	}
 	return out
+}
+
+func ParseNetwork(s string) (netip.Prefix, error) {
+	v, err := (primitive.CIDR{}).Canonical(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.ParsePrefix(v)
 }
 
 // ParseTarget parses a scan target: a literal IPv4/IPv6 address, no zone, no
@@ -254,23 +143,6 @@ func ParseTarget(s string) (netip.Addr, error) {
 		return netip.Addr{}, errors.New("target must not carry an IPv6 zone")
 	}
 	return addr.Unmap(), nil
-}
-
-// ParseNetwork parses "10.0.0.0/24" or a bare address (treated as a host
-// route), returning the masked prefix.
-func ParseNetwork(s string) (netip.Prefix, error) {
-	if p, err := netip.ParsePrefix(s); err == nil {
-		norm, nerr := normalizePrefix(p)
-		if nerr != nil {
-			return netip.Prefix{}, errors.New("network must be a valid non-zoned CIDR prefix or IP address")
-		}
-		return norm, nil
-	}
-	addr, err := ParseTarget(s)
-	if err != nil {
-		return netip.Prefix{}, errors.New("network must be a literal CIDR prefix or IP address")
-	}
-	return netip.PrefixFrom(addr, addr.BitLen()), nil
 }
 
 // ValidatePorts converts untrusted integers to TCP ports, rejecting anything

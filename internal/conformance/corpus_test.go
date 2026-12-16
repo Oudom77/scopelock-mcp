@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,6 +27,7 @@ type scenario struct {
 	Inputs      json.RawMessage `json:"inputs"`
 	Expected    outcome         `json:"expected"`
 	Class       string          `json:"class"`
+	Correction  string          `json:"correction,omitempty"`
 	Observed    *outcome        `json:"observed,omitempty"`
 }
 
@@ -49,6 +51,7 @@ func decode[T any](t *testing.T, data []byte) T {
 }
 
 func TestBaseline(t *testing.T)     { runCorpus(t, "baseline") }
+func TestCorrections(t *testing.T)  { runCorpus(t, "correction") }
 func TestKnownDefects(t *testing.T) { runCorpus(t, "defect") }
 
 func runCorpus(t *testing.T, class string) {
@@ -59,6 +62,8 @@ func runCorpus(t *testing.T, class string) {
 	files, err := filepath.Glob("testdata/*.json")
 	check(t, err)
 	seen := map[string]bool{}
+	recalibrated := 0
+	classes := map[string]int{}
 	counts := map[string]int{}
 	for _, path := range files {
 		data, err := os.ReadFile(path)
@@ -68,17 +73,39 @@ func runCorpus(t *testing.T, class string) {
 				t.Fatalf("%s: duplicate or incomplete case %q", path, c.ID)
 			}
 			seen[c.ID] = true
+			classes[c.Class]++
+			if c.Layer == "auth" {
+				in := decode[authInput](t, c.Inputs)
+				if in.FactTotal > 0 {
+					family := "v6"
+					if in.Target.Addr().Is4() {
+						family = "v4"
+					}
+					if c.ID != fmt.Sprintf("auth-facts-%s-%d", family, in.FactTotal) || in.ExtraFacts != 0 {
+						t.Fatalf("wrong fact probe %s", c.ID)
+					}
+				}
+				if in.FactTotal > 0 && c.Expected.Decision == "allow" {
+					if c.Class != "baseline" || (in.FactTotal != 254 && in.FactTotal != 255) {
+						t.Fatalf("unexpected fact calibration %s", c.ID)
+					}
+					recalibrated++
+				}
+			}
 			want := c.Expected
 			switch c.Class {
 			case "baseline":
-				if c.Observed != nil {
+				if c.Observed != nil || c.Correction != "" {
 					t.Fatalf("%s: baseline with observed result", c.ID)
 				}
 			case "defect":
 				if c.Observed == nil || *c.Observed == want || c.Observed.Decision == "" || c.Observed.Reason == "" {
 					t.Fatalf("%s: missing distinct defect observation", c.ID)
 				}
-				want = *c.Observed
+			case "correction":
+				if c.Correction == "" || c.Observed != nil || want.Decision != "deny" {
+					t.Fatal("invalid correction", c.ID)
+				}
 			default:
 				t.Fatalf("%s: unknown class %q", c.ID, c.Class)
 			}
@@ -94,8 +121,11 @@ func runCorpus(t *testing.T, class string) {
 			})
 		}
 	}
-	if len(seen) < 200 {
-		t.Fatalf("only %d corpus cases", len(seen))
+	if recalibrated != 4 {
+		t.Fatalf("got %d recalibrated allow probes, want 4", recalibrated)
+	}
+	if len(seen) != 449 || classes["baseline"] != 436 || classes["correction"] != 8 || classes["defect"] != 5 {
+		t.Fatalf("unexpected corpus counts: %v", classes)
 	}
 	if class == "baseline" {
 		for layer := range runners {
@@ -103,7 +133,7 @@ func runCorpus(t *testing.T, class string) {
 				t.Errorf("missing %s", layer)
 			}
 		}
-	} else if counts["adapter"] < 3 || counts["contract"] < 2 {
+	} else if class == "defect" && (counts["adapter"] < 3 || counts["contract"] < 2) {
 		t.Error("missing defect evidence")
 	}
 	t.Logf("%s: %v", class, counts)

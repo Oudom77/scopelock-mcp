@@ -1,0 +1,78 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { createRequire } from "node:module"
+
+// Some distribution builds omit Node's bundled TypeScript support.
+async function loadFormatter() {
+  try {
+    return await import("../src/format.ts")
+  } catch (err) {
+    if (err.code !== "ERR_NO_TYPESCRIPT") throw err
+    const require = createRequire(import.meta.url)
+    const { code } = require("@babel/core").transformFileSync("src/format.ts", {
+      plugins: [require("@babel/plugin-transform-typescript")],
+    })
+    return import("data:text/javascript;base64," + Buffer.from(code).toString("base64"))
+  }
+}
+const { formatDiffLines, formatScopePlain, formatModelDenial, decision, shortDigest, narrowingOptions } = await loadFormatter()
+
+const display = (network, values) => ({
+  op: "example/query", verb: "Query",
+  fields: [
+    { field: "address", primitive: "cidr", display: [network] },
+    { field: "numbers", primitive: "int_set", display: values },
+  ],
+})
+const grant = (g) => ({
+  tool: { upstream: "example", tool: "query" },
+  constraints: Object.fromEntries(g.fields.map((f) => [f.field, { primitive: f.primitive, values: f.display }])),
+})
+const a = display("192.0.2.0/24", ["1", "2"])
+const b = display("198.51.100.10/32", ["3", "4"])
+const changes = ["expiry", "delegation depth", "role", "context"].map(field => ({ field, before: "old", after: "new" }))
+const proposal = {
+  proposal_id: "prop_only_for_operator", digest: "sha256:" + "a".repeat(64),
+  diff: { mode: "diff", current: [a], add: [b], changes },
+  proposed_scope: { version: 2, grants: [grant(a), grant(b)], max_delegation_depth: 2, not_after: "2030-01-01T00:00:00Z" },
+  base_scope: { grants: [grant(a)] },
+}
+
+test("typed difference includes only newly granted fields and one line per scalar", () => {
+  assert.deepEqual(formatDiffLines(proposal.diff), [
+    "+ Query (example/query)", '  address [cidr] ["198.51.100.10/32"]', '  numbers [int_set] ["3","4"]',
+    "expiry old → new", "delegation depth old → new", "role old → new", "context old → new",
+  ])
+  assert.equal(formatScopePlain([a,b]), "Query address 192.0.2.0/24 numbers 1, 2 | Query address 198.51.100.10/32 numbers 3, 4")
+  const denied = JSON.parse(formatModelDenial({ tool: "query", reason: "declined", allowed: [a, b] }))
+  assert.deepEqual(denied.allowed, [a,b])
+})
+
+test("narrowing preserves the base, needs a second decision and echoes the displayed digest in full", () => {
+  const options = narrowingOptions(proposal, 0)
+  const edit = options.find((o) => o.label.includes('"3"')).apply()
+  assert.deepEqual(edit.grants[0], grant(a))
+  assert.deepEqual(edit.grants[1].constraints.numbers.values, ["4"])
+  assert.deepEqual(proposal.proposed_scope.grants[1], grant(b))
+  assert.equal(options.filter((o) => o.label.startsWith("Remove ")).length, 3)
+  assert.throws(() => decision(proposal, true, edit))
+  assert.deepEqual(decision(proposal, false, edit), {
+    proposal_id: proposal.proposal_id, digest: proposal.digest, approve: false, edited_scope: edit,
+  })
+  const next = { ...proposal, digest: "sha256:" + "b".repeat(64), proposed_scope: edit }
+  assert.equal(shortDigest(next.digest), "sha256:bbbbbbbbbbbb")
+  for (const approve of [true, false]) assert.deepEqual(decision(next, approve), {
+    proposal_id: next.proposal_id, digest: next.digest, approve,
+  })
+  assert.throws(() => decision({ ...next, digest: "" }, true))
+})
+
+test("full mode shows every byte of the proposal and disables partial edits", () => {
+  const full = JSON.stringify(proposal.proposed_scope)
+  const p = { ...proposal, diff: { mode: "full", full } }
+  assert.deepEqual(formatDiffLines(p.diff), [full])
+  assert.deepEqual(narrowingOptions(p), [])
+  assert.throws(() => decision(p, false, p.proposed_scope))
+  assert.equal(decision(p, true).digest, proposal.digest)
+  assert.throws(() => formatDiffLines({ mode: "full" }))
+})

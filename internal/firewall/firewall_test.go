@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"net/netip"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"scopelock-mcp/internal/approval"
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
@@ -20,6 +21,7 @@ import (
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/revocation"
 	"scopelock-mcp/internal/session"
+	"scopelock-mcp/internal/testcap"
 	"scopelock-mcp/internal/toolcontract"
 )
 
@@ -38,7 +40,7 @@ type lab struct {
 	now     time.Time
 	root    []byte // serialized root token
 	rootRef string // handle with NO trusted scope (like an admin-provided root)
-	rootSc  policy.Scope
+	rootSc  policy.ScopeV2
 }
 
 func newLab(t *testing.T) *lab {
@@ -50,17 +52,12 @@ func newLab(t *testing.T) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := auth.NewVerifier(pub, "test-gateway")
+	v, err := auth.NewVerifier(pub, "test-gateway", labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := policy.Scope{
-		Networks:  []netip.Prefix{netip.MustParsePrefix("192.168.56.0/24")},
-		Ports:     []uint16{22, 80, 443, 8080},
-		Artifacts: []string{"auth-log-01", "web-access-01"},
-		NotAfter:  now.Add(30 * time.Minute),
-	}
-	root, err := auth.Issue(priv, "test-gateway", scope)
+	scope := labpolicy.ScopeV2("test-gateway", now.Add(30*time.Minute), []string{"192.168.56.0/24"}, []int{22, 80, 443, 8080}, []string{"auth-log-01", "web-access-01"})
+	root, err := auth.Issue(priv, "test-gateway", scope, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +86,15 @@ func newLab(t *testing.T) *lab {
 // child delegates a trusted child limited to the given ports/artifacts.
 func (l *lab) child(t *testing.T, ports []int64, artifacts []string) (handle string, token []byte) {
 	t.Helper()
-	req := delegation.Request{Parent: l.rootRef, TTL: time.Minute, Artifacts: artifacts}
+	var targets []string
 	if len(ports) > 0 {
-		req.Targets = []string{"192.168.56.0/24"}
-		req.Ports = ports
+		targets = []string{"192.168.56.0/24"}
 	}
+	ps := make([]int, len(ports))
+	for i, v := range ports {
+		ps[i] = int(v)
+	}
+	req := delegation.Request{Parent: l.rootRef, TTL: time.Minute, Grants: labpolicy.Grants(targets, ps, artifacts)}
 	res, err := l.svc.Delegate(req)
 	if err != nil {
 		t.Fatalf("delegate: %v", err)
@@ -116,13 +117,14 @@ func (l *lab) scan(ctx context.Context, capRef, target string, ports ...int) (au
 // this with Biscuit itself). The gateway still enforces the intersection.
 func (l *lab) widen(t *testing.T, tok []byte, ports []uint16) []byte {
 	t.Helper()
-	s := l.rootSc
-	s.Ports = ports
-	out, err := auth.Attenuate(tok, s)
-	if err != nil {
-		t.Fatalf("attenuate: %v", err)
+	s := l.rootSc.Clone()
+	var values []string
+	for _, v := range ports {
+		values = append(values, strconv.Itoa(int(v)))
 	}
-	return out
+	testcap.Set(&s, "ports", values...)
+	return testcap.Append(t, tok, s, 0)
+
 }
 
 func portsParam(t *testing.T, ev audit.Event, key string) []uint16 {
@@ -218,14 +220,8 @@ func TestOfflineWideningDeniedAndReportsTrustedPorts(t *testing.T) {
 	handle, childTok := l.child(t, []int64{80, 443}, nil)
 	widened := l.widen(t, childTok, []uint16{22, 80, 443, 8080})
 
-	// Sanity: the widened token's own dump now mentions the wider ports in its
-	// last block, which is exactly what a dump parser would have trusted.
-	inf, err := l.v.Inspect(widened)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(inf.Dump, "22") {
-		t.Fatal("test setup: widening block not present in dump")
+	if _, err := l.v.Inspect(widened); auth.KindOf(err) != auth.KindScope {
+		t.Fatalf("widened block accepted for preflight: %v", err)
 	}
 
 	// (1) The gateway holds this token under a handle with the scope it granted.
@@ -261,7 +257,7 @@ func TestOfflineWideningDeniedAndReportsTrustedPorts(t *testing.T) {
 	}
 }
 
-func mustScopeOf(t *testing.T, l *lab, handle string) policy.Scope {
+func mustScopeOf(t *testing.T, l *lab, handle string) policy.ScopeV2 {
 	t.Helper()
 	sc, ok := l.svc.Store.ScopeOf(handle)
 	if !ok {
@@ -317,17 +313,14 @@ func TestBrokeredSessionDenialUsesGrantViewScope(t *testing.T) {
 	}
 	rootScope := l.rootSc
 	rootScope.ContextID = "ctx_test"
-	rootTok, err := auth.Issue(l.priv, "test-gateway", rootScope)
+	rootTok, err := auth.Issue(l.priv, "test-gateway", rootScope, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := br.BindRoot(orch, rootTok, rootScope.NotAfter); err != nil {
 		t.Fatal(err)
 	}
-	out, err := br.Delegate(orch, "", policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.0/24")},
-		Ports:    []uint16{80, 443},
-	}, time.Minute)
+	out, err := br.Delegate(orch, "", labpolicy.ScopeV2("test-gateway", time.Time{}, []string{"192.168.56.0/24"}, []int{80, 443}, nil), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,8 +343,8 @@ func TestBrokeredSessionDenialUsesGrantViewScope(t *testing.T) {
 
 func TestMissionHandleCarriesApprovedScope(t *testing.T) {
 	l := newLab(t)
-	approved := approvalScope()
-	sc, ok := missionPolicyScope(approved, "ctx_x", l.now.Add(time.Minute))
+	approved := labpolicy.ScopeV2("test-gateway", l.now.Add(time.Minute), []string{"192.168.56.0/24"}, []int{80, 443}, nil)
+	sc, ok := missionPolicyScope(approved, "ctx_x", l.now.Add(time.Minute).Truncate(time.Second))
 	if !ok {
 		t.Fatal("approved scope did not convert")
 	}
@@ -360,7 +353,7 @@ func TestMissionHandleCarriesApprovedScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, ok := l.svc.Store.ScopeOf(h)
-	if !ok || !reflect.DeepEqual(got.Ports, []uint16{80, 443}) {
+	if !ok || !reflect.DeepEqual(got.Grants[0].Constraints["ports"].Values, []string{"443", "80"}) {
 		t.Fatalf("mission scope = %+v ok=%v", got, ok)
 	}
 	// Cached: same capability ID returns the same handle (scope preserved).
@@ -413,28 +406,24 @@ func TestAuditAndResponseContainNoSecrets(t *testing.T) {
 }
 
 func TestDescribeScopeDenialPure(t *testing.T) {
-	trusted := policy.Scope{
-		Networks:  []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")},
-		Ports:     []uint16{80},
-		Artifacts: []string{"a-1"},
-	}
+	trusted := labpolicy.ScopeV2("test-gateway", time.Time{}, []string{"10.0.0.0/24"}, []int{80}, []string{"a-1"})
 	scan := func(target string, ports ...uint16) policy.Request {
-		return policy.Request{Operation: policy.OpScanTCP, Target: netip.MustParsePrefix(target), Ports: ports}
+		return testcap.Request(policy.OpScanTCP, map[string]any{"target": netip.MustParsePrefix(target).Addr().String(), "ports": ports}, time.Now())
 	}
 	cases := []struct {
 		name    string
 		req     policy.Request
-		granted policy.Scope
+		granted policy.ScopeV2
 		trusted bool
 		cause   string
 	}{
 		{"target", scan("8.8.8.8/32", 80), trusted, true, "target"},
 		{"ports", scan("10.0.0.5/32", 80, 22), trusted, true, "ports"},
 		{"in scope", scan("10.0.0.5/32", 80), trusted, true, "unknown"},
-		{"artifact", policy.Request{Operation: policy.OpReadLabArtifact, Artifact: "b-2"}, trusted, true, "artifact"},
-		{"operation", policy.Request{Operation: "other"}, trusted, true, "operation"},
-		{"no artifacts granted", policy.Request{Operation: policy.OpReadLabArtifact, Artifact: "a-1"}, policy.Scope{
-			Networks: trusted.Networks, Ports: trusted.Ports}, true, "operation"},
+		{"artifact", testcap.Request(policy.OpReadLabArtifact, map[string]string{"artifact_id": "b-2"}, time.Now()), trusted, true, "artifact"},
+		{"operation", policy.Request{Tool: policy.ToolKey{Tool: "other"}}, trusted, true, "operation"},
+		{"no artifacts granted", testcap.Request(policy.OpReadLabArtifact, map[string]string{"artifact_id": "a-1"}, time.Now()), policy.ScopeV2{
+			Grants: trusted.Grants[:1]}, true, "operation"},
 		{"untrusted", scan("10.0.0.5/32", 22), trusted, false, "unknown"},
 	}
 	for _, tc := range cases {
@@ -447,14 +436,5 @@ func TestDescribeScopeDenialPure(t *testing.T) {
 				t.Fatalf("untrusted detail carries an allowed list: %+v", d)
 			}
 		})
-	}
-}
-
-func approvalScope() approval.CanonicalScope {
-	return approval.CanonicalScope{
-		Operations: []string{policy.OpScanTCP},
-		Targets:    []string{"192.168.56.0/24"},
-		Ports:      []int{80, 443},
-		TTLSeconds: 60,
 	}
 }

@@ -32,6 +32,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
@@ -274,17 +275,12 @@ func (g *Gateway) checkRevocation(ev *audit.Event, revIDs []string) bool {
 	return true
 }
 
-// missionPolicyScope converts the human-approved canonical scope returned by
-// the trusted approval server into a policy.Scope for diagnostics.
-func missionPolicyScope(c approval.CanonicalScope, contextID string, expiresAt time.Time) (policy.Scope, bool) {
-	sc, err := c.ToPolicyScope(contextID, "", expiresAt)
-	if err != nil || !hasScope(sc) {
-		return policy.Scope{}, false
-	}
-	return sc, true
+func missionPolicyScope(c policy.ScopeV2, contextID string, expiresAt time.Time) (policy.ScopeV2, bool) {
+	sc, err := c.Normalize(labpolicy.Profiles())
+	return sc, err == nil && sc.NotAfter.Equal(expiresAt) && (sc.ContextID == "" || sc.ContextID == contextID)
 }
 
-func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt time.Time, scope policy.Scope, haveScope bool) (string, error) {
+func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt time.Time, scope policy.ScopeV2, haveScope bool) (string, error) {
 	g.missionMu.Lock()
 	defer g.missionMu.Unlock()
 	now := g.cfg.Now()
@@ -334,68 +330,30 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
 		return g.record(ev, nil)
 	}
-	var req policy.Request
-	var args map[string]any
-	var capRef, grantID string
-	switch tool {
-	case policy.OpScanTCP:
-		var a scanArgs
-		var dst any = &a
-		if host {
-			dst = &a.scanInput
-		}
-		if err := decodeStrict(raw, dst); err != nil {
-			deny(&ev, audit.ToolArgumentDenied, err.Error())
-			return g.record(ev, nil)
-		}
-		// Do not record raw unvalidated strings (could contain misplaced bearer
-		// material) until parsed as a literal IP address.
-		ev.Params = map[string]any{"port_count": len(a.Ports), "capability": refKind(a.Capability)}
-		target, err := policy.ParseTarget(a.Target)
-		if err != nil {
-			ev.Params["target"] = "(rejected)"
-			deny(&ev, audit.ToolArgumentDenied, err.Error())
-			return g.record(ev, nil)
-		}
-		ports, err := policy.ValidatePorts(a.Ports)
-		if err != nil {
-			ev.Params["target"] = target.String()
-			deny(&ev, audit.ToolArgumentDenied, err.Error())
-			return g.record(ev, nil)
-		}
-		ev.Params = map[string]any{"target": target.String(), "ports": ports, "capability": refKind(a.Capability)}
-		req = policy.ScanRequest(target, ports, g.cfg.Now())
-		// Forward the values the gateway validated, not the client's raw JSON.
-		intPorts := make([]int, len(ports))
-		for i, p := range ports {
-			intPorts[i] = int(p)
-		}
-		args = map[string]any{"target": target.String(), "ports": intPorts}
-		capRef, grantID = a.Capability, a.GrantID
-	case policy.OpReadLabArtifact:
-		var a artifactArgs
-		var dst any = &a
-		if host {
-			dst = &a.artifactInput
-		}
-		if err := decodeStrict(raw, dst); err != nil {
-			deny(&ev, audit.ToolArgumentDenied, err.Error())
-			return g.record(ev, nil)
-		}
-		ev.Params = map[string]any{"capability": refKind(a.Capability)}
-		if !policy.ValidArtifactID(a.ArtifactID) {
-			ev.Params["artifact_id"] = "(rejected)"
-			deny(&ev, audit.ToolArgumentDenied, "artifact_id must be a predefined lab artifact identifier (lowercase letters, digits, '-' and '_')")
-			return g.record(ev, nil)
-		}
-		ev.Params["artifact_id"] = a.ArtifactID
-		req = policy.ArtifactRequest(a.ArtifactID, g.cfg.Now())
-		args = map[string]any{"artifact_id": a.ArtifactID}
-		capRef, grantID = a.Capability, a.GrantID
-	default:
+	key := policy.ToolKey{Upstream: "lab", Tool: tool}
+	if _, ok := g.cfg.Verifier.Profiles().Lookup(key); !ok {
 		ev.Tool = "(unknown)"
 		deny(&ev, audit.UnknownTool, "tool is not exposed by this endpoint")
 		return g.record(ev, nil)
+	}
+	var capRef, grantID string
+	var err error
+	if !host {
+		raw, capRef, grantID, err = splitCredentials(raw)
+		if err != nil {
+			deny(&ev, audit.ToolArgumentDenied, "invalid arguments")
+			return g.record(ev, nil)
+		}
+	}
+	req, err := policy.Extract(g.cfg.Verifier.Profiles(), key, raw, g.cfg.Now())
+	if err != nil {
+		deny(&ev, audit.ToolArgumentDenied, "invalid arguments for reviewed profile")
+		return g.record(ev, nil)
+	}
+	args := req.Args.Forward
+	ev.Params = map[string]any{"capability": refKind(capRef)}
+	for name := range req.Args.Constrained {
+		ev.Params[name] = args[name]
 	}
 	if host {
 		selection := selectGrant(req)
@@ -421,7 +379,7 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	// is used only to explain a denial to the operator, never to authorize.
 	// Raw tokens have no trusted record, and nothing is ever parsed out of a
 	// presented token for this purpose.
-	var trustedScope policy.Scope
+	var trustedScope policy.ScopeV2
 	var scopeTrusted bool
 	if authSess, hasSession := callerSessionFromContext(ctx); hasSession {
 		// Authenticated brokered session path: credentials never travel in LLM arguments.
@@ -536,20 +494,37 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	}
 
 	var contract toolcontract.Result
+	checked := false
 	upstreamCtx := backend.WithRequestID(ctx, ev.RequestID)
-	res, attempted, err := g.cfg.Upstream.CallVerified(upstreamCtx, req.Operation, upstreamArgs, func(current *mcp.Tool) error {
-		contract = g.cfg.Pins.Check(req.Operation, current)
-		if !contract.OK() {
+	res, attempted, err := g.cfg.Upstream.CallVerified(upstreamCtx, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
+		contract = g.cfg.Pins.Check(req.Tool.Tool, current)
+		if !contract.OK() || contract.Actual != req.Contract {
 			return fmt.Errorf("status %s", contract.Status)
 		}
+		// Bind the ambient contract to this connection's live definition.
+		// Repeat authorization at dispatch so time and revocation cannot
+		// become stale while the upstream catalog is read.
+		req.Contract = contract.Actual
+		req.Now = g.cfg.Now()
+		if _, err := g.cfg.Verifier.Authorize(token, req); err != nil {
+			denyAuth(&ev, err, audit.CapabilityScopeDenied)
+			return err
+		}
+		if !g.checkRevocation(&ev, inf.RevocationIDs) {
+			return errors.New("revoked")
+		}
+		checked = true
 		return nil
 	})
 	ev.BackendAttempted = attempted
 	if contract.Status != "" {
 		ev.Contract = audit.Contract{Status: contract.Status, Expected: contract.Expected, Actual: contract.Actual}
 	}
+	if ev.Category != "" {
+		return g.record(ev, nil)
+	}
 	switch {
-	case errors.Is(err, backend.ErrContract):
+	case errors.Is(err, backend.ErrContract) || err == nil && !checked:
 		deny(&ev, audit.ToolContractMismatch,
 			"the upstream tool definition does not match the administrator-approved contract ("+ev.Contract.Status+"); the tool was not called")
 		return g.record(ev, nil)
@@ -559,7 +534,7 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	}
 	ev.ChecksPassed = append(ev.ChecksPassed, "tool_contract_fingerprint")
 
-	result, err := backend.ValidateOutput(req.Operation, upstreamArgs, res)
+	result, err := backend.ValidateOutput(req.Tool.Tool, upstreamArgs, res)
 	if err != nil {
 		deny(&ev, audit.UpstreamResultDenied, "the protected tool returned an invalid or unexpected structured output")
 		return g.record(ev, nil)
@@ -571,22 +546,6 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 }
 
 // ---- orchestrator tools ----------------------------------------------------
-
-// scopeView is the JSON rendering of a delegated scope.
-type scopeView struct {
-	Targets     []string `json:"targets,omitempty"`
-	Ports       []uint16 `json:"ports,omitempty"`
-	ArtifactIDs []string `json:"artifact_ids,omitempty"`
-	Operations  []string `json:"operations"`
-}
-
-func viewScope(s policy.Scope) scopeView {
-	v := scopeView{Ports: s.Ports, ArtifactIDs: s.Artifacts, Operations: s.Operations()}
-	for _, n := range s.Networks {
-		v.Targets = append(v.Targets, n.String())
-	}
-	return v
-}
 
 // GetTaskCapability hands the orchestrator a reference to the currently active
 // human-approved mission capability (dynamic mode) or static task capability.
@@ -623,6 +582,10 @@ func (g *Gateway) GetTaskCapability(ctx context.Context, endpoint string, raw js
 		if mission, err := g.cfg.ApprovalClient.ActiveMission(ctx); err == nil && mission != nil && mission.Token != "" {
 			if tokenBytes, decErr := auth.Decode(mission.Token); decErr == nil {
 				if inf, inspErr := g.cfg.Verifier.Inspect(tokenBytes); inspErr == nil {
+					if !matchesIssuedGrant(inf, mission) {
+						deny(&ev, audit.InvalidCapability, "approved scope mismatch")
+						return g.finish(ev, nil)
+					}
 					setCapability(&ev, inf)
 					if ev.ContextID == "" {
 						ev.ContextID = mission.ContextID
@@ -712,6 +675,10 @@ func (g *Gateway) legacyRoot(ctx context.Context, ev *audit.Event) (legacyRootRe
 			if decErr == nil {
 				inf, inspErr := g.cfg.Verifier.Inspect(tokenBytes)
 				if inspErr == nil {
+					if !matchesIssuedGrant(inf, mission) {
+						deny(ev, audit.InvalidCapability, "approved scope mismatch")
+						return legacyRootRef{}, false
+					}
 					setCapability(ev, inf)
 					if ev.ContextID == "" {
 						ev.ContextID = mission.ContextID
@@ -781,6 +748,29 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 		}
 	}
 
+	var ports []int
+	if a.Ports != nil {
+		ports = make([]int, len(a.Ports))
+	}
+	for i, v := range a.Ports {
+		if v < 1 || v > 65535 {
+			deny(&ev, audit.ToolArgumentDenied, "invalid port")
+			return g.finish(ev, nil)
+		}
+		ports[i] = int(v)
+	}
+	// A universal prefix is a scope violation, even before subset checking.
+	for _, target := range a.Targets {
+		if prefix, err := netip.ParsePrefix(target); err == nil && prefix.Bits() == 0 {
+			deny(&ev, audit.DelegationScopeViolation, "universal prefixes are forbidden")
+			return g.finish(ev, nil)
+		}
+	}
+	grants, err := requestedGrants(a.Grants, a.Targets, ports, a.ArtifactIDs)
+	if err != nil {
+		deny(&ev, audit.ToolArgumentDenied, err.Error())
+		return g.finish(ev, nil)
+	}
 	// Brokered session delegation path: returns ONLY non-secret grant metadata.
 	if authSess, hasSession := callerSessionFromContext(ctx); hasSession {
 		if authSess.err != nil {
@@ -793,23 +783,7 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 		}
 		ev.SessionID = authSess.session.ID
 		ev.ContextID = authSess.session.ContextID
-		scope := policy.Scope{Artifacts: a.ArtifactIDs}
-		for _, t := range a.Targets {
-			p, err := policy.ParseNetwork(t)
-			if err != nil {
-				deny(&ev, audit.ToolArgumentDenied, err.Error())
-				return g.finish(ev, nil)
-			}
-			scope.Networks = append(scope.Networks, p)
-		}
-		if len(a.Ports) > 0 {
-			ports, err := policy.ValidatePorts(a.Ports)
-			if err != nil {
-				deny(&ev, audit.ToolArgumentDenied, err.Error())
-				return g.finish(ev, nil)
-			}
-			scope.Ports = ports
-		}
+		scope := policy.ScopeV2{Version: 2, Audience: g.cfg.Verifier.Audience(), Grants: grants}
 		out, err := g.cfg.Broker.Delegate(authSess.session, strings.TrimSpace(a.GrantID), scope, time.Duration(a.TTLSeconds)*time.Second)
 		if err != nil {
 			switch {
@@ -822,20 +796,20 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 			case auth.KindOf(err) != 0:
 				denyAuth(&ev, err, audit.DelegationScopeViolation)
 			default:
-				deny(&ev, audit.ToolArgumentDenied, err.Error())
+				deny(&ev, audit.ToolArgumentDenied, "malformed delegation request")
 			}
 			return g.finish(ev, nil)
 		}
-		view := viewScope(out.Grant.Scope)
+		view := out.Grant.Scope
 		ev.GrantID = out.Grant.GrantID
 		ev.CapabilityID = out.Grant.CapabilityID
 		ev.RootCapabilityID = out.Grant.RootCapabilityID
 		depth := out.Grant.DelegationDepth
 		ev.DelegationDepth = &depth
 		ev.Params = map[string]any{
-			"targets":      view.Targets,
-			"ports":        view.Ports,
-			"artifact_ids": view.ArtifactIDs,
+			"targets":      a.Targets,
+			"ports":        a.Ports,
+			"artifact_ids": a.ArtifactIDs,
 			"ttl_seconds":  a.TTLSeconds,
 			"capability":   "broker_session",
 		}
@@ -883,16 +857,14 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 		}
 	}
 	res, err := g.cfg.Delegation.Delegate(delegation.Request{
-		Parent:    a.Capability,
-		Targets:   a.Targets,
-		Ports:     a.Ports,
-		Artifacts: a.ArtifactIDs,
-		TTL:       time.Duration(a.TTLSeconds) * time.Second,
+		Parent: a.Capability,
+		Grants: grants,
+		TTL:    time.Duration(a.TTLSeconds) * time.Second,
 	})
 	setCapability(&ev, res.Parent)
 	if err != nil {
 		if errors.Is(err, delegation.ErrBadRequest) {
-			deny(&ev, audit.ToolArgumentDenied, err.Error())
+			deny(&ev, audit.ToolArgumentDenied, "malformed delegation request")
 		} else {
 			if auth.KindOf(err) == auth.KindInvalid {
 				g.cfg.Limiter.RecordInvalid(callerRateKey(ctx, endpoint))
@@ -901,11 +873,11 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 		}
 		return g.finish(ev, nil)
 	}
-	view := viewScope(res.Scope)
+	view := res.Scope
 	ev.Params = map[string]any{
-		"targets":      view.Targets,
-		"ports":        view.Ports,
-		"artifact_ids": view.ArtifactIDs,
+		"targets":      a.Targets,
+		"ports":        a.Ports,
+		"artifact_ids": a.ArtifactIDs,
 		"ttl_seconds":  a.TTLSeconds,
 		"capability":   capParam,
 	}

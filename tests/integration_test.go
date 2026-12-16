@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -24,6 +23,7 @@ import (
 	"github.com/eclipse-biscuit/biscuit-go/v2/pb"
 	"google.golang.org/protobuf/proto"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
@@ -34,6 +34,7 @@ import (
 	"scopelock-mcp/internal/mcpclient"
 	"scopelock-mcp/internal/mocktool"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/testcap"
 )
 
 type clock struct{ offset atomic.Int64 }
@@ -291,11 +292,7 @@ func TestInvalidCapabilities(t *testing.T) {
 	l := startLab(t)
 
 	// A real delegated token produced by offline attenuation, then damaged.
-	offline, err := auth.Attenuate(l.RootToken, policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
-		Ports:    []uint16{80, 443},
-		NotAfter: l.clock.Now().Add(5 * time.Minute),
-	})
+	offline, err := l.Verifier.Attenuate(l.RootToken, labpolicy.ScopeV2(labenv.Audience, l.clock.Now().Add(5*time.Minute), []string{"192.168.56.110/32"}, []int{80, 443}, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +311,7 @@ func TestInvalidCapabilities(t *testing.T) {
 	bitFlipped[len(bitFlipped)-5] ^= 0x40
 
 	_, otherKey, _ := auth.GenerateIssuerKey()
-	foreign, err := auth.Issue(otherKey, labenv.Audience, labenv.DefaultRootScope(l.clock.Now()))
+	foreign, err := auth.Issue(otherKey, labenv.Audience, labenv.DefaultRootScope(l.clock.Now()), labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,18 +473,15 @@ func TestDelegationCannotWiden(t *testing.T) {
 func TestOfflineWideningIsIneffectiveAtGateway(t *testing.T) {
 	l := startLab(t)
 	now := l.clock.Now()
-	widened := func(mod func(*policy.Scope)) string {
+	widened := func(mod func(*policy.ScopeV2)) string {
 		s := labenv.DefaultRootScope(now)
 		mod(&s)
-		tok, err := auth.Attenuate(l.RootToken, s)
-		if err != nil {
-			t.Fatalf("Biscuit allowed constructing the block (expected), but: %v", err)
-		}
+		tok := testcap.Append(t, l.RootToken, s, 0)
 		return auth.Encode(tok)
 	}
-	subnet := widened(func(s *policy.Scope) { s.Networks = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")} })
-	ports := widened(func(s *policy.Scope) { s.Ports = append(s.Ports, 3389) })
-	expiry := widened(func(s *policy.Scope) { s.NotAfter = now.Add(48 * time.Hour) })
+	subnet := widened(func(s *policy.ScopeV2) { testcap.Set(s, "target", "10.0.0.0/8", "192.168.56.0/24") })
+	ports := widened(func(s *policy.ScopeV2) { testcap.Set(s, "ports", "22", "80", "443", "8080", "3389") })
+	expiry := widened(func(s *policy.ScopeV2) { s.NotAfter = now.Add(48 * time.Hour) })
 
 	before := l.Mock.TotalExecutions()
 	l.expectDeny(l.call(l.worker, "scan_tcp", scanArgs(subnet, "10.0.0.5", 80)), audit.CapabilityScopeDenied, before)
@@ -912,7 +906,7 @@ func TestBrokeredZeroCredentialSessionDelegationAndIsolation(t *testing.T) {
 	// Issue root Biscuit bound to stable context ctx_task_a and store inside broker.
 	rootScope := labenv.DefaultRootScope(now)
 	rootScope.ContextID = "ctx_task_a"
-	rootTokA, err := auth.Issue(l.IssuerKey, labenv.Audience, rootScope)
+	rootTokA, err := auth.Issue(l.IssuerKey, labenv.Audience, rootScope, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -922,17 +916,11 @@ func TestBrokeredZeroCredentialSessionDelegationAndIsolation(t *testing.T) {
 	}
 
 	// Orchestrator A delegates via broker to two sibling worker sessions.
-	del1, err := l.Broker.Delegate(orchA, rootGrantA.GrantID, policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
-		Ports:    []uint16{80, 443},
-	}, 5*time.Minute)
+	del1, err := l.Broker.Delegate(orchA, rootGrantA.GrantID, labpolicy.ScopeV2(labenv.Audience, time.Time{}, []string{"192.168.56.110/32"}, []int{80, 443}, nil), 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	del2, err := l.Broker.Delegate(orchA, rootGrantA.GrantID, policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.111/32")},
-		Ports:    []uint16{22},
-	}, 5*time.Minute)
+	del2, err := l.Broker.Delegate(orchA, rootGrantA.GrantID, labpolicy.ScopeV2(labenv.Audience, time.Time{}, []string{"192.168.56.111/32"}, []int{22}, nil), 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1059,7 +1047,7 @@ func TestCascadingRevocationAndCorruptedStoreFailClosed(t *testing.T) {
 	}
 
 	// Corrupt the revocation store on disk -> even a brand-new unrelated root token MUST fail closed!
-	freshRoot, err := auth.Issue(l.IssuerKey, labenv.Audience, labenv.DefaultRootScope(l.clock.Now()))
+	freshRoot, err := auth.Issue(l.IssuerKey, labenv.Audience, labenv.DefaultRootScope(l.clock.Now()), labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1280,9 +1268,9 @@ func TestDynamicApprovalWorkflowHumanNarrowingDenialAndRevocation(t *testing.T) 
 	}()
 	pDeny := waitForPending()
 	operatorPost("/operator/decide", map[string]any{
-		"proposal_id": pDeny.ID,
-		"approve":     false,
-		"reason":      "SSH not needed for this check",
+		"proposal_id": pDeny.ID, "digest": pDeny.Digest,
+		"approve": false,
+		"reason":  "SSH not needed for this check",
 	})
 	rDenied := <-denyCh
 	if rDenied.Decision != audit.Deny || rDenied.Category != audit.ApprovalDenied {
@@ -1304,16 +1292,15 @@ func TestDynamicApprovalWorkflowHumanNarrowingDenialAndRevocation(t *testing.T) 
 		approveCh <- res
 	}()
 	pApp := waitForPending()
-	operatorPost("/operator/decide", map[string]any{
-		"proposal_id":      pApp.ID,
-		"approve":          true,
-		"use_edited_scope": true,
-		"targets":          []string{"192.168.56.110"},
-		"ports":            []int{80, 443},
-		"artifact_ids":     []string{},
-		"ttl_seconds":      300,
-		"reason":           "approved web ports only",
-	})
+	edit := pApp.ProposedScope.Clone()
+	edit.Grants = labpolicy.Grants([]string{"192.168.56.110"}, []int{80, 443}, nil)
+	edit.NotAfter = pApp.CreatedAt.Add(300 * time.Second)
+	operatorPost("/operator/decide", map[string]any{"proposal_id": pApp.ID, "digest": pApp.Digest, "approve": false, "edited_scope": edit})
+	revised := waitForPending()
+	if revised.Digest == pApp.Digest {
+		t.Fatal("edit did not update digest")
+	}
+	operatorPost("/operator/decide", map[string]any{"proposal_id": revised.ID, "approve": true, "digest": revised.Digest, "reason": "approved web ports only"})
 	rApp := <-approveCh
 	if rApp.Decision != audit.Allow || rApp.Category != audit.ApprovalGranted {
 		t.Fatalf("expected APPROVAL_GRANTED, got %+v", rApp.Response)
@@ -1493,7 +1480,7 @@ func TestParentSessionCLIRevocationCascadesToChildWorkerAndAllowDelegationFalse(
 	}
 	rootScope := labenv.DefaultRootScope(clk.Now())
 	rootScope.ContextID = "ctx_cascade"
-	rootBytes, err := auth.Issue(env.IssuerKey, labenv.Audience, rootScope)
+	rootBytes, err := auth.Issue(env.IssuerKey, labenv.Audience, rootScope, labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1501,11 +1488,7 @@ func TestParentSessionCLIRevocationCascadesToChildWorkerAndAllowDelegationFalse(
 	if err != nil {
 		t.Fatal(err)
 	}
-	childScope := policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.110/32")},
-		Ports:    []uint16{80},
-		NotAfter: clk.Now().Add(5 * time.Minute),
-	}
+	childScope := labpolicy.ScopeV2(labenv.Audience, clk.Now().Add(5*time.Minute), []string{"192.168.56.110/32"}, []int{80}, nil)
 	delOut, err := env.Broker.Delegate(orchSess, rootGrant.GrantID, childScope, 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -1570,7 +1553,8 @@ func TestParentSessionCLIRevocationCascadesToChildWorkerAndAllowDelegationFalse(
 	if propID == "" {
 		t.Fatal("timed out waiting for pending proposal")
 	}
-	decBody, _ := json.Marshal(map[string]any{"proposal_id": propID, "approve": true})
+	proposal, _ := env.Approval.Get(propID)
+	decBody, _ := json.Marshal(map[string]any{"proposal_id": propID, "approve": true, "digest": proposal.Digest})
 	decReq, _ := http.NewRequest("POST", env.ApprovalURL+"/operator/decide", bytes.NewReader(decBody))
 	decReq.Header.Set("Content-Type", "application/json")
 	decReq.Header.Set("Authorization", "Bearer "+env.OperatorSecret)
@@ -1755,11 +1739,7 @@ func TestImplicitGrantExplicitCapabilityStillWorks(t *testing.T) {
 		t.Fatalf("explicit use must be audited as its kind, got %v", ev.Params["capability"])
 	}
 	// An explicit offline-attenuated child is bounded by ITS scope, not by the implicit one.
-	narrow, err := auth.Attenuate(l.RootToken, policy.Scope{
-		Networks: []netip.Prefix{netip.MustParsePrefix("192.168.56.112/32")},
-		Ports:    []uint16{8080},
-		NotAfter: l.clock.Now().Add(time.Minute),
-	})
+	narrow, err := l.Verifier.Attenuate(l.RootToken, labpolicy.ScopeV2(labenv.Audience, l.clock.Now().Add(time.Minute), []string{"192.168.56.112/32"}, []int{8080}, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1858,10 +1838,14 @@ func TestImplicitGrantDynamicApprovalFlowHasNoHandles(t *testing.T) {
 	if pending.ID == "" {
 		t.Fatal("timed out waiting for pending proposal")
 	}
-	b, _ := json.Marshal(map[string]any{
-		"proposal_id": pending.ID, "approve": true, "use_edited_scope": true,
-		"targets": []string{"192.168.56.110"}, "ports": []int{80, 443}, "artifact_ids": []string{}, "ttl_seconds": 300,
-	})
+	edited := pending.ProposedScope.Clone()
+	edited.Grants = labpolicy.Grants([]string{"192.168.56.110"}, []int{80, 443}, nil)
+	edited.NotAfter = pending.CreatedAt.Add(300 * time.Second)
+	revised, err := env.Approval.Decide(pending.ID, approval.DecisionInput{Digest: pending.Digest, EditedScope: &edited})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]any{"proposal_id": pending.ID, "approve": true, "digest": revised.Digest})
 	req, _ := http.NewRequest("POST", env.ApprovalURL+"/operator/decide", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+env.OperatorSecret)
@@ -2002,5 +1986,39 @@ func TestImplicitGrantAuditLogContainsNoSecrets(t *testing.T) {
 		if strings.Contains(string(raw), secret) {
 			t.Errorf("audit log contains the %s", name)
 		}
+	}
+}
+
+func TestIndependentGrantsOverMCP(t *testing.T) {
+	l := startLab(t)
+	a, b := "192.168.56.110", "192.168.56.111"
+	grants := append(labpolicy.Grants([]string{a}, []int{80}, nil), labpolicy.Grants([]string{b}, []int{443}, nil)...)
+	raw := auth.Encode(l.RootToken)
+	child := l.call(l.orch, "delegate_capability", map[string]any{"capability": raw, "grants": grants, "ttl_seconds": 120})
+	if !child.Allowed() {
+		t.Fatal(child.Response)
+	}
+	ref := child.Field("capability")
+	for _, tc := range []struct {
+		target string
+		port   int
+		allow  bool
+	}{{a, 80, true}, {b, 443, true}, {a, 443, false}, {b, 80, false}} {
+		before := l.Mock.TotalExecutions()
+		r := l.call(l.worker, "scan_tcp", scanArgs(ref, tc.target, tc.port))
+		if !tc.allow {
+			l.expectDeny(r, audit.CapabilityScopeDenied, before)
+		} else if !r.Allowed() {
+			t.Fatal(r.Response)
+		}
+	}
+	merged := labpolicy.Grants([]string{a, b}, []int{80, 443}, nil)
+	r := l.call(l.orch, "delegate_capability", map[string]any{"capability": ref, "grants": merged, "ttl_seconds": 30})
+	if r.Allowed() || r.Category != audit.DelegationScopeViolation {
+		t.Fatalf("merged grants accepted: %+v", r.Response)
+	}
+	r = l.call(l.orch, "delegate_capability", map[string]any{"capability": raw, "grants": grants, "targets": []string{a}, "ports": []int{22}})
+	if r.Allowed() || r.Category != audit.ToolArgumentDenied {
+		t.Fatalf("ambiguous request accepted: %+v", r.Response)
 	}
 }

@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/mocktool"
+	"scopelock-mcp/internal/policy"
 )
 
 // ActivityItem is a plain-English, operator-friendly view of one gateway
@@ -78,7 +80,7 @@ func LoadCorrelatedActivity(auditPath, execLogPath string, limit int) []Activity
 		ev := events[i]
 		_, ran := backendByReq[ev.RequestID]
 		backendStatus := "N/A"
-		if ev.Tool == "scan_tcp" || ev.Tool == "read_lab_artifact" {
+		if _, ok := labpolicy.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: ev.Tool}); ok {
 			if ran {
 				backendStatus = "EXECUTED"
 			} else {
@@ -107,20 +109,16 @@ func LoadCorrelatedActivity(auditPath, execLogPath string, limit int) []Activity
 }
 
 func summarizeEvent(ev audit.Event) string {
+	if p, ok := labpolicy.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: ev.Tool}); ok {
+		parts := []string{p.Card.Verb}
+		for _, field := range p.Card.Fields {
+			if v, ok := ev.Params[field]; ok {
+				parts = append(parts, fmt.Sprint(field, " ", v))
+			}
+		}
+		return strings.Join(parts, " ")
+	}
 	switch ev.Tool {
-	case "scan_tcp":
-		target, _ := ev.Params["target"].(string)
-		ports := formatAnySlice(ev.Params["ports"])
-		if target != "" {
-			return fmt.Sprintf("scan_tcp %s ports %s", target, ports)
-		}
-		return "scan_tcp (invalid target)"
-	case "read_lab_artifact":
-		art, _ := ev.Params["artifact_id"].(string)
-		if art != "" {
-			return fmt.Sprintf("read_lab_artifact %s", art)
-		}
-		return "read_lab_artifact (invalid id)"
 	case "request_approval":
 		targets := formatAnySlice(ev.Params["targets"])
 		ports := formatAnySlice(ev.Params["ports"])
@@ -189,7 +187,7 @@ func simplifyReason(ev audit.Event) string {
 	case audit.CapabilityRevoked:
 		return "Mission/capability was revoked by the operator (cascades root -> child). Approve a fresh mission in Mission Control or run: scopelock mission --targets <cidr> --ports <ports>"
 	case audit.ToolContractMismatch:
-		return "Upstream tool definition changed (SHA-256 rug pull blocked). If the upstream change is expected, re-pin with: scopelock-admin pin --upstream <url> --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json"
+		return "Upstream tool definition changed (SHA-256 rug pull blocked). If the upstream change is expected, re-pin with: scopelock-admin pin --tool <reviewed-tool> --upstream <url> --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json"
 	case audit.ApprovalDenied:
 		if ev.Reason != "" {
 			return "Human denied: " + ev.Reason

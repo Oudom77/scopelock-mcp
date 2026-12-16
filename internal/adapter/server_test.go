@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
@@ -25,7 +26,6 @@ import (
 	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/firewall"
 	"scopelock-mcp/internal/mocktool"
-	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/revocation"
 	"scopelock-mcp/internal/session"
 	"scopelock-mcp/internal/toolcontract"
@@ -62,7 +62,7 @@ func setup(t *testing.T) *lab {
 	l := &lab{mock: mocktool.New(), log: &audit.Recorder{}, uiLog: filepath.Join(t.TempDir(), "audit.log")}
 	pub, priv, err := auth.GenerateIssuerKey()
 	check(t, err)
-	v, err := auth.NewVerifier(pub, "test")
+	v, err := auth.NewVerifier(pub, "test", labpolicy.Profiles())
 	check(t, err)
 	reg, err := session.NewRegistry("", nil)
 	check(t, err)
@@ -87,9 +87,9 @@ func setup(t *testing.T) *lab {
 	check(t, err)
 	// Deliberately seed a usable, unrelated legacy grant. Flow must ignore it.
 	legacy := &delegation.Service{Verifier: v, Store: delegation.NewStore(0, nil), MaxTTL: time.Minute}
-	root, err := auth.Issue(priv, "test", policy.Scope{Artifacts: []string{"auth-log-01"}, NotAfter: time.Now().Add(time.Hour)})
+	root, err := auth.Issue(priv, "test", labpolicy.ScopeV2("test", time.Now().Add(time.Hour), nil, nil, []string{"auth-log-01"}), labpolicy.Profiles())
 	check(t, err)
-	_, err = legacy.Delegate(delegation.Request{Parent: auth.Encode(root), Artifacts: []string{"auth-log-01"}, TTL: time.Minute})
+	_, err = legacy.Delegate(delegation.Request{Parent: auth.Encode(root), Grants: labpolicy.Grants(nil, nil, []string{"auth-log-01"}), TTL: time.Minute})
 	check(t, err)
 	gw, err := firewall.New(firewall.Config{Broker: l.br, Verifier: v, Revocation: rev, ApprovalClient: ac, Audit: l.log,
 		Upstream: up, Pins: pins, Delegation: legacy, OrchestratorToken: "orch", WorkerToken: "worker", ImplicitWorkerGrant: true})
@@ -114,7 +114,8 @@ type identity struct {
 type result struct {
 	Status, Kind, Reason string
 	ID                   string `json:"proposal_id"`
-	Diff                 difference
+	Digest               string
+	Diff                 approval.Card
 	Allowed              scope
 	Result               json.RawMessage
 }
@@ -205,6 +206,21 @@ func (l *lab) call(t *testing.T, who identity, in callInput, want string) result
 
 func (l *lab) decide(t *testing.T, who identity, in callInput, id string, decision object, want string) result {
 	t.Helper()
+	p, ok := l.svc.Get(id)
+	if !ok {
+		t.Fatal("no proposal")
+	}
+	if decision["use_edited_scope"] == true {
+		edit := p.ProposedScope.Clone()
+		edit.Grants = labpolicy.Grants(decision["targets"].([]string), decision["ports"].([]int), nil)
+		if decision["allow_delegation"] == false {
+			edit.MaxDelegationDepth = approval.IntPtr(0)
+		}
+		edit.NotAfter = p.CreatedAt.Add(time.Duration(decision["ttl_seconds"].(int)) * time.Second)
+		l.request(t, "operator/decide", "", object{"proposal_id": id, "digest": p.Digest, "edited_scope": edit, "approve": false}, &p)
+		decision = object{"approve": true}
+	}
+	decision["digest"] = p.Digest
 	decision["proposal_id"] = id
 	l.request(t, "operator/decide", "", decision, nil)
 	in.ProposalID = id
@@ -261,11 +277,11 @@ func TestCallerIsolationAndAttenuation(t *testing.T) {
 		t.Fatalf("grants %+v %+v", ga, gb)
 	}
 	for _, g := range []grantState{ga[1], ga[2], gb[1]} {
-		if g.DelegationDepth != 1 || len(g.Scope.Networks) != 1 || g.Scope.Networks[0].Bits() != 32 || len(g.Scope.Ports) != 1 || len(g.Scope.Artifacts) != 0 || g.Status != "active" {
+		if g.DelegationDepth != 1 || len(g.Scope.Grants) != 1 || !strings.HasSuffix(g.Scope.Grants[0].Constraints["target"].Values[0], "/32") || len(g.Scope.Grants[0].Constraints["ports"].Values) != 1 || g.Status != "active" {
 			t.Fatalf("not attenuated: %+v", g)
 		}
 	}
-	if ga[1].Scope.Ports[0] != 22 || ga[1].OwnerSessionID != ca.ID || ga[1].ParentGrantID != ga[0].GrantID || ga[1].ExpiresAt.After(ga[0].ExpiresAt) {
+	if ga[1].Scope.Grants[0].Constraints["ports"].Values[0] != "22" || ga[1].OwnerSessionID != ca.ID || ga[1].ParentGrantID != ga[0].GrantID || ga[1].ExpiresAt.After(ga[0].ExpiresAt) {
 		t.Fatal("wrong child grant")
 	}
 	for _, tc := range []struct {
@@ -304,7 +320,7 @@ func TestCallerIsolationAndAttenuation(t *testing.T) {
 				t.Fatalf("unexpected approval %+v", p)
 			}
 			got := l.decide(t, tc.who, tc.in, p.ID, object{"approve": false}, "denied")
-			if got.Reason != "declined" || (tc.who == ca && !slices.Equal(got.Allowed.Ports, []int{22})) {
+			if got.Reason != "declined" || (tc.who == ca && !slices.Equal(got.Allowed[0].Fields[1].Display, []string{"22"})) {
 				t.Fatalf("wrong denial: %+v", got)
 			}
 		})
@@ -350,7 +366,7 @@ func TestProposalReuseAndEditedDecisions(t *testing.T) {
 			}
 			var view proposalView
 			l.request(t, "proposals/"+id, "", nil, &view)
-			if view.ID != id || view.Summary == "" || view.Diff.empty() {
+			if view.ID != id || view.Summary == "" || len(view.Diff.Add) == 0 {
 				t.Fatalf("bad view %+v", view)
 			}
 			resume := tc.in
@@ -401,7 +417,7 @@ func TestExpandPauseResumeRevoke(t *testing.T) {
 				who = child
 			}
 			p := l.approve(t, who, scan(a, 443))
-			if p.Kind != "expand" || !slices.Equal(p.Diff.Add.Ports, []int{443}) || len(p.Diff.Add.Targets) != 0 || !slices.Equal(p.Diff.Current.Ports, []int{22}) {
+			if p.Kind != "expand" || !slices.Equal(p.Diff.Add[0].Fields[1].Display, []string{"443"}) || !slices.Equal(p.Diff.Add[0].Fields[0].Display, []string{a + "/32"}) || !slices.Equal(p.Diff.Current[0].Fields[1].Display, []string{"22"}) {
 				t.Fatalf("bad difference %+v", p)
 			}
 			l.call(t, parent, scan(a, 22), "ok")
@@ -528,10 +544,11 @@ func TestPinAndTimeline(t *testing.T) {
 	}
 	for _, variant := range []string{mocktool.VariantDescriptionChanged, mocktool.VariantSchemaChanged} {
 		check(t, l.mock.SetVariant(variant))
-		code, _, err := send(l.http, base+"tools", secret, "", nil)
+		code, body, err := send(l.http, base+"tools", secret, "", nil)
 		check(t, err)
-		if code != 502 {
-			t.Fatal("advertised unpinned catalog")
+		check(t, json.Unmarshal(body, &tools))
+		if code != 200 || len(tools.Tools) != 1 || tools.Tools[0].Name != "read_lab_artifact" {
+			t.Fatalf("unexpected discovery after drift: %d %s", code, body)
 		}
 		if got := l.call(t, who, scan(a, 22), "denied"); got.Reason != "tool_contract_mismatch" || l.mock.TotalExecutions() != 1 {
 			t.Fatal("tool contract not enforced")
@@ -605,7 +622,8 @@ func TestLongPollRechecksSessionBeforeExecution(t *testing.T) {
 			case "revoke":
 				l.request(t, "operator/revoke", "", object{"context_id": parent.Context}, nil)
 			}
-			l.request(t, "operator/decide", "", object{"proposal_id": id, "approve": true}, nil)
+			prop, _ := l.svc.Get(id)
+			l.request(t, "operator/decide", "", object{"proposal_id": id, "digest": prop.Digest, "approve": true}, nil)
 			got := <-done
 			if got.Status != "denied" || l.mock.TotalExecutions() != 0 {
 				t.Fatalf("executed after %s: %+v", change, got)
@@ -633,7 +651,7 @@ func TestParentDelegationLimits(t *testing.T) {
 			}
 			l.call(t, child, in, "ok")
 			grants := l.grants(t, root.Context)
-			if len(grants) != 2 || grants[1].ExpiresAt.After(grants[0].ExpiresAt) || !slices.Equal(grants[1].Scope.Ports, []uint16{22}) {
+			if len(grants) != 2 || grants[1].ExpiresAt.After(grants[0].ExpiresAt) || !slices.Equal(grants[1].Scope.Grants[0].Constraints["ports"].Values, []string{"22"}) {
 				t.Fatalf("scope or lifetime exceeded %+v", grants)
 			}
 			grandchild := l.register(t, "grandchild", "child")
@@ -666,7 +684,7 @@ func TestProposalReuseKeyIncludesPorts(t *testing.T) {
 	if p8080.ID == "" || p8080.ID == p22.ID {
 		t.Fatalf("port-8080 call reused port-22 proposal %s (got %+v)", p22.ID, p8080)
 	}
-	if !slices.Equal(p8080.Diff.Add.Ports, []int{8080}) {
+	if !slices.Equal(p8080.Diff.Add[0].Fields[1].Display, []string{"8080"}) {
 		t.Fatalf("port-8080 diff = %+v", p8080.Diff)
 	}
 
@@ -867,7 +885,7 @@ func TestProposalCancelApproveRaceRevokesCapability(t *testing.T) {
 
 	// Approve on the approval service: /wait consumes the minted Biscuit on the
 	// server, then blocks on releaseWait before returning to adapter.submit().
-	decided, err := l.svc.Decide(p.ID, approval.DecisionInput{Approve: true})
+	decided, err := l.svc.Decide(p.ID, approval.DecisionInput{Approve: true, Digest: p.Digest})
 	check(t, err)
 	if decided.CapabilityID == "" {
 		t.Fatal("expected capability id from approval")

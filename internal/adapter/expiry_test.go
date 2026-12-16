@@ -40,8 +40,8 @@ func TestMissionExpiryAsksAgain(t *testing.T) {
 
 				p := l.call(t, who, in, "needs_approval")
 				if p.Kind != "mission" || p.ID == "" || p.ID == first.ID ||
-					len(p.Diff.Current.Targets)+len(p.Diff.Current.Ports)+len(p.Diff.Current.Artifacts) != 0 ||
-					!slices.Equal(p.Diff.Add.Targets, []string{a + "/32"}) || !slices.Equal(p.Diff.Add.Ports, []int{22}) {
+					len(p.Diff.Current) != 0 ||
+					!slices.Equal(p.Diff.Add[0].Fields[0].Display, []string{a + "/32"}) || !slices.Equal(p.Diff.Add[0].Fields[1].Display, []string{"22"}) {
 					t.Fatalf("expected fresh scope: %+v", p)
 				}
 				if again := l.call(t, who, in, "needs_approval"); again.ID != p.ID {
@@ -63,7 +63,7 @@ func TestMissionExpiryAsksAgain(t *testing.T) {
 				}
 				fresh, used := grants[len(old)], grants[len(grants)-1]
 				if fresh.OwnerSessionID != root.ID || fresh.DelegationDepth != 0 || fresh.CapabilityID == old[0].CapabilityID ||
-					fresh.Status != "active" || !slices.Equal(fresh.Scope.Ports, []uint16{22}) || l.svc.IsRevoked(old[0].CapabilityID, root.Context) {
+					fresh.Status != "active" || !slices.Equal(fresh.Scope.Grants[0].Constraints["ports"].Values, []string{"22"}) || l.svc.IsRevoked(old[0].CapabilityID, root.Context) {
 					t.Fatalf("incorrect new root: %+v", fresh)
 				}
 				if ev, _ := l.log.Last(); ev.GrantID != used.GrantID || used.OwnerSessionID != who.ID || used.RootCapabilityID != fresh.CapabilityID {
@@ -164,7 +164,7 @@ func TestMissionExpiryRetiresPendingExpansion(t *testing.T) {
 		in.ProposalID = expand.ID
 		in.Wait = 1
 		p := l.call(t, root, in, "needs_approval")
-		if p.Kind != "mission" || p.ID == expand.ID || len(p.Diff.Current.Ports) != 0 {
+		if p.Kind != "mission" || p.ID == expand.ID || len(p.Diff.Current) != 0 {
 			t.Fatalf("stale expansion reused: %+v", p)
 		}
 		in.Wait = 0
@@ -220,7 +220,7 @@ func TestExpansionApprovedAfterMissionExpiry(t *testing.T) {
 		expand := l.call(t, root, in, "needs_approval")
 		synctest.Sleep(time.Second)
 		// The approval arrives before a call or timeline read observes expiry.
-		l.request(t, "operator/decide", "", object{"proposal_id": expand.ID, "approve": true}, nil)
+		l.request(t, "operator/decide", "", object{"proposal_id": expand.ID, "digest": expand.Digest, "approve": true}, nil)
 		synctest.Wait()
 		in.ProposalID = expand.ID
 		fresh := l.call(t, root, in, "needs_approval")

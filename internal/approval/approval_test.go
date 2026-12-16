@@ -7,17 +7,19 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/revocation"
+	"scopelock-mcp/internal/testcap"
 )
 
 func testCeiling() *Ceiling {
@@ -32,6 +34,13 @@ func testCeiling() *Ceiling {
 	}
 }
 
+func NormalizeAndValidate(targets []string, ports []int, ids []string, ttl int, allow bool, depth int, ceil *Ceiling) (policy.ScopeV2, error) {
+	if !allow {
+		depth = 0
+	}
+	return proposed("lab", "", labpolicy.Grants(targets, ports, ids), ttl, depth, time.Now(), ceil)
+}
+
 func TestNormalizeAndValidateAndCeilingEnforcement(t *testing.T) {
 	ceil := testCeiling()
 
@@ -39,13 +48,16 @@ func TestNormalizeAndValidateAndCeilingEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected valid proposal, got %v", err)
 	}
-	if len(sc.Targets) != 1 || sc.Targets[0] != "192.168.56.110/32" {
-		t.Fatalf("unexpected normalized targets: %v", sc.Targets)
+	if len(sc.Grants) != 2 {
+		t.Fatalf("wrong number of grants: %+v", sc)
 	}
-	if len(sc.Ports) != 2 || sc.Ports[0] != 80 || sc.Ports[1] != 443 {
-		t.Fatalf("unexpected normalized ports: %v", sc.Ports)
+	for _, g := range sc.Grants {
+		if g.Tool.Tool == policy.OpScanTCP {
+			if !slices.Equal(g.Constraints["target"].Values, []string{"192.168.56.110/32"}) || !slices.Equal(g.Constraints["ports"].Values, []string{"443", "80"}) {
+				t.Fatalf("unexpected normalized scan: %+v", g)
+			}
+		}
 	}
-
 	cases := []struct {
 		name      string
 		targets   []string
@@ -94,9 +106,7 @@ func TestApprovalHumanNarrowingAntiReplayAndVerification(t *testing.T) {
 
 	prop, err := svc.Submit(ProposalInput{
 		TaskSummary:          "Inspect web service on 192.168.56.110",
-		Targets:              []string{"192.168.56.110"},
-		Ports:                []int{22, 80, 443},
-		ArtifactIDs:          []string{"auth-log-01"},
+		Grants:               labpolicy.Grants([]string{"192.168.56.110"}, []int{22, 80, 443}, []string{"auth-log-01"}),
 		TTLSeconds:           600,
 		ExplicitRequirements: []string{"192.168.56.110"},
 		InferredPermissions:  []string{"port 22 SSH", "ports 80/443", "auth-log-01"},
@@ -106,15 +116,17 @@ func TestApprovalHumanNarrowingAntiReplayAndVerification(t *testing.T) {
 	}
 
 	// Human edits & narrows the proposal: removes port 22 and auth-log-01.
-	decided, err := svc.Decide(prop.ID, DecisionInput{
-		Approve:        true,
-		UseEditedScope: true,
-		Targets:        []string{"192.168.56.110"},
-		Ports:          []int{80, 443},
-		ArtifactIDs:    nil,
-		TTLSeconds:     300,
-		Reason:         "narrowed to HTTP/HTTPS only",
-	})
+	edited := prop.ProposedScope.Clone()
+	edited.Grants = labpolicy.Grants([]string{"192.168.56.110"}, []int{80, 443}, nil)
+	edited.NotAfter = now.Add(300 * time.Second)
+	revised, err := svc.Decide(prop.ID, DecisionInput{Digest: prop.Digest, EditedScope: &edited})
+	if err != nil || revised.Digest == prop.Digest || revised.Status != StatusPending || revised.CapabilityID != "" {
+		t.Fatalf("expected re-review: %+v %v", revised, err)
+	}
+	if _, err := svc.Decide(prop.ID, DecisionInput{Digest: prop.Digest, Approve: true}); !errors.Is(err, ErrScopeTampered) {
+		t.Fatal("accepted stale approval")
+	}
+	decided, err := svc.Decide(prop.ID, DecisionInput{Approve: true, Digest: revised.Digest, Reason: "narrowed to HTTP/HTTPS only"})
 	if err != nil {
 		t.Fatalf("decide failed: %v", err)
 	}
@@ -142,7 +154,7 @@ func TestApprovalHumanNarrowingAntiReplayAndVerification(t *testing.T) {
 	}
 
 	// Verify the minted Biscuit reflects ONLY the human-narrowed scope.
-	verifier, err := auth.NewVerifier(pub, "scopelock-lab-gateway")
+	verifier, err := auth.NewVerifier(pub, "scopelock-lab-gateway", labpolicy.Profiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,14 +162,14 @@ func TestApprovalHumanNarrowingAntiReplayAndVerification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode token: %v", err)
 	}
-	ip := netip.MustParseAddr("192.168.56.110")
-	if _, err := verifier.Authorize(tokBytes, policy.ScanRequest(ip, []uint16{80, 443}, now.Add(time.Minute))); err != nil {
+	ip := "192.168.56.110"
+	if _, err := verifier.Authorize(tokBytes, testcap.Request(policy.OpScanTCP, map[string]any{"target": ip, "ports": []uint16{80, 443}}, now.Add(time.Minute))); err != nil {
 		t.Fatalf("expected narrowed 80/443 scan to succeed: %v", err)
 	}
-	if _, err := verifier.Authorize(tokBytes, policy.ScanRequest(ip, []uint16{22}, now.Add(time.Minute))); auth.KindOf(err) != auth.KindScope {
+	if _, err := verifier.Authorize(tokBytes, testcap.Request(policy.OpScanTCP, map[string]any{"target": ip, "ports": []uint16{22}}, now.Add(time.Minute))); auth.KindOf(err) != auth.KindScope {
 		t.Fatalf("expected removed port 22 to be denied by Biscuit, got %v", err)
 	}
-	if _, err := verifier.Authorize(tokBytes, policy.ArtifactRequest("auth-log-01", now.Add(time.Minute))); auth.KindOf(err) != auth.KindScope {
+	if _, err := verifier.Authorize(tokBytes, testcap.Request(policy.OpReadLabArtifact, map[string]string{"artifact_id": "auth-log-01"}, now.Add(time.Minute))); auth.KindOf(err) != auth.KindScope {
 		t.Fatalf("expected removed artifact auth-log-01 to be denied by Biscuit, got %v", err)
 	}
 }
@@ -187,8 +199,7 @@ func TestProposalExpirationAndDenial(t *testing.T) {
 	// Denial flow.
 	p1, err := svc.Submit(ProposalInput{
 		TaskSummary: "Scan host",
-		Targets:     []string{"192.168.56.110"},
-		Ports:       []int{80},
+		Grants:      labpolicy.Grants([]string{"192.168.56.110"}, []int{80}, nil),
 		TTLSeconds:  300,
 	})
 	if err != nil {
@@ -196,7 +207,7 @@ func TestProposalExpirationAndDenial(t *testing.T) {
 	}
 	go func() {
 		time.Sleep(15 * time.Millisecond)
-		_, _ = svc.Decide(p1.ID, DecisionInput{Approve: false, Reason: "not needed"})
+		_, _ = svc.Decide(p1.ID, DecisionInput{Digest: p1.Digest, Approve: false, Reason: "not needed"})
 	}()
 	if _, _, err := svc.WaitAndConsume(context.Background(), p1.ID); !errors.Is(err, ErrDenied) {
 		t.Fatalf("expected ErrDenied, got %v", err)
@@ -205,8 +216,7 @@ func TestProposalExpirationAndDenial(t *testing.T) {
 	// Expiration flow.
 	p2, err := svc.Submit(ProposalInput{
 		TaskSummary:        "Scan host",
-		Targets:            []string{"192.168.56.110"},
-		Ports:              []int{80},
+		Grants:             labpolicy.Grants([]string{"192.168.56.110"}, []int{80}, nil),
 		TTLSeconds:         300,
 		ProposalTTLSeconds: 10,
 	})
@@ -302,8 +312,7 @@ func TestHTTPAuthPlaneSeparationAndOperatorLogin(t *testing.T) {
 	}
 	sub, err := client.Submit(context.Background(), ProposalInput{
 		TaskSummary: "Check HTTP",
-		Targets:     []string{"192.168.56.110"},
-		Ports:       []int{80},
+		Grants:      labpolicy.Grants([]string{"192.168.56.110"}, []int{80}, nil),
 		TTLSeconds:  300,
 	})
 	if err != nil {
@@ -325,7 +334,7 @@ func TestHTTPAuthPlaneSeparationAndOperatorLogin(t *testing.T) {
 		t.Fatalf("expected HttpOnly + SameSite=Strict cookie, got %+v", opCookie)
 	}
 
-	decBody, _ := json.Marshal(map[string]any{"proposal_id": sub.Proposal.ID, "approve": true})
+	decBody, _ := json.Marshal(map[string]any{"proposal_id": sub.Proposal.ID, "digest": sub.Proposal.Digest, "approve": true})
 	decReq, _ := http.NewRequest("POST", ts.URL+"/operator/decide", bytes.NewReader(decBody))
 	decReq.Header.Set("Content-Type", "application/json")
 	decReq.AddCookie(opCookie)
@@ -628,8 +637,7 @@ func TestWithdrawPendingAndApprovedProposals(t *testing.T) {
 	// 1. Submit a pending proposal; verify non-gateway principals cannot withdraw it.
 	sub, err := client.Submit(context.Background(), ProposalInput{
 		TaskSummary: "Check port 22 on .110",
-		Targets:     []string{"192.168.56.110"},
-		Ports:       []int{22},
+		Grants:      labpolicy.Grants([]string{"192.168.56.110"}, []int{22}, nil),
 		TTLSeconds:  300,
 	})
 	if err != nil {
@@ -723,14 +731,13 @@ func TestWithdrawPendingAndApprovedProposals(t *testing.T) {
 	//    Withdraw must revoke the capability AND clear activeMission.
 	sub2, err := client.Submit(context.Background(), ProposalInput{
 		TaskSummary: "Race test legacy mission",
-		Targets:     []string{"192.168.56.110"},
-		Ports:       []int{80},
+		Grants:      labpolicy.Grants([]string{"192.168.56.110"}, []int{80}, nil),
 		TTLSeconds:  300,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	approved, err := svc.Decide(sub2.Proposal.ID, DecisionInput{Approve: true})
+	approved, err := svc.Decide(sub2.Proposal.ID, DecisionInput{Approve: true, Digest: sub2.Proposal.Digest})
 	if err != nil {
 		t.Fatal(err)
 	}

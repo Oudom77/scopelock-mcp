@@ -17,7 +17,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -49,7 +48,7 @@ type entry struct {
 	// kept separately from the token bytes: nothing parsed out of a token can
 	// populate it. hasScope is false for entries the gateway never granted a
 	// scope for (for example an administrator-provided root file).
-	scope    policy.Scope
+	scope    policy.ScopeV2
 	hasScope bool
 }
 
@@ -68,18 +67,18 @@ func NewStore(max int, now func() time.Time) *Store {
 // expires. The token's own expiry check remains authoritative; the store
 // expiry only bounds memory.
 func (s *Store) Put(token []byte, expires time.Time) (string, error) {
-	return s.put(token, expires, policy.Scope{}, false)
+	return s.put(token, expires, policy.ScopeV2{}, false)
 }
 
 // PutWithScope is Put plus the trusted scope the gateway granted for this
 // token. The scope is used only for operator-facing diagnostics (see
 // ScopeOf); it never influences authorization, which is decided solely by
 // verifying the token.
-func (s *Store) PutWithScope(token []byte, expires time.Time, scope policy.Scope) (string, error) {
-	return s.put(token, expires, cloneScope(scope), true)
+func (s *Store) PutWithScope(token []byte, expires time.Time, scope policy.ScopeV2) (string, error) {
+	return s.put(token, expires, scope.Clone(), true)
 }
 
-func (s *Store) put(token []byte, expires time.Time, scope policy.Scope, hasScope bool) (string, error) {
+func (s *Store) put(token []byte, expires time.Time, scope policy.ScopeV2, hasScope bool) (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -103,30 +102,18 @@ func (s *Store) put(token []byte, expires time.Time, scope policy.Scope, hasScop
 // ScopeOf returns the trusted scope recorded when the handle was stored. It
 // reports false for raw tokens (which carry no gateway-recorded scope), for
 // unknown or expired handles, and for handles stored without a scope.
-func (s *Store) ScopeOf(ref string) (policy.Scope, bool) {
+func (s *Store) ScopeOf(ref string) (policy.ScopeV2, bool) {
 	ref = strings.TrimSpace(ref)
 	if !strings.HasPrefix(ref, HandlePrefix) {
-		return policy.Scope{}, false
+		return policy.ScopeV2{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.entries[ref]
 	if !ok || !e.hasScope || !e.expires.After(s.now()) {
-		return policy.Scope{}, false
+		return policy.ScopeV2{}, false
 	}
-	return cloneScope(e.scope), true
-}
-
-func cloneScope(sc policy.Scope) policy.Scope {
-	out := sc
-	out.Networks = append([]netip.Prefix(nil), sc.Networks...)
-	out.Ports = append([]uint16(nil), sc.Ports...)
-	out.Artifacts = append([]string(nil), sc.Artifacts...)
-	if sc.MaxDelegationDepth != nil {
-		d := *sc.MaxDelegationDepth
-		out.MaxDelegationDepth = &d
-	}
-	return out
+	return e.scope.Clone(), true
 }
 
 // Resolve turns a capability reference into token bytes. A reference is
@@ -165,18 +152,16 @@ func (s *Store) ExpiresOf(ref string) (time.Time, bool) {
 
 // Request is what the orchestrator asks for: a narrower scope.
 type Request struct {
-	Parent    string   // capability reference (handle or token)
-	Targets   []string // IP addresses or CIDR prefixes
-	Ports     []int64
-	Artifacts []string
-	TTL       time.Duration
+	Parent string // capability reference (handle or token)
+	Grants []policy.Grant
+	TTL    time.Duration
 }
 
 // Result is a freshly delegated capability.
 type Result struct {
 	Handle    string
 	ExpiresAt time.Time
-	Scope     policy.Scope
+	Scope     policy.ScopeV2
 	Parent    auth.Info
 	Child     auth.Info
 }
@@ -270,22 +255,8 @@ func (s *Service) Delegate(req Request) (Result, error) {
 		return Result{}, &auth.Error{Kind: auth.KindScope,
 			Detail: fmt.Sprintf("requested lifetime exceeds the %s limit for delegated capabilities", maxTTL)}
 	}
-	scope := policy.Scope{Artifacts: req.Artifacts, NotAfter: now.Add(req.TTL)}
-	for _, t := range req.Targets {
-		p, err := policy.ParseNetwork(t)
-		if err != nil {
-			return Result{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
-		}
-		scope.Networks = append(scope.Networks, p)
-	}
-	if len(req.Ports) > 0 {
-		ports, err := policy.ValidatePorts(req.Ports)
-		if err != nil {
-			return Result{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
-		}
-		scope.Ports = ports
-	}
-	scope, err := scope.Normalize()
+	scope := policy.ScopeV2{Version: 2, Audience: s.Verifier.Audience(), Grants: req.Grants, NotAfter: now.Add(req.TTL)}
+	scope, err := scope.Normalize(s.Verifier.Profiles())
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
@@ -294,11 +265,18 @@ func (s *Service) Delegate(req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	info, err := s.Verifier.Inspect(parent)
+	if err != nil {
+		return Result{}, err
+	}
+	scope.ContextID = info.Scope.ContextID
+	scope.AllowedRole = info.Scope.AllowedRole
+	scope.MaxDelegationDepth = info.Scope.MaxDelegationDepth
 	parentInfo, err := s.Verifier.ValidateSubset(parent, scope, now)
 	if err != nil {
 		return Result{Parent: parentInfo}, err
 	}
-	child, err := auth.Attenuate(parent, scope)
+	child, err := s.Verifier.Attenuate(parent, scope)
 	if err != nil {
 		return Result{Parent: parentInfo}, err
 	}

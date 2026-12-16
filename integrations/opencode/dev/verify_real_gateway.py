@@ -282,11 +282,11 @@ def main() -> None:
         time.sleep(0.4)
         cap_mc = tmux.capture()
         assert "192.168.56.10" in cap_mc
-        assert "/32" not in cap_mc, f"Raw /32 leaked on real gateway Mission Card!\n{cap_mc}"
+        assert "192.168.56.10/32" in cap_mc and "sha256:" in cap_mc, f"Missing CIDR or digest!\n{cap_mc}"
         assert "● edited" not in cap_mc, f"Untouched Mission Card falsely marked edited!\n{cap_mc}"
         assert "Approve Mission" in cap_mc, f"Expected 'Approve Mission' button!\n{cap_mc}"
         assert "prop_" not in cap_mc and "sess_" not in cap_mc
-        print("✓ Mission Card: plain 192.168.56.10 (no /32), NOT falsely edited, zero IDs visible")
+        print("✓ Mission Card: canonical 192.168.56.10/32 and digest, NOT falsely edited, zero IDs visible")
 
         # Approve!
         tmux.send_key("Enter")
@@ -300,10 +300,10 @@ def main() -> None:
         time.sleep(0.4)
         cap_diff = tmux.capture()
         assert "NEW AUTHORITY ONLY" in cap_diff
-        assert "+ Port 8080 on 192.168.56.10" in cap_diff, f"Diff line mismatch:\n{cap_diff}"
-        assert "/32" not in cap_diff, f"Raw /32 leaked on Difference Card!\n{cap_diff}"
+        assert 'ports [int_set] ["8080"]' in cap_diff and "192.168.56.10/32" in cap_diff, f"Diff line mismatch:\n{cap_diff}"
+        assert "sha256:" in cap_diff, f"Missing digest on Difference Card!\n{cap_diff}"
         assert "● edited" not in cap_diff, f"Untouched Difference Card falsely marked edited!\n{cap_diff}"
-        print("✓ Difference Card: '+ Port 8080 on 192.168.56.10' (no /32, not edited)")
+        print("✓ Difference Card: independent grant for 8080 on 192.168.56.10/32")
 
         # Approve & Replace
         tmux.send_key("Enter")
@@ -333,11 +333,11 @@ def main() -> None:
         assert "SESSION TREE" in cap_ctrl
         assert "└─" in cap_ctrl, f"Expected helper nested under parent in session tree!\n{cap_ctrl}"
         assert "narrowed:" in cap_ctrl, f"Expected narrowed helper grant in session tree!\n{cap_ctrl}"
-        assert "/32" not in cap_ctrl, f"Raw /32 leaked into Mission Control!\n{cap_ctrl}"
+        assert "192.168.56.10/32" in cap_ctrl, f"Missing canonical CIDR in Mission Control!\n{cap_ctrl}"
         assert any(g in cap_ctrl for g in ("⚡", "↳", "✓", "🛡", "↻")), (
             f"Expected mapped Go timeline icons in Mission Control!\n{cap_ctrl}"
         )
-        print("✓ Mission Control: nested helper with narrowed grant, real Go timeline icons, no /32")
+        print("✓ Mission Control: nested helper with narrowed grant, real Go timeline icons, canonical CIDR")
 
         # 6. Pause -> PAUSED -> call denied -> Resume -> ACTIVE
         tmux.send_key("p")

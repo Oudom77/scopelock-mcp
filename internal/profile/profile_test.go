@@ -221,6 +221,8 @@ func TestValidateAgainstSchemaRejectsForbiddenKeywordsAndAdditionalProperties(t 
 	// Forbidden top-level JSON Schema keywords (F2 + F7).
 	forbidden := map[string]any{
 		"$ref":                  "#/defs/other",
+		"$dynamicRef":           "#/defs/other",
+		"$recursiveRef":         "#",
 		"oneOf":                 []any{map[string]any{"type": "object"}},
 		"anyOf":                 []any{map[string]any{"type": "object"}},
 		"allOf":                 []any{map[string]any{"type": "object"}},

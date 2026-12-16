@@ -51,7 +51,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   # Administrator tooling, run on demand, e.g.
-  #   docker compose run --rm admin pin --upstream http://backend:9000/mcp --backend-secret-file /work/secrets/backend.secret
+  #   docker compose run --rm admin pin --tool scan_tcp --tool read_lab_artifact --upstream http://backend:9000/mcp --backend-secret-file /work/secrets/backend.secret
   admin:
     build: .
     profiles: [admin]

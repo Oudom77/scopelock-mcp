@@ -1,24 +1,36 @@
 # Lab authorization baseline
 
-Snapshot `4437300`, before the generic tool rewrite. The [corpus](../../internal/conformance/testdata/) now records 444 baseline decisions and five defects. Run from the repository root.
+Snapshot `4437300` recorded 444 baseline decisions and five defects before the generic tool rewrite. After C2 the [corpus](../../internal/conformance/testdata/) has **436 baseline, 5 defect and 8 correction** cases. Four baseline fact probes also have recalibrated padding. Run from the repository root.
 
 ```sh
 go test -count=1 ./internal/conformance
-go test -count=1 -v ./internal/conformance -run '^TestKnownDefects$'
+go test -count=1 -v ./internal/conformance -run '^Test(KnownDefects|Corrections)$'
 go test -count=1 -v ./internal/conformance -run '^TestKnownDefects$/^adapter$/^adapter-cross-product$'
 ```
 
-`TestBaseline` compares each result to `expected`. For defects, `expected` describes the secure outcome and `TestKnownDefects` requires the exact, distinct `observed` result. A passing defect test confirms reproduction. When a fix lands, change the test to require the secure behavior. For expansions, “deny” applies to granting the **undisclosed change**. A replacement limited to the reviewed request can still proceed.
+The runner checks the three class counts, 449 unique IDs and four recalibrated allow probes. `TestBaseline`, `TestCorrections` and `TestKnownDefects` all assert `expected`. The five `observed` results retain the original evidence. The three adapter regressions require independent grants and visible authority changes. The two contract regressions require explicit per-tool pin acceptance and continued discovery of unaffected tools.
+
+## Intentional corrections and recalibrations
+
+* `auth-v4-all-1`, `auth-v4-all-2`, `auth-v4-all-3`, `auth-v6-all-1`, `auth-v6-all-2` and `auth-v6-all-3` deny issuance. The reviewed CIDR primitive forbids universal IPv4 and IPv6 prefixes. Splitting a /0 into two /1 entries would preserve its authority. `TestIndependentHalvesAndDelegation` separately tests explicitly granted halves with different port constraints in both families.
+* `firewall-scan-case` and `firewall-read-case` deny uppercase argument names before dispatch. The profile extractor requires exact field names to avoid ambiguous keys that Go's case-insensitive struct decoding accepted.
+* `auth-facts-v4-254`, `auth-facts-v4-255`, `auth-facts-v6-254` and `auth-facts-v6-255` retain their allow decisions. The runner computes inert padding from the actual compiled ambient facts and issuer rights. The production limit remains 256. Biscuit checks `count >= limit`, so the largest allowed world contains 255 facts and the next world of 256 is denied. The 254 and 257 probes flank this boundary in each family.
+
+## Costs / disadvantages
+
+* Clients sending differently cased keys lose compatibility and must use the exact advertised spellings.
+* V1 credentials require reissuance. Universal prefixes are no longer valid policy inputs.
+* Independent grants and signed block contexts take more space under the 16 KiB token limit. Verification also recompiles each block. Narrowing edits require another review.
 
 The tests use generated keys, a fixed clock starting at 2030-01-01 00:00:00 UTC, in-memory HTTP and simulated tools. The auth and firewall fixtures use 120-second roots. The signed time check accepts the last second at `NotAfter`. Broker resolution requires time strictly before the grant deadline. Auth reasons group verifier errors by kind, with a separate fact-limit reason. Firewall reasons include the audit category and, for worker denials, the exact response reason. Firewall cases also check the mock's independent execution records.
 
-The IPv6 fact probes use 129 prefixes, six ambient facts (time, audience, depth, operation, context and role), one port set and two issuer rights. Inert holder facts bring that block's world from 138 to 254–257 facts. The verifier accepts 255 and rejects 256. The byte probes pad the outer protobuf envelope without changing signed blocks. The block cases cover both ScopeLock's append guard and verification of a chain extended independently by the holder.
+The byte probes pad the outer protobuf envelope without changing signed blocks. The block cases cover both ScopeLock's append guard and verification of a chain extended independently by the holder.
 
 ## Counting cases
 
 Count each unique JSON case ID once, grouped by `layer` and `class`. At `cc7fb21` there were 410 rows. Three adapter and two contract rows specify both a secure expectation and a distinct observation. Those five count only as defects, leaving **405 baseline** rows. The follow-up added 39 baseline rows and preserved all original rows. The counts exclude individual probes, mutation runs and the rest of the Go suite.
 
-| Layer | Baseline at cc7fb21 | Added | Current baseline | Defects |
+| Layer | Baseline at cc7fb21 | Added | Pre-C2 baseline | Defects |
 | --- | ---: | ---: | ---: | ---: |
 | auth | 152 | 0 | 152 | 0 |
 | firewall | 93 | 21 | 114 | 0 |
@@ -29,7 +41,7 @@ Count each unique JSON case ID once, grouped by `layer` and `class`. At `cc7fb21
 | session | 51 | 4 | 55 | 0 |
 | **Total** | **405** | **39** | **444** | **5** |
 
-The runner rejects duplicate IDs. To reproduce the class counts from the committed files or the current checkout, run the corresponding command.
+C2 reclassified six auth rows and two firewall rows from the pre-C2 table, leaving 146 and 112 baseline rows in those layers. The runner rejects duplicate IDs. To reproduce the class counts from the committed files or the current checkout, run the corresponding command.
 
 ```sh
 git ls-tree -r --name-only cc7fb21 internal/conformance/testdata | while read -r file; do git show "cc7fb21:$file"; done | jq -r '.[] | [.layer,.class] | @tsv' | sort | uniq -c
@@ -60,7 +72,9 @@ The [adapter runner](../../internal/conformance/adapter_test.go) registers real 
 
 The [integrity helper](../../internal/conformance/integrity_test.go) resolves each active root through the broker before and after review. It checks all 12 host-port tuples and both artifacts in the small test ceiling with `Verifier.Authorize`. It checks signed expiry at the deadline and a second later, then appends real blocks until the depth check fails. The clock stays fixed, so reusing the same TTL preserves the deadline. It compares the authorized sets with `diff.current`, the full proposed fields and the additions explicitly paired in `diff.add`. The artifact-only control `adapter-artifact-integrity` agrees on every dimension.
 
-The Go tests exercise the card payload. The rendering details below come from reading [format.ts, lines 113–136](../../integrations/opencode/src/format.ts#L113-L136) and [MissionCard.tsx, lines 432–539](../../integrations/opencode/src/components/MissionCard.tsx#L432-L539). The live UI was not run.
+## Historical defect observations at 4437300
+
+Sections A–E and the original sandbox results below describe the pre-C2 implementation. Source line references refer to that snapshot. Current rendering is exercised by the [plugin tests](../../integrations/opencode/test/cards.test.mjs) and the [Go approval tests](../../internal/approval/card_test.go).
 
 ## A. A new host and port also authorize two other pairs
 

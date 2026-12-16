@@ -123,16 +123,7 @@ function extractPromptText(ev: any): string {
 }
 
 function canonicalRequestKey(tool: string, args: Record<string, unknown>): string {
-  if (tool === "scan_tcp") {
-    const target = String(args.target ?? "").trim()
-    const rawPorts = Array.isArray(args.ports) ? args.ports : args.port !== undefined ? [args.port] : []
-    const ports = rawPorts.map((p) => Number(p)).filter(Number.isFinite).sort((a, b) => a - b)
-    return `${tool}:${target}:${ports.join(",")}`
-  }
-  if (tool === "read_lab_artifact") {
-    return `${tool}:${String(args.artifact_id ?? "").trim()}`
-  }
-  return `${tool}:${JSON.stringify(args)}`
+  return JSON.stringify([tool, Object.keys(args).sort().map((key) => [key, args[key]])])
 }
 
 function formatMcpResultContent(result: {

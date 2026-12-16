@@ -40,8 +40,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/policy"
 )
 
 type addresses struct {
@@ -404,7 +406,7 @@ func ensureBootstrapped(root string) error {
 			return fmt.Errorf("temporary mock backend failed to start: %w", err)
 		}
 
-		pinCmd := exec.Command(adminBin, "pin",
+		pinCmd := exec.Command(adminBin, "pin", "--tool", policy.OpScanTCP, "--tool", policy.OpReadLabArtifact,
 			"--upstream", "http://"+tmpAddr+"/mcp",
 			"--backend-secret-file", backendSecretPath,
 			"--out", pinsPath,
@@ -1188,8 +1190,8 @@ func (a addresses) cmdMission(args []string) error {
 	if err := json.Unmarshal(body, &prop); err != nil {
 		return err
 	}
-	fmt.Printf("Active Mission armed -> capability_id=%s targets=%v ports=%v artifacts=%v ttl=%ds (previous mission auto-revoked)\n",
-		prop.CapabilityID, prop.ApprovedScope.Targets, prop.ApprovedScope.Ports, prop.ApprovedScope.ArtifactIDs, prop.ApprovedScope.TTLSeconds)
+	fmt.Printf("Active Mission armed -> capability_id=%s %s (previous mission auto-revoked)\n",
+		prop.CapabilityID, formatCompactScope(*prop.ApprovedScope))
 	return nil
 }
 
@@ -1347,25 +1349,20 @@ func formatMissionStatus(p approval.OperatorProposalView, now time.Time) string 
 	}
 }
 
-func formatCompactScope(sc approval.CanonicalScope) string {
+func formatCompactScope(sc policy.ScopeV2) string {
 	var parts []string
-	if len(sc.Targets) > 0 {
-		parts = append(parts, strings.Join(sc.Targets, ","))
-	}
-	if len(sc.Ports) > 0 {
-		ps := make([]string, len(sc.Ports))
-		for i, port := range sc.Ports {
-			ps[i] = strconv.Itoa(port)
+	for _, g := range sc.Grants {
+		if view, ok := approval.Describe(g, labpolicy.Profiles()); ok {
+			parts = append(parts, view.Summary())
+		} else {
+			raw, _ := sc.CanonicalJSON()
+			return string(raw)
 		}
-		parts = append(parts, "ports="+strings.Join(ps, ","))
-	}
-	if len(sc.ArtifactIDs) > 0 {
-		parts = append(parts, "artifacts="+strings.Join(sc.ArtifactIDs, ","))
 	}
 	if len(parts) == 0 {
 		return "-"
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " | ")
 }
 
 func formatMissionExpiry(p approval.OperatorProposalView, now time.Time) string {

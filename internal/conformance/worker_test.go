@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/delegation"
@@ -37,10 +38,10 @@ func (l *lab) workerCall(t *testing.T, in firewallInput) firewall.Response {
 		if in.Scope.AllowedRole != "" {
 			t.Fatal("worker endpoint fixture needs a role-neutral root")
 		}
-		root, token, g := l.root(t, in.Scope)
+		root, token, g := l.root(t, in.Scope.ScopeV2)
 		bearer, ancestor, contextID, rootID = token, root.ID, root.ContextID, g.CapabilityID
 		if in.Credential == "worker" {
-			out, err := l.br.Delegate(root, g.GrantID, in.Scope, time.Minute)
+			out, err := l.br.Delegate(root, g.GrantID, in.Scope.ScopeV2, time.Minute)
 			check(t, err)
 			bearer, g = out.WorkerAuthToken, out.Grant
 		}
@@ -52,7 +53,7 @@ func (l *lab) workerCall(t *testing.T, in firewallInput) firewall.Response {
 		}
 	case "raw", "handle", "implicit", "none":
 		in.Scope.NotAfter = l.now.Add(120 * time.Second)
-		token, err := auth.Issue(l.key, "lab", in.Scope)
+		token, err := auth.Issue(l.key, "lab", in.Scope.ScopeV2, labpolicy.Profiles())
 		check(t, err)
 		info, err := l.br.Verifier.Inspect(token)
 		check(t, err)
@@ -62,7 +63,7 @@ func (l *lab) workerCall(t *testing.T, in firewallInput) firewall.Response {
 			parent, err := svc.Store.Put(token, in.Scope.NotAfter)
 			check(t, err)
 			for _, d := range in.Delegates {
-				child, err := svc.Delegate(delegation.Request{Parent: parent, Artifacts: []string{d.Artifact}, TTL: time.Duration(d.TTL) * time.Second})
+				child, err := svc.Delegate(delegation.Request{Parent: parent, Grants: labpolicy.Grants(nil, nil, []string{d.Artifact}), TTL: time.Duration(d.TTL) * time.Second})
 				check(t, err)
 				ref, leafID = child.Handle, child.Child.ID
 			}

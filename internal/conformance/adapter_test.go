@@ -13,6 +13,7 @@ import (
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/firewall"
+	"scopelock-mcp/internal/policy"
 )
 
 type call struct {
@@ -36,7 +37,7 @@ type identity struct {
 func runAdapter(t *testing.T, raw json.RawMessage) outcome {
 	in := decode[struct {
 		Initial call
-		Edit    *approval.DecisionInput
+		Edit    *decision
 		Request call
 		Depth   int
 		Action  string
@@ -82,11 +83,12 @@ func runAdapter(t *testing.T, raw json.RawMessage) outcome {
 		request("call", who.Token, c, &res)
 		return res
 	}
-	decide := func(who identity, c call, p response, dec approval.DecisionInput) response {
+	decide := func(who identity, c call, p response, dec decision) response {
 		if p.Status != "needs_approval" || p.ID == "" {
 			t.Fatalf("missing proposal: %s %s", p.Status, p.Reason)
 		}
-		_, err := svc.Decide(p.ID, dec)
+		prop, _ := svc.Get(p.ID)
+		_, err := review(t, svc, prop, dec)
 		check(t, err)
 		c.ID, c.Wait = p.ID, 5
 		return invoke(who, c)
@@ -96,7 +98,7 @@ func runAdapter(t *testing.T, raw json.RawMessage) outcome {
 	for i := range in.Depth {
 		caller = register(fmt.Sprintf("s%d", i+1), fmt.Sprintf("s%d", i))
 	}
-	approve := approval.DecisionInput{Approve: true}
+	approve := decision{Approve: true}
 	if in.Initial.Tool != "" {
 		dec := approve
 		if in.Edit != nil {
@@ -129,7 +131,7 @@ func runAdapter(t *testing.T, raw json.RawMessage) outcome {
 			t.Fatalf("expected expand, got %s %s", p.Kind, p.Reason)
 		}
 		var card struct {
-			Proposed approval.CanonicalScope `json:"proposed_scope"`
+			Proposed policy.ScopeV2 `json:"proposed_scope"`
 			Diff     json.RawMessage
 		}
 		request("proposals/"+p.ID, "", nil, &card)
@@ -172,9 +174,9 @@ func runAdapter(t *testing.T, raw json.RawMessage) outcome {
 			t.Fatal("previous mission was not superseded")
 		}
 		after := l.authority(t, snapshot())
-		return compareReview(t, before, after, card.Proposed, p.Diff)
+		return compareReview(t, before, after, card.Proposed, p.Diff, in.Request)
 	case "decline":
-		p = decide(caller, in.Request, p, approval.DecisionInput{})
+		p = decide(caller, in.Request, p, decision{})
 	case "approve":
 		p = decide(caller, in.Request, p, approve)
 	case "repeat":
@@ -209,7 +211,7 @@ func runAdapter(t *testing.T, raw json.RawMessage) outcome {
 		return outcome{"allow", fmt.Sprintf("depth %d", g.DelegationDepth)}
 	case "needs_approval":
 		// Settle pending polls so no waiter outlives this case.
-		if r := decide(caller, in.Request, p, approval.DecisionInput{}); r.Reason != "declined" {
+		if r := decide(caller, in.Request, p, decision{}); r.Reason != "declined" {
 			t.Fatal("unexpected decision")
 		}
 		return outcome{p.Status, p.Kind}

@@ -453,33 +453,20 @@ def run_tui_e2e() -> None:
         tmux.wait_for("Approve ScopeLock Mission", timeout=20)
         time.sleep(0.4)
         cap2 = tmux.save("02_mission_card.txt")
-        assert "NEW MISSION" in cap2
-        assert "10.0.0.5" in cap2
-        assert "/32" not in cap2, "Raw /32 CIDR leaked into plain-language Mission Card!"
-        assert "● edited" not in cap2, "Untouched Mission Card falsely marked as edited!"
-        assert "Approve Mission" in cap2, "Untouched Mission Card should show 'Approve Mission'!"
-        assert "22, 443" in cap2
-        assert "prop_" not in cap2, "Proposal ID leaked outside details expander!"
-        assert "sess_" not in cap2, "Session ID leaked outside details expander!"
-        print("  ✓ Mission Card appeared cleanly (no /32, not falsely edited, zero IDs visible)")
+        assert "PROPOSED AUTHORITY" in cap2
+        assert "10.0.0.5/32" in cap2 and "sha256:" in cap2
+        assert "Approve Mission" in cap2 and 'ports [int_set] ["22","443"]' in cap2
+        assert "prop_" not in cap2 and "sess_" not in cap2
 
-        # 3. Edit scope (Tab -> Targets, Tab -> Ports, add ", 80", Tab -> Duration -> pick 1h, expand details 'd')
-        tmux.send_key("Tab", "Tab")
-        time.sleep(0.15)
-        tmux.send_text(", 80", enter=False)
-        time.sleep(0.2)
-        tmux.send_key("Tab", "Right")
-        time.sleep(0.2)
-        tmux.send_key("d")
-        tmux.wait_for("Proposal ID:", timeout=5)
-        time.sleep(0.2)
+        # Skip the two value-removal options and lower delegation depth.
+        tmux.send_key("Tab", "Tab", "Tab")
+        tmux.wait_for("Reduce delegation depth", timeout=5)
+        tmux.send_key("Enter")
+        tmux.wait_for("Review the new scope", timeout=5)
         cap3 = tmux.save("03_mission_card_edited_details.txt")
-        assert "edited" in cap3
-        assert "22, 443, 80" in cap3
-        assert "[1h]" in cap3
-        assert "Approve Edited" in cap3
-        assert "Proposal ID:" in cap3
-        print("  ✓ Inline port edit (+80), duration picker ([1h]), and Technical details expander verified")
+        assert "delegation depth 1" in cap3 and "Approve Mission" in cap3
+        assert re.search(r"sha256:[0-9a-f]{12}", cap2)[0] not in cap3
+        print("  ✓ Narrowed delegation depth and reviewed a new digest")
 
         # Press Enter to approve!
         tmux.send_key("Enter")
@@ -503,12 +490,9 @@ def run_tui_e2e() -> None:
         time.sleep(0.4)
         cap5 = tmux.save("05_difference_card.txt")
         assert "NEW AUTHORITY ONLY" in cap5
-        assert "+ Port 8080 on 10.0.0.5" in cap5
-        assert "Already approved:" in cap5
-        assert "/32" not in cap5, "Raw /32 CIDR leaked into Difference Card!"
-        assert "● edited" not in cap5, "Untouched Difference Card falsely marked as edited!"
-        assert "prop_" not in cap5
-        print("  ✓ Difference Card appeared showing only + Port 8080 on 10.0.0.5 (no /32, not edited)")
+        assert 'ports [int_set] ["8080"]' in cap5 and "10.0.0.5/32" in cap5
+        assert "sha256:" in cap5 and "prop_" not in cap5
+        print("  ✓ Difference Card shows an independent grant for 8080 on 10.0.0.5/32")
 
         # Approve expansion
         tmux.send_key("Enter")

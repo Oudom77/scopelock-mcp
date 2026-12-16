@@ -124,11 +124,11 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, e
 			log.Printf("\n================ SCOPELOCK APPROVAL REQUEST ================\n"+
 				"  Proposal: %s (expires %s)\n"+
 				"  Task:     %s\n"+
-				"  Scope:    targets=%v ports=%v artifacts=%v ttl=%ds\n"+
+				"  Scope:    %v digest=%s\n"+
 				"  Review:   %s\n"+
 				"============================================================\n",
 				p.ID, p.ExpiresAt.Format(time.RFC3339), p.TaskSummary,
-				p.ProposedScope.Targets, p.ProposedScope.Ports, p.ProposedScope.ArtifactIDs, p.ProposedScope.TTLSeconds, url)
+				p.Diff, p.Digest, url)
 		},
 	})
 	if err != nil {

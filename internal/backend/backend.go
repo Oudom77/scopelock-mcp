@@ -274,6 +274,11 @@ func ValidateOutput(name string, reqArgs map[string]any, res *mcp.CallToolResult
 	case policy.OpScanTCP:
 		wantTarget, _ := reqArgs["target"].(string)
 		wantPorts, _ := reqArgs["ports"].([]int)
+		if values, ok := reqArgs["ports"].([]int64); ok {
+			for _, v := range values {
+				wantPorts = append(wantPorts, int(v))
+			}
+		}
 		var out scanOutput
 		if err := strictjson.Decode(raw, &out); err != nil {
 			return nil, fmt.Errorf("%w: malformed scan output: %v", ErrResult, err)

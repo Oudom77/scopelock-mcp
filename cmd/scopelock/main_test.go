@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 )
 
@@ -244,31 +245,13 @@ func TestMissionsCommandAndFiltering(t *testing.T) {
 	expiredExp := now.Add(-10 * time.Minute)
 	revokedExp := now.Add(20 * time.Minute)
 
-	activeScope := approval.CanonicalScope{
-		Operations:  []string{"scan_tcp", "read_lab_artifact"},
-		Targets:     []string{"192.168.56.0/24"},
-		Ports:       []int{80, 443},
-		ArtifactIDs: []string{"web-access-01"},
-		TTLSeconds:  1800,
+	activeScope, err := labpolicy.ScopeV2("lab", now.Add(1800*time.Second), []string{"192.168.56.0/24"}, []int{80, 443}, []string{"web-access-01"}).Normalize(labpolicy.Profiles())
+	if err != nil {
+		t.Fatal(err)
 	}
-	approvedScope := approval.CanonicalScope{
-		Operations: []string{"scan_tcp"},
-		Targets:    []string{"192.168.56.110"},
-		Ports:      []int{443},
-		TTLSeconds: 600,
-	}
-	pendingScope := approval.CanonicalScope{
-		Operations: []string{"scan_tcp"},
-		Targets:    []string{"192.168.56.120"},
-		Ports:      []int{22},
-		TTLSeconds: 300,
-	}
-	deniedScope := approval.CanonicalScope{
-		Operations: []string{"scan_tcp"},
-		Targets:    []string{"10.0.0.1"},
-		Ports:      []int{22},
-		TTLSeconds: 300,
-	}
+	approvedScope := labpolicy.ScopeV2("lab", now.Add(600*time.Second), []string{"192.168.56.110/32"}, []int{443}, nil)
+	pendingScope := labpolicy.ScopeV2("lab", now.Add(300*time.Second), []string{"192.168.56.120/32"}, []int{22}, nil)
+	deniedScope := labpolicy.ScopeV2("lab", now.Add(300*time.Second), []string{"10.0.0.1/32"}, []int{22}, nil)
 
 	sample := approval.OperatorListResponse{
 		ActiveMission: approval.OperatorMissionView{
@@ -410,12 +393,12 @@ func TestMissionsCommandAndFiltering(t *testing.T) {
 			"ACTIVE (mission)",
 			"cap_active_mission_01",
 			"ctx_mission_01",
-			"192.168.56.0/24 ports=80,443 artifacts=web-access-01",
+			"192.168.56.0/24 ports 80, 443", "Read lab artifact artifact_id web-access-01",
 			"in 12m",
 			"Web Triage (30m)",
 			"APPROVED",
 			"cap_approved_grant_02",
-			"192.168.56.110 ports=443",
+			"192.168.56.110",
 			"in 5m",
 			"revoke with: scopelock revoke --id <capability-id>",
 		} {

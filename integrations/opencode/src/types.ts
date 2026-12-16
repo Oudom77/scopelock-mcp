@@ -6,32 +6,35 @@ export interface McpToolDef {
   outputSchema?: Record<string, unknown>
 }
 
-export interface ScopeFields {
-  targets?: string[]
-  networks?: string[]
-  ports?: number[]
-  artifacts?: string[]
-  artifact_ids?: string[]
-  ttl_seconds?: number
-  not_after?: string
+export interface ScopeGrant {
+  tool: { upstream: string; tool: string }
+  contract: string
+  profile: string
+  constraints: Record<string, { primitive: string; values: string[] }>
+}
+
+export interface ScopeV2 {
+  version: 2
+  audience: string
+  grants: ScopeGrant[]
+  not_after: string
   context_id?: string
   allowed_role?: string
-  allow_delegation?: boolean
   max_delegation_depth?: number
-  operations?: string[]
+}
+
+export interface GrantDisplay {
+  op: string
+  verb: string
+  fields: Array<{ field: string; primitive: string; display: string[] }>
 }
 
 export interface ScopeDiff {
-  add: {
-    targets: string[]
-    ports: number[]
-    artifacts: string[]
-  }
-  current: {
-    targets: string[]
-    ports: number[]
-    artifacts: string[]
-  }
+  mode: "diff" | "full"
+  current: GrantDisplay[]
+  add: GrantDisplay[]
+  changes: Array<{ field: string; before: string; after: string }>
+  full?: string
 }
 
 export interface ProposalView {
@@ -46,9 +49,11 @@ export interface ProposalView {
   session_role?: string
   session_title?: string
   tool?: string
-  diff?: ScopeDiff
-  proposed_scope?: ScopeFields
-  approved_scope?: ScopeFields | null
+  digest: string
+  diff: ScopeDiff
+  proposed_scope: ScopeV2
+  base_scope?: ScopeV2
+  approved_scope?: ScopeV2 | null
   created_at?: string
   expires_at?: string
   remaining_seconds?: number
@@ -70,7 +75,8 @@ export interface GrantView {
   remaining_seconds?: number
   status: "active" | "expired" | "revoked" | string
   revoked_reason?: string
-  scope: ScopeFields
+  scope: ScopeV2
+  display: GrantDisplay[]
 }
 
 export interface SessionView {
@@ -111,11 +117,7 @@ export interface SessionRegisterResponse {
   role: "orchestrator" | "worker" | string
 }
 
-export interface AllowedSummary {
-  targets: string[]
-  ports: number[]
-  artifacts: string[]
-}
+export type AllowedSummary = GrantDisplay[]
 
 export type AdapterCallResponse =
   | {
@@ -132,6 +134,7 @@ export type AdapterCallResponse =
       proposal_id: string
       summary: string
       diff: ScopeDiff
+      digest: string
     }
   | {
       status: "denied"
@@ -144,13 +147,8 @@ export interface DecisionPayload {
   proposal_id: string
   approve: boolean
   reason?: string
-  use_edited_scope?: boolean
-  targets?: string[]
-  ports?: number[]
-  artifact_ids?: string[]
-  ttl_seconds?: number
-  allow_delegation?: boolean
-  max_delegation_depth?: number
+  digest: string
+  edited_scope?: ScopeV2
 }
 
 export interface ScopeLockPluginConfig {

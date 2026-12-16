@@ -32,18 +32,24 @@ func (g *Gateway) ProtectedTools(ctx context.Context) ([]*mcp.Tool, error) {
 		return nil, err
 	}
 	out := []*mcp.Tool{}
-	seen := map[string]bool{}
+	counts := map[string]int{}
 	for _, tool := range tools {
-		if tool == nil || (tool.Name != policy.OpScanTCP && tool.Name != policy.OpReadLabArtifact) {
+		if tool != nil {
+			counts[tool.Name]++
+		}
+	}
+	for _, tool := range tools {
+		if tool == nil || counts[tool.Name] != 1 {
 			continue
 		}
-		if _, pinned := g.cfg.Pins.Tools[tool.Name]; !pinned {
+		p, ok := g.cfg.Verifier.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: tool.Name})
+		if !ok {
 			continue
 		}
-		if seen[tool.Name] || !g.cfg.Pins.Check(tool.Name, tool).OK() {
-			return nil, errors.New("unverified tool contract")
+		check := g.cfg.Pins.Check(tool.Name, tool)
+		if !check.OK() || check.Actual != p.Contract {
+			continue
 		}
-		seen[tool.Name] = true
 		out = append(out, &mcp.Tool{Name: tool.Name, Title: tool.Title, Description: tool.Description, InputSchema: tool.InputSchema, OutputSchema: tool.OutputSchema, Annotations: tool.Annotations})
 	}
 	return out, nil

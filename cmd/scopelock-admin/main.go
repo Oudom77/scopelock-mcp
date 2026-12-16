@@ -6,7 +6,7 @@
 //	scopelock-admin secrets    generate transport bearer secrets (backend, orchestrator, worker, approval)
 //	scopelock-admin issue      sign a root (task) capability from a policy file
 //	scopelock-admin pin        review and pin the upstream's tool contracts
-//	scopelock-admin attenuate  narrow a capability offline (no key needed)
+//	scopelock-admin attenuate  narrow a capability offline (issuer public key required)
 //	scopelock-admin inspect    verify a capability and print its blocks
 package main
 
@@ -19,9 +19,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
 	"scopelock-mcp/internal/policy"
@@ -105,40 +107,29 @@ type policyFile struct {
 	Audience  string   `json:"audience"`
 	ContextID string   `json:"context_id,omitempty"`
 	Networks  []string `json:"networks"`
-	Ports     []int64  `json:"ports"`
+	Ports     []int    `json:"ports"`
 	Artifacts []string `json:"artifacts"`
 	TTL       string   `json:"ttl"`
 }
 
-func loadPolicy(path string, now time.Time) (string, policy.Scope, error) {
+func loadPolicy(path string, now time.Time) (string, policy.ScopeV2, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return "", policy.Scope{}, err
+		return "", policy.ScopeV2{}, err
 	}
 	var pf policyFile
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&pf); err != nil {
-		return "", policy.Scope{}, fmt.Errorf("%s: %w", path, err)
+		return "", policy.ScopeV2{}, fmt.Errorf("%s: %w", path, err)
 	}
 	ttl, err := time.ParseDuration(pf.TTL)
 	if err != nil || ttl <= 0 {
-		return "", policy.Scope{}, fmt.Errorf("%s: ttl must be a positive duration such as \"30m\"", path)
+		return "", policy.ScopeV2{}, fmt.Errorf("%s: ttl must be a positive duration such as \"30m\"", path)
 	}
-	scope := policy.Scope{Artifacts: pf.Artifacts, NotAfter: now.Add(ttl), ContextID: pf.ContextID}
-	for _, n := range pf.Networks {
-		p, err := policy.ParseNetwork(n)
-		if err != nil {
-			return "", policy.Scope{}, err
-		}
-		scope.Networks = append(scope.Networks, p)
-	}
-	if len(pf.Ports) > 0 {
-		if scope.Ports, err = policy.ValidatePorts(pf.Ports); err != nil {
-			return "", policy.Scope{}, err
-		}
-	}
-	scope, err = scope.Normalize()
+	scope := labpolicy.ScopeV2(pf.Audience, now.Add(ttl), pf.Networks, pf.Ports, pf.Artifacts)
+	scope.ContextID = pf.ContextID
+	scope, err = scope.Normalize(labpolicy.Profiles())
 	return pf.Audience, scope, err
 }
 
@@ -166,7 +157,7 @@ func issue(args []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := auth.Issue(priv, audience, scope)
+	token, err := auth.Issue(priv, audience, scope, labpolicy.Profiles())
 	if err != nil {
 		return err
 	}
@@ -175,10 +166,9 @@ func issue(args []string) error {
 	}
 	fmt.Printf("issued root capability -> %s\n", *out)
 	fmt.Printf("  audience:   %s\n", audience)
-	fmt.Printf("  operations: %s\n", strings.Join(scope.Operations(), ", "))
-	fmt.Printf("  networks:   %v\n", scope.Networks)
-	fmt.Printf("  ports:      %v\n", scope.Ports)
-	fmt.Printf("  artifacts:  %v\n", scope.Artifacts)
+	for _, g := range scope.Grants {
+		fmt.Printf("  %s/%s %v\n", g.Tool.Upstream, g.Tool.Tool, g.Constraints)
+	}
 	fmt.Printf("  expires:    %s\n", scope.NotAfter.Local().Format(time.RFC1123))
 	return nil
 }
@@ -188,8 +178,18 @@ func pin(args []string) error {
 	upstream := fs.String("upstream", "http://127.0.0.1:9000/mcp", "upstream MCP endpoint to review")
 	secretFile := fs.String("backend-secret-file", "secrets/backend.secret", "upstream backend bearer secret file")
 	out := fs.String("out", "state/contracts.pinned.json", "pin file to write (stored with the gateway)")
+	selected := map[string]bool{}
+	fs.Func("tool", "explicitly accept one reviewed tool (repeat per tool)", func(name string) error {
+		if selected[name] || name == "" {
+			return errors.New("invalid or duplicate tool")
+		}
+		selected[name] = true
+		return nil
+	})
 	_ = fs.Parse(args)
-
+	if len(selected) == 0 {
+		return errors.New("per-tool review required")
+	}
 	var secret string
 	var err error
 	if envSec := os.Getenv("SCOPELOCK_BACKEND_SECRET"); envSec != "" {
@@ -205,6 +205,22 @@ func pin(args []string) error {
 	if err != nil {
 		return err
 	}
+	reviewed := tools[:0]
+	for _, t := range tools {
+		if !selected[t.Name] {
+			continue
+		}
+		p, ok := labpolicy.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: t.Name})
+		digest, err := toolcontract.Fingerprint(t)
+		if !ok || err != nil || digest != p.Contract {
+			return fmt.Errorf("unreviewed tool contract: %s", t.Name)
+		}
+		reviewed = append(reviewed, t)
+	}
+	if len(reviewed) != len(selected) {
+		return errors.New("reviewed tool missing or ambiguous")
+	}
+	tools = reviewed
 	if len(tools) == 0 {
 		return errors.New("upstream advertises no tools")
 	}
@@ -219,7 +235,7 @@ func pin(args []string) error {
 		fmt.Printf("\n  tool:         %s\n  description:  %s\n  input schema: %s\n  fingerprint:  %s\n",
 			t.Name, t.Description, schema, pins.Tools[t.Name].Fingerprint)
 	}
-	if err := writeFile(*out, nil, 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Dir(*out), 0755); err != nil {
 		return err
 	}
 	if err := pins.Save(*out); err != nil {
@@ -237,6 +253,8 @@ func attenuate(args []string) error {
 	ports := fs.String("ports", "", "comma-separated TCP ports the child may scan")
 	arts := fs.String("artifacts", "", "comma-separated artifact ids the child may read")
 	ttl := fs.Duration("ttl", 5*time.Minute, "child lifetime")
+	pubPath := fs.String("pub", "secrets/issuer.pub", "issuer public key file")
+	audience := fs.String("audience", "scopelock-lab-gateway", "gateway audience")
 	_ = fs.Parse(args)
 
 	raw, err := os.ReadFile(*in)
@@ -247,29 +265,31 @@ func attenuate(args []string) error {
 	if err != nil {
 		return err
 	}
-	scope := policy.Scope{NotAfter: time.Now().Add(*ttl)}
-	for _, t := range splitList(*targets) {
-		p, err := policy.ParseNetwork(t)
+	pub, err := auth.LoadPublicKey(*pubPath)
+	if err != nil {
+		return err
+	}
+	verifier, err := auth.NewVerifier(pub, *audience, labpolicy.Profiles())
+	if err != nil {
+		return err
+	}
+	info, err := verifier.Inspect(parent)
+	if err != nil {
+		return err
+	}
+	var nums []int
+	for _, p := range splitList(*ports) {
+		n, err := strconv.Atoi(p)
 		if err != nil {
 			return err
 		}
-		scope.Networks = append(scope.Networks, p)
-	}
-	var nums []int64
-	for _, p := range splitList(*ports) {
-		var n int64
-		if _, err := fmt.Sscanf(p, "%d", &n); err != nil {
-			return fmt.Errorf("invalid port %q", p)
-		}
 		nums = append(nums, n)
 	}
-	if len(nums) > 0 {
-		if scope.Ports, err = policy.ValidatePorts(nums); err != nil {
-			return err
-		}
-	}
-	scope.Artifacts = splitList(*arts)
-	child, err := auth.Attenuate(parent, scope)
+	scope := labpolicy.ScopeV2(*audience, time.Now().Add(*ttl), splitList(*targets), nums, splitList(*arts))
+	scope.ContextID = info.Scope.ContextID
+	scope.AllowedRole = info.Scope.AllowedRole
+	scope.MaxDelegationDepth = info.Scope.MaxDelegationDepth
+	child, err := verifier.Attenuate(parent, scope)
 	if err != nil {
 		return err
 	}
@@ -311,7 +331,7 @@ func inspect(args []string) error {
 	if err != nil {
 		return err
 	}
-	v, err := auth.NewVerifier(pub, *audience)
+	v, err := auth.NewVerifier(pub, *audience, labpolicy.Profiles())
 	if err != nil {
 		return err
 	}

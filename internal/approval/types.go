@@ -60,59 +60,29 @@ type Ceiling struct {
 // IntPtr returns a pointer to v (helper for Ceiling/Scope literals).
 func IntPtr(v int) *int { return &v }
 
-// CanonicalScope is the normalized, validated, immutable scope representation
-// used for both proposed and human-approved grants.
-type CanonicalScope struct {
-	Operations         []string `json:"operations"`
-	Targets            []string `json:"targets,omitempty"`
-	Ports              []int    `json:"ports,omitempty"`
-	ArtifactIDs        []string `json:"artifact_ids,omitempty"`
-	TTLSeconds         int      `json:"ttl_seconds"`
-	AllowDelegation    bool     `json:"allow_delegation"`
-	MaxDelegationDepth int      `json:"max_delegation_depth"`
-}
-
-// ToPolicyScope converts a CanonicalScope into a policy.Scope suitable for
-// Biscuit issuance, cryptographically carrying the delegation depth bound.
-func (c CanonicalScope) ToPolicyScope(contextID, allowedRole string, expiresAt time.Time) (policy.Scope, error) {
-	depth := c.MaxDelegationDepth
-	if !c.AllowDelegation {
-		depth = 0
-	}
-	return parsePolicyScope(c.Targets, c.Ports, c.ArtifactIDs, contextID, allowedRole, &depth, expiresAt)
-}
-
 // ProposalInput is the untrusted structured proposal submitted by the
 // orchestrator via the gateway after analyzing a user's natural-language prompt.
 type ProposalInput struct {
-	TaskSummary          string   `json:"task_summary"`
-	Targets              []string `json:"targets,omitempty"`
-	Ports                []int    `json:"ports,omitempty"`
-	ArtifactIDs          []string `json:"artifact_ids,omitempty"`
-	TTLSeconds           int      `json:"ttl_seconds"`
-	AllowDelegation      *bool    `json:"allow_delegation,omitempty"`
-	MaxDelegationDepth   *int     `json:"max_delegation_depth,omitempty"`
-	ExplicitRequirements []string `json:"explicit_requirements,omitempty"`
-	InferredPermissions  []string `json:"inferred_permissions,omitempty"`
-	AmbiguousOrMissing   []string `json:"ambiguous_or_missing,omitempty"`
-	ContextID            string   `json:"context_id,omitempty"`
-	SessionID            string   `json:"session_id,omitempty"`
-	ProposalTTLSeconds   int      `json:"proposal_ttl_seconds,omitempty"`
+	TaskSummary          string         `json:"task_summary"`
+	Grants               []policy.Grant `json:"grants"`
+	BaseCapabilityID     string         `json:"base_capability_id,omitempty"`
+	TTLSeconds           int            `json:"ttl_seconds"`
+	AllowDelegation      *bool          `json:"allow_delegation,omitempty"`
+	MaxDelegationDepth   *int           `json:"max_delegation_depth,omitempty"`
+	ExplicitRequirements []string       `json:"explicit_requirements,omitempty"`
+	InferredPermissions  []string       `json:"inferred_permissions,omitempty"`
+	AmbiguousOrMissing   []string       `json:"ambiguous_or_missing,omitempty"`
+	ContextID            string         `json:"context_id,omitempty"`
+	SessionID            string         `json:"session_id,omitempty"`
+	ProposalTTLSeconds   int            `json:"proposal_ttl_seconds,omitempty"`
 }
 
 // DecisionInput is submitted ONLY by the authenticated human operator.
 type DecisionInput struct {
-	Approve            bool     `json:"approve"`
-	Reason             string   `json:"reason,omitempty"`
-	Targets            []string `json:"targets,omitempty"`
-	Ports              []int    `json:"ports,omitempty"`
-	ArtifactIDs        []string `json:"artifact_ids,omitempty"`
-	TTLSeconds         int      `json:"ttl_seconds,omitempty"`
-	AllowDelegation    *bool    `json:"allow_delegation,omitempty"`
-	MaxDelegationDepth *int     `json:"max_delegation_depth,omitempty"`
-	// UseEditedScope indicates whether the operator supplied edited scope
-	// fields rather than approving ProposedScope as-is.
-	UseEditedScope bool `json:"use_edited_scope,omitempty"`
+	Approve     bool            `json:"approve"`
+	Reason      string          `json:"reason,omitempty"`
+	Digest      string          `json:"digest"`
+	EditedScope *policy.ScopeV2 `json:"edited_scope,omitempty"`
 }
 
 // Proposal is the persisted record of an approval request. It never stores raw
@@ -131,8 +101,11 @@ type Proposal struct {
 	ExplicitRequirements []string        `json:"explicit_requirements,omitempty"`
 	InferredPermissions  []string        `json:"inferred_permissions,omitempty"`
 	AmbiguousOrMissing   []string        `json:"ambiguous_or_missing,omitempty"`
-	ProposedScope        CanonicalScope  `json:"proposed_scope"`
-	ApprovedScope        *CanonicalScope `json:"approved_scope,omitempty"`
+	Digest               string          `json:"digest"`
+	Diff                 Card            `json:"diff"`
+	BaseScope            *policy.ScopeV2 `json:"base_scope,omitempty"`
+	ProposedScope        policy.ScopeV2  `json:"proposed_scope"`
+	ApprovedScope        *policy.ScopeV2 `json:"approved_scope,omitempty"`
 	ApprovedScopeHash    string          `json:"approved_scope_hash,omitempty"`
 	CapabilityID         string          `json:"capability_id,omitempty"`
 	CapabilityExpiresAt  *time.Time      `json:"capability_expires_at,omitempty"`
@@ -144,7 +117,7 @@ type IssuedGrant struct {
 	ProposalID        string         `json:"proposal_id"`
 	ContextID         string         `json:"context_id"`
 	CapabilityID      string         `json:"capability_id"`
-	ApprovedScope     CanonicalScope `json:"approved_scope"`
+	ApprovedScope     policy.ScopeV2 `json:"approved_scope"`
 	ApprovedScopeHash string         `json:"approved_scope_hash"`
 	Token             string         `json:"token"`
 	ExpiresAt         time.Time      `json:"expires_at"`

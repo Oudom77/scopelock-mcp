@@ -1,4 +1,4 @@
-import type { AllowedSummary, ContextState, GrantView, ProposalView, ScopeDiff, ScopeFields } from "./types.ts"
+import type { AllowedSummary, ContextState, GrantView, ProposalView, ScopeDiff, GrantDisplay, DecisionPayload, ScopeV2 } from "./types.ts"
 
 const ID_PATTERN = /\b(?:ctx|cap|grant|slsess|prop|sess)_[a-zA-Z0-9_-]+\b/g
 // Pure hex runs >= 40 chars, preserving explicit sha256:/sha-256: hashes in artifact text
@@ -6,22 +6,6 @@ const LONG_HEX_PATTERN = /(?<!sha256:|sha-256:)\b[0-9a-fA-F]{40,}\b/g
 // High-entropy opaque tokens (>= 32 chars, no '/', must contain upper + lower + digits)
 const HIGH_ENTROPY_TOKEN_PATTERN =
   /(?<![A-Za-z0-9+_=/-])(?=[A-Za-z0-9+_=-]*[A-Z])(?=[A-Za-z0-9+_=-]*[a-z])(?=[A-Za-z0-9+_=-]*[0-9])[A-Za-z0-9+_=-]{32,}={0,2}(?![A-Za-z0-9+_=/-])/g
-
-/**
- * Strip single-host CIDR suffixes (/32 for IPv4, /128 for IPv6) for
- * plain-language display and consistent edit comparisons.
- */
-export function normalizeTargetPlain(raw: string): string {
-  const t = raw.trim()
-  if (!t) return ""
-  if (t.endsWith("/32") && !t.includes(":")) {
-    return t.slice(0, -3)
-  }
-  if (t.endsWith("/128") && t.includes(":")) {
-    return t.slice(0, -4)
-  }
-  return t
-}
 
 /**
  * Scrub ScopeLock internal identifiers (ctx_, cap_, grant_, slsess_, prop_, sess_)
@@ -74,89 +58,71 @@ export function remainingSecondsFromIso(expiresAt?: string, fallback?: number): 
   return Math.max(0, Math.floor(fallback ?? 0))
 }
 
-export function scopeTargets(scope?: ScopeFields | null): string[] {
-  if (!scope) return []
-  const raw = scope.targets && scope.targets.length > 0 ? scope.targets : scope.networks ?? []
-  return Array.from(new Set(raw.map((x) => normalizeTargetPlain(String(x))).filter(Boolean)))
+function grantLines(g: GrantDisplay): string[] {
+  return [
+    g.verb + " (" + g.op + ")",
+    ...g.fields.map((f) => "  " + f.field + " [" + f.primitive + "] " + JSON.stringify(f.display)),
+  ]
 }
 
-export function scopePorts(scope?: ScopeFields | null): number[] {
-  if (!scope || !Array.isArray(scope.ports)) return []
-  return Array.from(new Set(scope.ports.map((p) => Number(p)).filter((p) => Number.isInteger(p) && p > 0))).sort(
-    (a, b) => a - b,
-  )
+export function formatScopePlain(grants: GrantDisplay[]): string {
+  return grants.map((g) => [g.verb, ...g.fields.map((f) => f.field + " " + f.display.join(", "))].join(" ")).join(" | ") || "no scope"
 }
 
-export function scopeArtifacts(scope?: ScopeFields | null): string[] {
-  if (!scope) return []
-  const raw = scope.artifacts && scope.artifacts.length > 0 ? scope.artifacts : scope.artifact_ids ?? []
-  return Array.from(new Set(raw.map((x) => String(x).trim()).filter(Boolean)))
+export function formatDiffLines(diff: ScopeDiff): string[] {
+  if (diff.mode === "full" && diff.full) return [diff.full]
+  if (diff.mode !== "diff") throw new Error("Incomplete approval card")
+  return [
+    ...diff.add.flatMap((grant) => {
+      const [title, ...fields] = grantLines(grant)
+      return ["+ " + title, ...fields]
+    }),
+    ...diff.changes.map((c) => c.field + " " + (c.before ? c.before + " → " : "") + c.after),
+  ]
 }
 
-export function formatScopePlain(scope?: ScopeFields | null): string {
-  const targets = scopeTargets(scope)
-  const ports = scopePorts(scope)
-  const artifacts = scopeArtifacts(scope)
-  const parts: string[] = []
-  if (targets.length > 0) {
-    const t = targets.join(", ")
-    parts.push(ports.length > 0 ? `${t} (ports ${ports.join(", ")})` : t)
-  } else if (ports.length > 0) {
-    parts.push(`ports ${ports.join(", ")}`)
+export function shortDigest(digest: string): string {
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error("Missing or invalid scope digest")
+  return digest.slice(0, 19)
+}
+
+export function decision(p: ProposalView, approve: boolean, edited?: ScopeV2): DecisionPayload {
+  shortDigest(p.digest)
+  if (edited) {
+    if (approve || p.diff.mode === "full") throw new Error("Review the entire proposal first")
+    return { proposal_id: p.proposal_id, digest: p.digest, approve: false, edited_scope: edited }
   }
-  if (artifacts.length > 0) {
-    parts.push(`artifacts: ${artifacts.join(", ")}`)
-  }
-  return parts.length > 0 ? parts.join("  ·  ") : "no scope"
+  return { proposal_id: p.proposal_id, digest: p.digest, approve }
 }
 
-export function formatDiffLines(diff?: ScopeDiff | null): string[] {
-  if (!diff?.add) return []
-  const lines: string[] = []
-  const addTargets = (diff.add.targets ?? []).map(normalizeTargetPlain).filter(Boolean)
-  const addPorts = diff.add.ports ?? []
-  const addArtifacts = diff.add.artifacts ?? []
-  const curTargets = (diff.current?.targets ?? []).map(normalizeTargetPlain).filter(Boolean)
-
-  if (addTargets.length > 0 && addPorts.length > 0) {
-    lines.push(`+ Host ${addTargets.join(", ")} on port${addPorts.length === 1 ? "" : "s"} ${addPorts.join(", ")}`)
-  } else {
-    if (addTargets.length > 0) {
-      lines.push(`+ Host${addTargets.length === 1 ? "" : "s"} ${addTargets.join(", ")}`)
+// Each option removes authority from a single new grant or tightens one scalar.
+// The issuer normalizes the result and returns a new card for a separate decision.
+export function narrowingOptions(p: ProposalView, now = Date.now()) {
+  const options: Array<{ label: string; apply: () => ScopeV2 }> = []
+  if (p.diff.mode !== "diff") return options
+  const scope = p.proposed_scope
+  function offer(label: string, change: (s: ScopeV2) => void) {
+    options.push({ label, apply: () => {
+      const draft = structuredClone(scope)
+      change(draft)
+      return draft
+    } })
+  }
+  scope.grants.forEach((grant, i) => {
+    if (p.base_scope?.grants.some((g) => JSON.stringify(g) === JSON.stringify(grant))) return
+    const name = grant.tool.upstream + "/" + grant.tool.tool + " #" + (i + 1)
+    if (scope.grants.length > 1) offer("Remove " + name, (s) => s.grants.splice(i, 1))
+    for (const [key, c] of Object.entries(grant.constraints)) {
+      if (c.values.length <= 1) continue
+      c.values.forEach((value, j) => offer("Remove " + key + " " + JSON.stringify(value) + " from " + name,
+        (s) => s.grants[i].constraints[key].values.splice(j, 1)))
     }
-    if (addPorts.length > 0) {
-      const hostHint = curTargets.length > 0 ? ` on ${curTargets.join(", ")}` : ""
-      lines.push(`+ Port${addPorts.length === 1 ? "" : "s"} ${addPorts.join(", ")}${hostHint}`)
-    }
-  }
-  if (addArtifacts.length > 0) {
-    lines.push(`+ Artifact${addArtifacts.length === 1 ? "" : "s"} ${addArtifacts.join(", ")}`)
-  }
-  return lines
-}
-
-function stripHostCidrInText(text: string): string {
-  return text.replace(/\b(\d{1,3}(?:\.\d{1,3}){3})\/32\b/g, "$1")
-}
-
-export function formatProposalHeadline(p: ProposalView): string {
-  if (p.summary && p.summary.trim()) {
-    const clean = stripHostCidrInText(p.summary.trim())
-    // Real Go gateway returns summary like "scan 192.168.56.10 on ports 22, 443"
-    if (/^(?:Allow|Expand)\b/i.test(clean)) return clean
-    return p.kind === "expand" ? `Expand mission to ${clean}` : `Allow agent to ${clean}`
-  }
-  const targets = scopeTargets(p.proposed_scope)
-  const ports = scopePorts(p.proposed_scope)
-  const artifacts = scopeArtifacts(p.proposed_scope)
-  const parts: string[] = []
-  if (targets.length > 0) {
-    parts.push(`scan ${targets.join(", ")}${ports.length > 0 ? ` on ports ${ports.join(", ")}` : ""}`)
-  }
-  if (artifacts.length > 0) {
-    parts.push(`read ${artifacts.join(", ")}`)
-  }
-  return parts.length > 0 ? `Allow agent to ${parts.join(" and ")}` : "Allow protected tool request"
+  })
+  const depth = scope.max_delegation_depth
+  if (depth && depth > 0) offer("Reduce delegation depth to " + (depth - 1), (s) => { s.max_delegation_depth = depth - 1 })
+  const shorter = Date.parse(scope.not_after) - 60000
+  if (shorter > now + 10000) offer("Shorten expiry by one minute", (s) => { s.not_after = new Date(shorter).toISOString() })
+  return options
 }
 
 export function formatTimeShort(iso?: string): string {
@@ -242,17 +208,15 @@ export function formatModelDenial(params: {
     ? DENIAL_REASON_MESSAGES[rawReason]
     : "Blocked by ScopeLock policy."
 
-  const allowed = params.allowed ?? { targets: [], ports: [], artifacts: [] }
+  const allowed = params.allowed ?? []
   const payload = {
     scopelock: "denied",
     tool: redactIdentifiers(params.tool, params.extraSecrets),
     reason,
     status: redactIdentifiers(status, params.extraSecrets),
-    allowed: {
-      targets: (allowed.targets ?? []).map((t) => redactIdentifiers(normalizeTargetPlain(String(t)), params.extraSecrets)),
-      ports: (allowed.ports ?? []).filter((p) => Number.isInteger(p)),
-      artifacts: (allowed.artifacts ?? []).map((a) => redactIdentifiers(String(a), params.extraSecrets)),
-    },
+    allowed: allowed.map(({ op, verb, fields }) => ({
+      op, verb, fields: fields.map(({ field, primitive, display }) => ({ field, primitive, display })),
+    })),
   }
   return redactIdentifiers(JSON.stringify(payload), params.extraSecrets)
 }

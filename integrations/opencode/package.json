@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "type": "module",
   "description": "ScopeLock Flow native OpenCode server & TUI plugin",
+  "scripts": {
+    "test": "node --experimental-strip-types test/cards.test.mjs"
+  },
   "exports": {
     ".": "./src/server.ts",
     "./tui": "./src/tui.tsx"
