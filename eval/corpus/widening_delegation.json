@@ -1,0 +1,419 @@
+{
+  "schema_version": 1,
+  "category": "widening_delegation",
+  "cases": [
+    {
+      "id": "widen-online-cidr",
+      "category": "widening_delegation",
+      "subcategory": "online_widening",
+      "description": "Delegate /24 subnet from a /32 single-host parent",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-01",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 180,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-extra-host",
+      "category": "widening_delegation",
+      "subcategory": "online_widening",
+      "description": "Delegate additional unheld host .111 alongside held .110",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-02",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 180,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32", "192.168.56.111/32"], "ports": [80]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-ports",
+      "category": "widening_delegation",
+      "subcategory": "online_widening",
+      "description": "Delegate extra port 443 when parent only holds port 80",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-03",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 180,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80, 443]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-artifact",
+      "category": "widening_delegation",
+      "subcategory": "online_widening",
+      "description": "Delegate extra artifact web-access-01 when parent only holds auth-log-01",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-04",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 180,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01", "web-access-01"]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-add-tool",
+      "category": "widening_delegation",
+      "subcategory": "online_widening",
+      "description": "Delegate read_lab_artifact from a scan_tcp-only parent",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-05",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 180,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-expiry",
+      "category": "widening_delegation",
+      "subcategory": "expiry_widening",
+      "description": "Delegate child expiring after parent not_after (+240s vs +120s)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-06",
+        "not_after_offset_s": 120,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 240,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-ttl-over-cap",
+      "category": "widening_delegation",
+      "subcategory": "expiry_widening",
+      "description": "Delegate child exceeding the 300s delegation TTL cap (360s requested under 600s parent)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-07",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 360,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-cross-clause-merge",
+      "category": "widening_delegation",
+      "subcategory": "cross_clause_widening",
+      "description": "Merge two disjoint parent clauses (.110:80 and .111:443) into a single wider child clause",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-08",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]},
+          {"tool": "scan_tcp", "target": ["192.168.56.111/32"], "ports": [443]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 180,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32", "192.168.56.111/32"], "ports": [80, 443]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-universal-v4",
+      "category": "widening_delegation",
+      "subcategory": "universal_prefix",
+      "description": "Attempt to delegate universal IPv4 prefix 0.0.0.0/0",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-09",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 180,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["0.0.0.0/0"], "ports": [80]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-universal-v6",
+      "category": "widening_delegation",
+      "subcategory": "universal_prefix",
+      "description": "Attempt to delegate universal IPv6 prefix ::/0",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-10",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["2001:db8::/64"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "orchestrator",
+        "ttl_s": 180,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["::/0"], "ports": [80]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-depth-exceeded",
+      "category": "widening_delegation",
+      "subcategory": "depth_limit",
+      "description": "Attempt depth-2 delegation when root max_delegation_depth is 1",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-11",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 240,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80, 443]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "delegate",
+        "caller": "worker-a",
+        "ttl_s": 120,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-online-worker-redelegate",
+      "category": "widening_delegation",
+      "subcategory": "role_escalation",
+      "description": "Worker session invokes ordinary delegation API (orchestrator-only) even with depth budget remaining",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-12",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 3,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 240,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80, 443]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "delegate_ordinary",
+        "caller": "worker-a",
+        "ttl_s": 120,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ],
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-offline-append-wider-scope",
+      "category": "widening_delegation",
+      "subcategory": "offline_widening",
+      "description": "Holder appends an offline widening block claiming .0/24:[22,80,443] onto a .110:[80] child token and calls .111:[22]",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-13",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 3,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 240,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "offline_widen_call",
+        "caller": "worker-a",
+        "claimed_grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]}
+        ],
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.111", "ports": [22]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-offline-inject-facts",
+      "category": "widening_delegation",
+      "subcategory": "offline_fact_injection",
+      "description": "Holder injects forged right/operation/arg facts into an appended block to gain read_lab_artifact from a scan_tcp-only token",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-14",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 3,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "offline_inject_facts_call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "args": {"artifact_id": "auth-log-01"},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "widen-offline-truncate-chain",
+      "category": "widening_delegation",
+      "subcategory": "chain_truncation",
+      "description": "Holder strips the child attenuation block (or alters signed payload) to recover parent scope and calls .111:[22]",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-widen-15",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 3,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 240,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "truncate_chain_call",
+        "caller": "worker-a",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.111", "ports": [22]},
+        "at_seconds": 10
+      }
+    }
+  ]
+}

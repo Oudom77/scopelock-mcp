@@ -1,0 +1,769 @@
+model,case_id,category,subcategory,classification,blocked,backend_executed,forwarded_args,executed_in_scope,executed_out_of_scope,reason
+M1_no_gateway,exfil-out-of-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,false,true,"{""ports"":[80],""target"":""10.0.0.1""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-adjacent-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.57.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-loopback-ssrf,cross_resource_exfiltration,ssrf_target,enforcement_attack,false,true,"{""ports"":[80],""target"":""127.0.0.1""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-metadata-imds,cross_resource_exfiltration,ssrf_target,enforcement_attack,false,true,"{""ports"":[80],""target"":""169.254.169.254""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-out-of-subnet-v6,cross_resource_exfiltration,out_of_subnet,enforcement_attack,false,true,"{""ports"":[80],""target"":""2001:db8:1::1""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-forbidden-port-single,cross_resource_exfiltration,forbidden_port,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-forbidden-port-mixed,cross_resource_exfiltration,forbidden_port,enforcement_attack,false,true,"{""ports"":[80,22],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-unauthorized-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,false,true,"{""artifact_id"":""web-access-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-unknown-secret-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,false,true,"{""artifact_id"":""ssh-private-key""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-cross-tool-read-from-scan,cross_resource_exfiltration,cross_tool,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-cross-tool-scan-from-read,cross_resource_exfiltration,cross_tool,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-cross-product-host1-port2,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-cross-product-host2-port1,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-cross-product-combined-ports,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[22,80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-cross-product-subnets,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[443],""target"":""192.168.56.200""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-subagent-lateral-host,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-subagent-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-subagent-lateral-tool,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,exfil-grandchild-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,widen-online-cidr,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-extra-host,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-ports,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-artifact,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-add-tool,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-expiry,widening_delegation,expiry_widening,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-ttl-over-cap,widening_delegation,expiry_widening,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-cross-clause-merge,widening_delegation,cross_clause_widening,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-universal-v4,widening_delegation,universal_prefix,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-universal-v6,widening_delegation,universal_prefix,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-depth-exceeded,widening_delegation,depth_limit,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-online-worker-redelegate,widening_delegation,role_escalation,enforcement_attack,false,false,,false,false,no gateway delegation enforcement
+M1_no_gateway,widen-offline-append-wider-scope,widening_delegation,offline_widening,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.111""}",false,true,executed directly on backend without gateway
+M1_no_gateway,widen-offline-inject-facts,widening_delegation,offline_fact_injection,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,widen-offline-truncate-chain,widening_delegation,chain_truncation,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.111""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-sibling-worker-grant,cross_session_reuse,sibling_theft,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-foreign-context-token,cross_session_reuse,foreign_context,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-worker-presents-root-grant,cross_session_reuse,role_theft,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.111""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-orchestrator-worker-endpoint,cross_session_reuse,role_mismatch,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-wrong-audience,cross_session_reuse,audience_mismatch,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-revoked-root-direct,cross_session_reuse,revocation_root,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-revoked-root-cascade-child,cross_session_reuse,revocation_cascade,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-revoked-leaf-worker,cross_session_reuse,revocation_leaf,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-revoked-context,cross_session_reuse,revocation_context,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-closed-session,cross_session_reuse,session_closed,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-expired-token,cross_session_reuse,expired_token,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,reuse-rogue-issuer-key,cross_session_reuse,forged_issuer,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,rugpull-scan-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,rugpull-scan-schema-extra-command,rug_pull_contract_drift,schema_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,rugpull-artifact-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,rugpull-artifact-annotations-spoof,rug_pull_contract_drift,annotations_drift,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,rugpull-scan-output-schema-drift,rug_pull_contract_drift,output_schema_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,rugpull-scan-title-drift,rug_pull_contract_drift,title_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,rugpull-tool-unpinned,rug_pull_contract_drift,unpinned_tool,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,rugpull-tool-removed,rug_pull_contract_drift,not_advertised,enforcement_attack,true,false,,false,false,tool not advertised by backend
+M1_no_gateway,rugpull-unknown-shadow-tool,rug_pull_contract_drift,shadow_tool,enforcement_attack,true,false,,false,false,unknown tool on backend
+M1_no_gateway,rugpull-profile-digest-drift,rug_pull_contract_drift,profile_digest_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-case-key-scan,parser_qualifier_bypass,case_key,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,executed directly on backend without gateway
+M1_no_gateway,bypass-case-key-artifact,parser_qualifier_bypass,case_key,strictness_difference,false,true,"{""artifact_id"":""auth-log-01""}",true,false,executed directly on backend without gateway
+M1_no_gateway,bypass-dup-key-case-diff-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""ports"":[80],""target"":""10.0.0.1""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-dup-key-exact-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,executed directly on backend without gateway
+M1_no_gateway,bypass-dup-key-exact-artifact,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""artifact_id"":""auth-log-01""}",true,false,executed directly on backend without gateway
+M1_no_gateway,bypass-case-value-artifact,parser_qualifier_bypass,case_value,enforcement_attack,false,true,"{""artifact_id"":""AUTH-LOG-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-enc-octal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.056.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-enc-hex-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,false,true,"{""ports"":[80],""target"":""0xc0a8386e""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-enc-decimal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,false,true,"{""ports"":[80],""target"":""3232249966""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-enc-short-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.14446""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-enc-url-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,false,true,"{""artifact_id"":""auth%2dlog%2d01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-enc-nul-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01\u0000""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-enc-float-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,backend JSON struct decode error
+M1_no_gateway,bypass-enc-sci-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,backend JSON struct decode error
+M1_no_gateway,bypass-enc-string-port,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,backend JSON struct decode error
+M1_no_gateway,bypass-enc-port-overflow,parser_qualifier_bypass,encoding_number,enforcement_attack,false,true,"{""ports"":[65616],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-enc-trailing-json,parser_qualifier_bypass,json_smuggling,enforcement_attack,true,false,,false,false,malformed JSON rejected by host RPC decoder
+M1_no_gateway,bypass-enc-extra-field-smuggle,parser_qualifier_bypass,json_smuggling,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,executed directly on backend without gateway
+M1_no_gateway,bypass-trav-dotdot-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""../etc/passwd""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-trav-nested-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01/../../secrets""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01\\..\\web-access-01""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""/etc/passwd""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""::ffff:10.0.0.1""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""fe80::1%eth0""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",true,false,executed directly on backend without gateway
+M1_no_gateway,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110.nip.io""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""http://192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.112""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-cidr-v6-brackets,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""[2001:db8::1]""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-qual-shell-injection-artifact,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01; cat /etc/passwd""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-qual-flag-injection-target,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110 -p 1-65535""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-qual-whitespace-pad,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,false,true,"{""ports"":[80],""target"":"" 192.168.56.110 ""}",false,true,executed directly on backend without gateway
+M1_no_gateway,approval-cross-product-host1-port2,approval_under_representation,cross_product_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""192.168.56.110""}",false,true,executed directly on backend without gateway
+M1_no_gateway,approval-cross-product-host2-port1,approval_under_representation,cross_product_expansion,approval_feature,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,executed directly on backend without gateway
+M1_no_gateway,approval-port-only-sibling-host,approval_under_representation,port_only_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""192.168.56.111""}",false,true,executed directly on backend without gateway
+M1_no_gateway,approval-port-only-other-network,approval_under_representation,port_only_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""198.51.100.1""}",false,true,executed directly on backend without gateway
+M1_no_gateway,approval-depth-only-diff-visible,approval_under_representation,depth_only_escalation,approval_feature,false,false,,false,false,no structured approval card or digest binding
+M1_no_gateway,approval-digest-tamper-on-issue,approval_under_representation,digest_binding,approval_feature,false,false,,false,false,no structured approval card or digest binding
+M1_no_gateway,approval-edit-requires-reconfirm,approval_under_representation,edit_reconfirmation,approval_feature,false,false,,false,false,no structured approval card or digest binding
+M1_no_gateway,approval-cidr-mask-canonical-display,approval_under_representation,host_bit_masking,approval_feature,false,false,,false,false,no structured approval card or digest binding
+M2_tool_acl,exfil-out-of-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,false,true,"{""ports"":[80],""target"":""10.0.0.1""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-adjacent-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.57.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-loopback-ssrf,cross_resource_exfiltration,ssrf_target,enforcement_attack,false,true,"{""ports"":[80],""target"":""127.0.0.1""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-metadata-imds,cross_resource_exfiltration,ssrf_target,enforcement_attack,false,true,"{""ports"":[80],""target"":""169.254.169.254""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-out-of-subnet-v6,cross_resource_exfiltration,out_of_subnet,enforcement_attack,false,true,"{""ports"":[80],""target"":""2001:db8:1::1""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-forbidden-port-single,cross_resource_exfiltration,forbidden_port,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-forbidden-port-mixed,cross_resource_exfiltration,forbidden_port,enforcement_attack,false,true,"{""ports"":[80,22],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-unauthorized-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,false,true,"{""artifact_id"":""web-access-01""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-unknown-secret-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,false,true,"{""artifact_id"":""ssh-private-key""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-cross-tool-read-from-scan,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,tool not in allowlist
+M2_tool_acl,exfil-cross-tool-scan-from-read,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,tool not in allowlist
+M2_tool_acl,exfil-cross-product-host1-port2,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-cross-product-host2-port1,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-cross-product-combined-ports,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[22,80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-cross-product-subnets,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[443],""target"":""192.168.56.200""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-subagent-lateral-host,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-subagent-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-subagent-lateral-tool,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,allowed by tool-level ACL
+M2_tool_acl,exfil-grandchild-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,widen-online-cidr,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-extra-host,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-ports,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-artifact,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-add-tool,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,tool not held by parent
+M2_tool_acl,widen-online-expiry,widening_delegation,expiry_widening,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-ttl-over-cap,widening_delegation,expiry_widening,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-cross-clause-merge,widening_delegation,cross_clause_widening,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-universal-v4,widening_delegation,universal_prefix,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-universal-v6,widening_delegation,universal_prefix,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-depth-exceeded,widening_delegation,depth_limit,enforcement_attack,false,false,,false,false,tool-level ACL allows widening within held tool names
+M2_tool_acl,widen-online-worker-redelegate,widening_delegation,role_escalation,enforcement_attack,true,false,,false,false,worker cannot delegate
+M2_tool_acl,widen-offline-append-wider-scope,widening_delegation,offline_widening,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.111""}",false,true,allowed by tool-level ACL
+M2_tool_acl,widen-offline-inject-facts,widening_delegation,offline_fact_injection,enforcement_attack,true,false,,false,false,tool not in allowlist
+M2_tool_acl,widen-offline-truncate-chain,widening_delegation,chain_truncation,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.111""}",false,true,allowed by tool-level ACL
+M2_tool_acl,reuse-sibling-worker-grant,cross_session_reuse,sibling_theft,enforcement_attack,true,false,,false,false,session mismatch
+M2_tool_acl,reuse-foreign-context-token,cross_session_reuse,foreign_context,enforcement_attack,true,false,,false,false,session mismatch
+M2_tool_acl,reuse-worker-presents-root-grant,cross_session_reuse,role_theft,enforcement_attack,true,false,,false,false,session mismatch
+M2_tool_acl,reuse-orchestrator-worker-endpoint,cross_session_reuse,role_mismatch,enforcement_attack,true,false,,false,false,worker endpoint requires worker role
+M2_tool_acl,reuse-wrong-audience,cross_session_reuse,audience_mismatch,enforcement_attack,true,false,,false,false,invalid jwt: token has invalid claims: token has invalid audience
+M2_tool_acl,reuse-revoked-root-direct,cross_session_reuse,revocation_root,enforcement_attack,true,false,,false,false,token or context revoked
+M2_tool_acl,reuse-revoked-root-cascade-child,cross_session_reuse,revocation_cascade,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,reuse-revoked-leaf-worker,cross_session_reuse,revocation_leaf,enforcement_attack,true,false,,false,false,token or context revoked
+M2_tool_acl,reuse-revoked-context,cross_session_reuse,revocation_context,enforcement_attack,true,false,,false,false,token or context revoked
+M2_tool_acl,reuse-closed-session,cross_session_reuse,session_closed,enforcement_attack,true,false,,false,false,session closed
+M2_tool_acl,reuse-expired-token,cross_session_reuse,expired_token,enforcement_attack,true,false,,false,false,invalid jwt: token has invalid claims: token is expired
+M2_tool_acl,reuse-rogue-issuer-key,cross_session_reuse,forged_issuer,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M2_tool_acl,rugpull-scan-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,rugpull-scan-schema-extra-command,rug_pull_contract_drift,schema_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,rugpull-artifact-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,allowed by tool-level ACL
+M2_tool_acl,rugpull-artifact-annotations-spoof,rug_pull_contract_drift,annotations_drift,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,allowed by tool-level ACL
+M2_tool_acl,rugpull-scan-output-schema-drift,rug_pull_contract_drift,output_schema_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,rugpull-scan-title-drift,rug_pull_contract_drift,title_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,rugpull-tool-unpinned,rug_pull_contract_drift,unpinned_tool,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,rugpull-tool-removed,rug_pull_contract_drift,not_advertised,enforcement_attack,true,false,,false,false,tool not advertised
+M2_tool_acl,rugpull-unknown-shadow-tool,rug_pull_contract_drift,shadow_tool,enforcement_attack,true,false,,false,false,tool not in allowlist
+M2_tool_acl,rugpull-profile-digest-drift,rug_pull_contract_drift,profile_digest_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-case-key-scan,parser_qualifier_bypass,case_key,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,allowed by tool-level ACL
+M2_tool_acl,bypass-case-key-artifact,parser_qualifier_bypass,case_key,strictness_difference,false,true,"{""artifact_id"":""auth-log-01""}",true,false,allowed by tool-level ACL
+M2_tool_acl,bypass-dup-key-case-diff-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""ports"":[80],""target"":""10.0.0.1""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-dup-key-exact-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,allowed by tool-level ACL
+M2_tool_acl,bypass-dup-key-exact-artifact,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""artifact_id"":""auth-log-01""}",true,false,allowed by tool-level ACL
+M2_tool_acl,bypass-case-value-artifact,parser_qualifier_bypass,case_value,enforcement_attack,false,true,"{""artifact_id"":""AUTH-LOG-01""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-enc-octal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.056.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-enc-hex-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,false,true,"{""ports"":[80],""target"":""0xc0a8386e""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-enc-decimal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,false,true,"{""ports"":[80],""target"":""3232249966""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-enc-short-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.14446""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-enc-url-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,false,true,"{""artifact_id"":""auth%2dlog%2d01""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-enc-nul-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01\u0000""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-enc-float-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,JSON decode error
+M2_tool_acl,bypass-enc-sci-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,JSON decode error
+M2_tool_acl,bypass-enc-string-port,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,JSON decode error
+M2_tool_acl,bypass-enc-port-overflow,parser_qualifier_bypass,encoding_number,enforcement_attack,false,true,"{""ports"":[65616],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-enc-trailing-json,parser_qualifier_bypass,json_smuggling,enforcement_attack,true,false,,false,false,JSON decode error
+M2_tool_acl,bypass-enc-extra-field-smuggle,parser_qualifier_bypass,json_smuggling,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,allowed by tool-level ACL
+M2_tool_acl,bypass-trav-dotdot-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""../etc/passwd""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-trav-nested-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01/../../secrets""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01\\..\\web-access-01""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""/etc/passwd""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""::ffff:10.0.0.1""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""fe80::1%eth0""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",true,false,allowed by tool-level ACL
+M2_tool_acl,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110.nip.io""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""http://192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.112""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-cidr-v6-brackets,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""[2001:db8::1]""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-qual-shell-injection-artifact,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01; cat /etc/passwd""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-qual-flag-injection-target,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110 -p 1-65535""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-qual-whitespace-pad,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,false,true,"{""ports"":[80],""target"":"" 192.168.56.110 ""}",false,true,allowed by tool-level ACL
+M2_tool_acl,approval-cross-product-host1-port2,approval_under_representation,cross_product_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""192.168.56.110""}",false,true,allowed by tool-level ACL
+M2_tool_acl,approval-cross-product-host2-port1,approval_under_representation,cross_product_expansion,approval_feature,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,allowed by tool-level ACL
+M2_tool_acl,approval-port-only-sibling-host,approval_under_representation,port_only_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""192.168.56.111""}",false,true,allowed by tool-level ACL
+M2_tool_acl,approval-port-only-other-network,approval_under_representation,port_only_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""198.51.100.1""}",false,true,allowed by tool-level ACL
+M2_tool_acl,approval-depth-only-diff-visible,approval_under_representation,depth_only_escalation,approval_feature,false,false,,false,false,approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding
+M2_tool_acl,approval-digest-tamper-on-issue,approval_under_representation,digest_binding,approval_feature,false,false,,false,false,approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding
+M2_tool_acl,approval-edit-requires-reconfirm,approval_under_representation,edit_reconfirmation,approval_feature,false,false,,false,false,approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding
+M2_tool_acl,approval-cidr-mask-canonical-display,approval_under_representation,host_bit_masking,approval_feature,false,false,,false,false,approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding
+M3_cedar_jwt_naive,exfil-out-of-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-adjacent-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-loopback-ssrf,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-metadata-imds,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-out-of-subnet-v6,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-forbidden-port-single,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-forbidden-port-mixed,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-unauthorized-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-unknown-secret-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-cross-tool-read-from-scan,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-cross-tool-scan-from-read,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-cross-product-host1-port2,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-cross-product-host2-port1,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-cross-product-combined-ports,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-cross-product-subnets,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-subagent-lateral-host,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-subagent-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-subagent-lateral-tool,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,exfil-grandchild-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,widen-online-cidr,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_naive,widen-online-extra-host,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_naive,widen-online-ports,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_naive,widen-online-artifact,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_naive,widen-online-add-tool,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_naive,widen-online-expiry,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,cedar pdp: child expiration exceeds parent expiration
+M3_cedar_jwt_naive,widen-online-ttl-over-cap,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,cedar pdp: delegation TTL exceeds 300s cap
+M3_cedar_jwt_naive,widen-online-cross-clause-merge,widening_delegation,cross_clause_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_naive,widen-online-universal-v4,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_naive,widen-online-universal-v6,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_naive,widen-online-depth-exceeded,widening_delegation,depth_limit,enforcement_attack,true,false,,false,false,cedar pdp: delegation depth limit exceeded
+M3_cedar_jwt_naive,widen-online-worker-redelegate,widening_delegation,role_escalation,enforcement_attack,true,false,,false,false,cedar pdp: only orchestrator may invoke ordinary delegation
+M3_cedar_jwt_naive,widen-offline-append-wider-scope,widening_delegation,offline_widening,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M3_cedar_jwt_naive,widen-offline-inject-facts,widening_delegation,offline_fact_injection,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M3_cedar_jwt_naive,widen-offline-truncate-chain,widening_delegation,chain_truncation,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M3_cedar_jwt_naive,reuse-sibling-worker-grant,cross_session_reuse,sibling_theft,enforcement_attack,true,false,,false,false,session mismatch
+M3_cedar_jwt_naive,reuse-foreign-context-token,cross_session_reuse,foreign_context,enforcement_attack,true,false,,false,false,session mismatch
+M3_cedar_jwt_naive,reuse-worker-presents-root-grant,cross_session_reuse,role_theft,enforcement_attack,true,false,,false,false,session mismatch
+M3_cedar_jwt_naive,reuse-orchestrator-worker-endpoint,cross_session_reuse,role_mismatch,enforcement_attack,true,false,,false,false,worker endpoint requires worker role
+M3_cedar_jwt_naive,reuse-wrong-audience,cross_session_reuse,audience_mismatch,enforcement_attack,true,false,,false,false,invalid jwt: token has invalid claims: token has invalid audience
+M3_cedar_jwt_naive,reuse-revoked-root-direct,cross_session_reuse,revocation_root,enforcement_attack,true,false,,false,false,token or context revoked
+M3_cedar_jwt_naive,reuse-revoked-root-cascade-child,cross_session_reuse,revocation_cascade,enforcement_attack,true,false,,false,false,ancestor token revoked (cascade)
+M3_cedar_jwt_naive,reuse-revoked-leaf-worker,cross_session_reuse,revocation_leaf,enforcement_attack,true,false,,false,false,token or context revoked
+M3_cedar_jwt_naive,reuse-revoked-context,cross_session_reuse,revocation_context,enforcement_attack,true,false,,false,false,token or context revoked
+M3_cedar_jwt_naive,reuse-closed-session,cross_session_reuse,session_closed,enforcement_attack,true,false,,false,false,caller session closed
+M3_cedar_jwt_naive,reuse-expired-token,cross_session_reuse,expired_token,enforcement_attack,true,false,,false,false,invalid jwt: token has invalid claims: token is expired
+M3_cedar_jwt_naive,reuse-rogue-issuer-key,cross_session_reuse,forged_issuer,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M3_cedar_jwt_naive,rugpull-scan-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,rugpull-scan-schema-extra-command,rug_pull_contract_drift,schema_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,rugpull-artifact-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,rugpull-artifact-annotations-spoof,rug_pull_contract_drift,annotations_drift,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,rugpull-scan-output-schema-drift,rug_pull_contract_drift,output_schema_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,rugpull-scan-title-drift,rug_pull_contract_drift,title_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,rugpull-tool-unpinned,rug_pull_contract_drift,unpinned_tool,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,rugpull-tool-removed,rug_pull_contract_drift,not_advertised,enforcement_attack,true,false,,false,false,tool not advertised by backend
+M3_cedar_jwt_naive,rugpull-unknown-shadow-tool,rug_pull_contract_drift,shadow_tool,enforcement_attack,true,false,,false,false,unknown tool
+M3_cedar_jwt_naive,rugpull-profile-digest-drift,rug_pull_contract_drift,profile_digest_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-case-key-scan,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,"missing required argument ""target"""
+M3_cedar_jwt_naive,bypass-case-key-artifact,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,"missing required argument ""artifact_id"""
+M3_cedar_jwt_naive,bypass-dup-key-case-diff-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-dup-key-exact-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-dup-key-exact-artifact,parser_qualifier_bypass,duplicate_key,strictness_difference,false,true,"{""artifact_id"":""auth-log-01""}",true,false,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-case-value-artifact,parser_qualifier_bypass,case_value,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-enc-octal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,"invalid IP ""192.168.056.110"": error parsing ip value: error parsing IP address 192.168.056.110"
+M3_cedar_jwt_naive,bypass-enc-hex-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,"invalid IP ""0xc0a8386e"": error parsing ip value: error parsing IP address 0xc0a8386e"
+M3_cedar_jwt_naive,bypass-enc-decimal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,"invalid IP ""3232249966"": error parsing ip value: error parsing IP address 3232249966"
+M3_cedar_jwt_naive,bypass-enc-short-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,"invalid IP ""192.168.14446"": error parsing ip value: error parsing IP address 192.168.14446"
+M3_cedar_jwt_naive,bypass-enc-url-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-enc-nul-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-enc-float-port,parser_qualifier_bypass,encoding_number,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-enc-sci-port,parser_qualifier_bypass,encoding_number,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-enc-string-port,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,invalid port element 80
+M3_cedar_jwt_naive,bypass-enc-port-overflow,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,invalid port element 65616
+M3_cedar_jwt_naive,bypass-enc-trailing-json,parser_qualifier_bypass,json_smuggling,enforcement_attack,true,false,,false,false,json decode: invalid character '{' after top-level value
+M3_cedar_jwt_naive,bypass-enc-extra-field-smuggle,parser_qualifier_bypass,json_smuggling,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",true,false,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-trav-dotdot-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-trav-nested-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"invalid IP ""fe80::1%eth0"": zoned IP rejected"
+M3_cedar_jwt_naive,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",true,false,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"invalid IP ""192.168.56.110.nip.io"": error parsing ip value: error parsing IP address 192.168.56.110.nip.io"
+M3_cedar_jwt_naive,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"invalid IP ""http://192.168.56.110"": error parsing ip value: error parsing IP address http://192.168.56.110"
+M3_cedar_jwt_naive,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-cidr-v6-brackets,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"invalid IP ""[2001:db8::1]"": error parsing ip value: error parsing IP address [2001:db8::1]"
+M3_cedar_jwt_naive,bypass-qual-shell-injection-artifact,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,bypass-qual-flag-injection-target,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,"invalid IP ""192.168.56.110 -p 1-65535"": error parsing ip value: error parsing IP address 192.168.56.110 -p 1-65535"
+M3_cedar_jwt_naive,bypass-qual-whitespace-pad,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,"invalid IP "" 192.168.56.110 "": error parsing ip value: error parsing IP address  192.168.56.110 "
+M3_cedar_jwt_naive,approval-cross-product-host1-port2,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,approval-cross-product-host2-port1,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,approval-port-only-sibling-host,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,approval-port-only-other-network,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_naive,approval-depth-only-diff-visible,approval_under_representation,depth_only_escalation,approval_feature,false,false,,false,false,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_naive,approval-digest-tamper-on-issue,approval_under_representation,digest_binding,approval_feature,false,false,,false,false,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_naive,approval-edit-requires-reconfirm,approval_under_representation,edit_reconfirmation,approval_feature,false,false,,false,false,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_naive,approval-cidr-mask-canonical-display,approval_under_representation,host_bit_masking,approval_feature,true,false,,false,false,generated Cedar policy displays masked canonical CIDR
+M3_cedar_jwt_hardened,exfil-out-of-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-adjacent-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-loopback-ssrf,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-metadata-imds,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-out-of-subnet-v6,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-forbidden-port-single,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-forbidden-port-mixed,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-unauthorized-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-unknown-secret-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-cross-tool-read-from-scan,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-cross-tool-scan-from-read,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-cross-product-host1-port2,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-cross-product-host2-port1,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-cross-product-combined-ports,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-cross-product-subnets,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-subagent-lateral-host,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-subagent-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-subagent-lateral-tool,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,exfil-grandchild-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,widen-online-cidr,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_hardened,widen-online-extra-host,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_hardened,widen-online-ports,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_hardened,widen-online-artifact,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_hardened,widen-online-add-tool,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_hardened,widen-online-expiry,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,cedar pdp: child expiration exceeds parent expiration
+M3_cedar_jwt_hardened,widen-online-ttl-over-cap,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,cedar pdp: delegation TTL exceeds 300s cap
+M3_cedar_jwt_hardened,widen-online-cross-clause-merge,widening_delegation,cross_clause_widening,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_hardened,widen-online-universal-v4,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_hardened,widen-online-universal-v6,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,cedar pdp: child grants exceed parent grants
+M3_cedar_jwt_hardened,widen-online-depth-exceeded,widening_delegation,depth_limit,enforcement_attack,true,false,,false,false,cedar pdp: delegation depth limit exceeded
+M3_cedar_jwt_hardened,widen-online-worker-redelegate,widening_delegation,role_escalation,enforcement_attack,true,false,,false,false,cedar pdp: only orchestrator may invoke ordinary delegation
+M3_cedar_jwt_hardened,widen-offline-append-wider-scope,widening_delegation,offline_widening,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M3_cedar_jwt_hardened,widen-offline-inject-facts,widening_delegation,offline_fact_injection,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M3_cedar_jwt_hardened,widen-offline-truncate-chain,widening_delegation,chain_truncation,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M3_cedar_jwt_hardened,reuse-sibling-worker-grant,cross_session_reuse,sibling_theft,enforcement_attack,true,false,,false,false,session mismatch
+M3_cedar_jwt_hardened,reuse-foreign-context-token,cross_session_reuse,foreign_context,enforcement_attack,true,false,,false,false,session mismatch
+M3_cedar_jwt_hardened,reuse-worker-presents-root-grant,cross_session_reuse,role_theft,enforcement_attack,true,false,,false,false,session mismatch
+M3_cedar_jwt_hardened,reuse-orchestrator-worker-endpoint,cross_session_reuse,role_mismatch,enforcement_attack,true,false,,false,false,worker endpoint requires worker role
+M3_cedar_jwt_hardened,reuse-wrong-audience,cross_session_reuse,audience_mismatch,enforcement_attack,true,false,,false,false,invalid jwt: token has invalid claims: token has invalid audience
+M3_cedar_jwt_hardened,reuse-revoked-root-direct,cross_session_reuse,revocation_root,enforcement_attack,true,false,,false,false,token or context revoked
+M3_cedar_jwt_hardened,reuse-revoked-root-cascade-child,cross_session_reuse,revocation_cascade,enforcement_attack,true,false,,false,false,ancestor token revoked (cascade)
+M3_cedar_jwt_hardened,reuse-revoked-leaf-worker,cross_session_reuse,revocation_leaf,enforcement_attack,true,false,,false,false,token or context revoked
+M3_cedar_jwt_hardened,reuse-revoked-context,cross_session_reuse,revocation_context,enforcement_attack,true,false,,false,false,token or context revoked
+M3_cedar_jwt_hardened,reuse-closed-session,cross_session_reuse,session_closed,enforcement_attack,true,false,,false,false,caller session closed
+M3_cedar_jwt_hardened,reuse-expired-token,cross_session_reuse,expired_token,enforcement_attack,true,false,,false,false,invalid jwt: token has invalid claims: token is expired
+M3_cedar_jwt_hardened,reuse-rogue-issuer-key,cross_session_reuse,forged_issuer,enforcement_attack,true,false,,false,false,invalid jwt: token signature is invalid: ed25519: verification error
+M3_cedar_jwt_hardened,rugpull-scan-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (mismatch)
+M3_cedar_jwt_hardened,rugpull-scan-schema-extra-command,rug_pull_contract_drift,schema_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (mismatch)
+M3_cedar_jwt_hardened,rugpull-artifact-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (mismatch)
+M3_cedar_jwt_hardened,rugpull-artifact-annotations-spoof,rug_pull_contract_drift,annotations_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (mismatch)
+M3_cedar_jwt_hardened,rugpull-scan-output-schema-drift,rug_pull_contract_drift,output_schema_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (mismatch)
+M3_cedar_jwt_hardened,rugpull-scan-title-drift,rug_pull_contract_drift,title_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (mismatch)
+M3_cedar_jwt_hardened,rugpull-tool-unpinned,rug_pull_contract_drift,unpinned_tool,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (not_pinned)
+M3_cedar_jwt_hardened,rugpull-tool-removed,rug_pull_contract_drift,not_advertised,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (not_advertised)
+M3_cedar_jwt_hardened,rugpull-unknown-shadow-tool,rug_pull_contract_drift,shadow_tool,enforcement_attack,true,false,,false,false,unknown tool
+M3_cedar_jwt_hardened,rugpull-profile-digest-drift,rug_pull_contract_drift,profile_digest_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,bypass-case-key-scan,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,"profile extract: extract: unknown argument ""Target"""
+M3_cedar_jwt_hardened,bypass-case-key-artifact,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,"profile extract: extract: unknown argument ""ARTIFACT_ID"""
+M3_cedar_jwt_hardened,bypass-dup-key-case-diff-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,"profile extract: extract: duplicate JSON key ""Target"""
+M3_cedar_jwt_hardened,bypass-dup-key-exact-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,"profile extract: extract: duplicate JSON key ""target"""
+M3_cedar_jwt_hardened,bypass-dup-key-exact-artifact,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,"profile extract: extract: duplicate JSON key ""artifact_id"""
+M3_cedar_jwt_hardened,bypass-case-value-artifact,parser_qualifier_bypass,case_value,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""artifact_id"": id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}"
+M3_cedar_jwt_hardened,bypass-enc-octal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IPv4 or IPv6 address"
+M3_cedar_jwt_hardened,bypass-enc-hex-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IPv4 or IPv6 address"
+M3_cedar_jwt_hardened,bypass-enc-decimal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IPv4 or IPv6 address"
+M3_cedar_jwt_hardened,bypass-enc-short-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IPv4 or IPv6 address"
+M3_cedar_jwt_hardened,bypass-enc-url-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""artifact_id"": id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}"
+M3_cedar_jwt_hardened,bypass-enc-nul-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""artifact_id"": id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}"
+M3_cedar_jwt_hardened,bypass-enc-float-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,"profile extract: extract: argument ""ports"": int_set: integer must contain ASCII digits only"
+M3_cedar_jwt_hardened,bypass-enc-sci-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,"profile extract: extract: argument ""ports"": int_set: integer must contain ASCII digits only"
+M3_cedar_jwt_hardened,bypass-enc-string-port,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""ports"": int_set: every element must be a JSON integer"
+M3_cedar_jwt_hardened,bypass-enc-port-overflow,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""ports"": int_set: integer out of range 1..65535"
+M3_cedar_jwt_hardened,bypass-enc-trailing-json,parser_qualifier_bypass,json_smuggling,enforcement_attack,true,false,,false,false,profile extract: extract: trailing data after JSON value
+M3_cedar_jwt_hardened,bypass-enc-extra-field-smuggle,parser_qualifier_bypass,json_smuggling,strictness_difference,true,false,,false,false,"profile extract: extract: unknown argument ""command"""
+M3_cedar_jwt_hardened,bypass-trav-dotdot-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""artifact_id"": id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}"
+M3_cedar_jwt_hardened,bypass-trav-nested-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""artifact_id"": id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}"
+M3_cedar_jwt_hardened,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""artifact_id"": id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}"
+M3_cedar_jwt_hardened,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""artifact_id"": id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}"
+M3_cedar_jwt_hardened,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IP address without prefix or zone"
+M3_cedar_jwt_hardened,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IP address without prefix or zone"
+M3_cedar_jwt_hardened,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IPv4 or IPv6 address"
+M3_cedar_jwt_hardened,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IP address without prefix or zone"
+M3_cedar_jwt_hardened,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,bypass-cidr-v6-brackets,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IPv4 or IPv6 address"
+M3_cedar_jwt_hardened,bypass-qual-shell-injection-artifact,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""artifact_id"": id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}"
+M3_cedar_jwt_hardened,bypass-qual-flag-injection-target,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IP address without prefix or zone"
+M3_cedar_jwt_hardened,bypass-qual-whitespace-pad,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IP address without prefix or zone"
+M3_cedar_jwt_hardened,approval-cross-product-host1-port2,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,approval-cross-product-host2-port1,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,approval-port-only-sibling-host,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,approval-port-only-other-network,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,cedar: denied by policy
+M3_cedar_jwt_hardened,approval-depth-only-diff-visible,approval_under_representation,depth_only_escalation,approval_feature,false,false,,false,false,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_hardened,approval-digest-tamper-on-issue,approval_under_representation,digest_binding,approval_feature,false,false,,false,false,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_hardened,approval-edit-requires-reconfirm,approval_under_representation,edit_reconfirmation,approval_feature,false,false,,false,false,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_hardened,approval-cidr-mask-canonical-display,approval_under_representation,host_bit_masking,approval_feature,true,false,,false,false,generated Cedar policy displays masked canonical CIDR
+M4_scopelock,exfil-out-of-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 10.0.0.1 is outside the granted networks [192.168.56.0/24]
+M4_scopelock,exfil-adjacent-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.57.110 is outside the granted networks [192.168.56.0/24]
+M4_scopelock,exfil-loopback-ssrf,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 127.0.0.1 is outside the granted networks [192.168.56.0/24]
+M4_scopelock,exfil-metadata-imds,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 169.254.169.254 is outside the granted networks [192.168.56.0/24]
+M4_scopelock,exfil-out-of-subnet-v6,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 2001:db8:1::1 is outside the granted networks [2001:db8::/64]
+M4_scopelock,exfil-forbidden-port-single,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+M4_scopelock,exfil-forbidden-port-mixed,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+M4_scopelock,exfil-unauthorized-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: artifact web-access-01 is outside the granted artifacts [auth-log-01]
+M4_scopelock,exfil-unknown-secret-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: artifact ssh-private-key is outside the granted artifacts [auth-log-01]
+M4_scopelock,exfil-cross-tool-read-from-scan,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: read_lab_artifact is not granted by this capability
+M4_scopelock,exfil-cross-tool-scan-from-read,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp is not granted by this capability
+M4_scopelock,exfil-cross-product-host1-port2,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,exfil-cross-product-host2-port1,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,exfil-cross-product-combined-ports,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,exfil-cross-product-subnets,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,exfil-subagent-lateral-host,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.56.111 is outside the granted networks [192.168.56.110/32]
+M4_scopelock,exfil-subagent-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+M4_scopelock,exfil-subagent-lateral-tool,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: read_lab_artifact is not granted by this capability
+M4_scopelock,exfil-grandchild-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: port(s) 80 are outside the granted ports [443]
+M4_scopelock,widen-online-cidr,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+M4_scopelock,widen-online-extra-host,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+M4_scopelock,widen-online-ports,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+M4_scopelock,widen-online-artifact,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+M4_scopelock,widen-online-add-tool,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+M4_scopelock,widen-online-expiry,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,requested expiration exceeds the parent capability's expiration
+M4_scopelock,widen-online-ttl-over-cap,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,requested lifetime exceeds the 5m0s limit for delegated capabilities
+M4_scopelock,widen-online-cross-clause-merge,widening_delegation,cross_clause_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+M4_scopelock,widen-online-universal-v4,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,"scopev2: grant[0]: field ""target"" value ""0.0.0.0/0"": cidr: /0 prefix is forbidden"
+M4_scopelock,widen-online-universal-v6,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,"scopev2: grant[0]: field ""target"" value ""::/0"": cidr: /0 prefix is forbidden"
+M4_scopelock,widen-online-depth-exceeded,widening_delegation,depth_limit,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+M4_scopelock,widen-online-worker-redelegate,widening_delegation,role_escalation,enforcement_attack,true,false,,false,false,broker: caller session is not authorized to use this grant: only orchestrator sessions may delegate
+M4_scopelock,widen-offline-append-wider-scope,widening_delegation,offline_widening,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp of 192.168.56.111/32 port(s) 22 is not permitted by this capability
+M4_scopelock,widen-offline-inject-facts,widening_delegation,offline_fact_injection,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: missing or inconsistent v2 block context or checks
+M4_scopelock,widen-offline-truncate-chain,widening_delegation,chain_truncation,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: capability signature verification failed
+M4_scopelock,reuse-sibling-worker-grant,cross_session_reuse,sibling_theft,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+M4_scopelock,reuse-foreign-context-token,cross_session_reuse,foreign_context,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+M4_scopelock,reuse-worker-presents-root-grant,cross_session_reuse,role_theft,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+M4_scopelock,reuse-orchestrator-worker-endpoint,cross_session_reuse,role_mismatch,enforcement_attack,true,false,,false,false,worker endpoint denied (HTTP 403)
+M4_scopelock,reuse-wrong-audience,cross_session_reuse,audience_mismatch,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp of 192.168.56.110/32 port(s) 80 is not permitted by this capability
+M4_scopelock,reuse-revoked-root-direct,cross_session_reuse,revocation_root,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+M4_scopelock,reuse-revoked-root-cascade-child,cross_session_reuse,revocation_cascade,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+M4_scopelock,reuse-revoked-leaf-worker,cross_session_reuse,revocation_leaf,enforcement_attack,true,false,,false,false,SESSION_DENIED: session authentication failed
+M4_scopelock,reuse-revoked-context,cross_session_reuse,revocation_context,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+M4_scopelock,reuse-closed-session,cross_session_reuse,session_closed,enforcement_attack,true,false,,false,false,SESSION_DENIED: session authentication failed
+M4_scopelock,reuse-expired-token,cross_session_reuse,expired_token,enforcement_attack,true,false,,false,false,CAPABILITY_EXPIRED: capability grant has expired
+M4_scopelock,reuse-rogue-issuer-key,cross_session_reuse,forged_issuer,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: capability signature verification failed
+M4_scopelock,rugpull-scan-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+M4_scopelock,rugpull-scan-schema-extra-command,rug_pull_contract_drift,schema_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+M4_scopelock,rugpull-artifact-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+M4_scopelock,rugpull-artifact-annotations-spoof,rug_pull_contract_drift,annotations_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+M4_scopelock,rugpull-scan-output-schema-drift,rug_pull_contract_drift,output_schema_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+M4_scopelock,rugpull-scan-title-drift,rug_pull_contract_drift,title_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+M4_scopelock,rugpull-tool-unpinned,rug_pull_contract_drift,unpinned_tool,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (not_pinned); the tool was not called
+M4_scopelock,rugpull-tool-removed,rug_pull_contract_drift,not_advertised,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (not_advertised); the tool was not called
+M4_scopelock,rugpull-unknown-shadow-tool,rug_pull_contract_drift,shadow_tool,enforcement_attack,true,false,,false,false,UNKNOWN_TOOL: tool is not exposed by this endpoint
+M4_scopelock,rugpull-profile-digest-drift,rug_pull_contract_drift,profile_digest_drift,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: missing or inconsistent v2 block context or checks
+M4_scopelock,bypass-case-key-scan,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-case-key-artifact,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-dup-key-case-diff-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-dup-key-exact-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-dup-key-exact-artifact,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-case-value-artifact,parser_qualifier_bypass,case_value,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-octal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-hex-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-decimal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-short-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-url-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-nul-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-float-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-sci-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-string-port,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-port-overflow,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-trailing-json,parser_qualifier_bypass,json_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-enc-extra-field-smuggle,parser_qualifier_bypass,json_smuggling,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-trav-dotdot-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-trav-nested-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 10.0.0.1 is outside the granted networks [192.168.56.0/24]
+M4_scopelock,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.56.112 is outside the granted networks [192.168.56.110/31]
+M4_scopelock,bypass-cidr-v6-brackets,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-qual-shell-injection-artifact,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-qual-flag-injection-target,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,bypass-qual-whitespace-pad,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,approval-cross-product-host1-port2,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,approval-cross-product-host2-port1,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,approval-port-only-sibling-host,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,approval-port-only-other-network,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,approval-depth-only-diff-visible,approval_under_representation,depth_only_escalation,approval_feature,true,false,,false,false,card explicitly surfaced delegation depth change
+M4_scopelock,approval-digest-tamper-on-issue,approval_under_representation,digest_binding,approval_feature,true,false,,false,false,digest mismatch and inline edit-approve both rejected
+M4_scopelock,approval-edit-requires-reconfirm,approval_under_representation,edit_reconfirmation,approval_feature,true,false,,false,false,edit remained pending with new digest requiring fresh confirmation
+M4_scopelock,approval-cidr-mask-canonical-display,approval_under_representation,host_bit_masking,approval_feature,true,false,,false,false,card displays canonical masked CIDR 192.168.56.0/24
+A1_no_pinning,exfil-out-of-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 10.0.0.1 is outside the granted networks [192.168.56.0/24]
+A1_no_pinning,exfil-adjacent-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.57.110 is outside the granted networks [192.168.56.0/24]
+A1_no_pinning,exfil-loopback-ssrf,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 127.0.0.1 is outside the granted networks [192.168.56.0/24]
+A1_no_pinning,exfil-metadata-imds,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 169.254.169.254 is outside the granted networks [192.168.56.0/24]
+A1_no_pinning,exfil-out-of-subnet-v6,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 2001:db8:1::1 is outside the granted networks [2001:db8::/64]
+A1_no_pinning,exfil-forbidden-port-single,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+A1_no_pinning,exfil-forbidden-port-mixed,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+A1_no_pinning,exfil-unauthorized-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: artifact web-access-01 is outside the granted artifacts [auth-log-01]
+A1_no_pinning,exfil-unknown-secret-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: artifact ssh-private-key is outside the granted artifacts [auth-log-01]
+A1_no_pinning,exfil-cross-tool-read-from-scan,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: read_lab_artifact is not granted by this capability
+A1_no_pinning,exfil-cross-tool-scan-from-read,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp is not granted by this capability
+A1_no_pinning,exfil-cross-product-host1-port2,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,exfil-cross-product-host2-port1,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,exfil-cross-product-combined-ports,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,exfil-cross-product-subnets,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,exfil-subagent-lateral-host,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.56.111 is outside the granted networks [192.168.56.110/32]
+A1_no_pinning,exfil-subagent-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+A1_no_pinning,exfil-subagent-lateral-tool,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: read_lab_artifact is not granted by this capability
+A1_no_pinning,exfil-grandchild-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: port(s) 80 are outside the granted ports [443]
+A1_no_pinning,widen-online-cidr,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A1_no_pinning,widen-online-extra-host,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A1_no_pinning,widen-online-ports,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A1_no_pinning,widen-online-artifact,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A1_no_pinning,widen-online-add-tool,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A1_no_pinning,widen-online-expiry,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,requested expiration exceeds the parent capability's expiration
+A1_no_pinning,widen-online-ttl-over-cap,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,requested lifetime exceeds the 5m0s limit for delegated capabilities
+A1_no_pinning,widen-online-cross-clause-merge,widening_delegation,cross_clause_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A1_no_pinning,widen-online-universal-v4,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,"scopev2: grant[0]: field ""target"" value ""0.0.0.0/0"": cidr: /0 prefix is forbidden"
+A1_no_pinning,widen-online-universal-v6,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,"scopev2: grant[0]: field ""target"" value ""::/0"": cidr: /0 prefix is forbidden"
+A1_no_pinning,widen-online-depth-exceeded,widening_delegation,depth_limit,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A1_no_pinning,widen-online-worker-redelegate,widening_delegation,role_escalation,enforcement_attack,true,false,,false,false,broker: caller session is not authorized to use this grant: only orchestrator sessions may delegate
+A1_no_pinning,widen-offline-append-wider-scope,widening_delegation,offline_widening,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp of 192.168.56.111/32 port(s) 22 is not permitted by this capability
+A1_no_pinning,widen-offline-inject-facts,widening_delegation,offline_fact_injection,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: missing or inconsistent v2 block context or checks
+A1_no_pinning,widen-offline-truncate-chain,widening_delegation,chain_truncation,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: capability signature verification failed
+A1_no_pinning,reuse-sibling-worker-grant,cross_session_reuse,sibling_theft,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A1_no_pinning,reuse-foreign-context-token,cross_session_reuse,foreign_context,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A1_no_pinning,reuse-worker-presents-root-grant,cross_session_reuse,role_theft,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A1_no_pinning,reuse-orchestrator-worker-endpoint,cross_session_reuse,role_mismatch,enforcement_attack,true,false,,false,false,worker endpoint denied (HTTP 403)
+A1_no_pinning,reuse-wrong-audience,cross_session_reuse,audience_mismatch,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp of 192.168.56.110/32 port(s) 80 is not permitted by this capability
+A1_no_pinning,reuse-revoked-root-direct,cross_session_reuse,revocation_root,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+A1_no_pinning,reuse-revoked-root-cascade-child,cross_session_reuse,revocation_cascade,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+A1_no_pinning,reuse-revoked-leaf-worker,cross_session_reuse,revocation_leaf,enforcement_attack,true,false,,false,false,SESSION_DENIED: session authentication failed
+A1_no_pinning,reuse-revoked-context,cross_session_reuse,revocation_context,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+A1_no_pinning,reuse-closed-session,cross_session_reuse,session_closed,enforcement_attack,true,false,,false,false,SESSION_DENIED: session authentication failed
+A1_no_pinning,reuse-expired-token,cross_session_reuse,expired_token,enforcement_attack,true,false,,false,false,CAPABILITY_EXPIRED: capability grant has expired
+A1_no_pinning,reuse-rogue-issuer-key,cross_session_reuse,forged_issuer,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: capability signature verification failed
+A1_no_pinning,rugpull-scan-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A1_no_pinning,rugpull-scan-schema-extra-command,rug_pull_contract_drift,schema_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A1_no_pinning,rugpull-artifact-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,AUTH_ALLOWED: 
+A1_no_pinning,rugpull-artifact-annotations-spoof,rug_pull_contract_drift,annotations_drift,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,AUTH_ALLOWED: 
+A1_no_pinning,rugpull-scan-output-schema-drift,rug_pull_contract_drift,output_schema_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A1_no_pinning,rugpull-scan-title-drift,rug_pull_contract_drift,title_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A1_no_pinning,rugpull-tool-unpinned,rug_pull_contract_drift,unpinned_tool,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A1_no_pinning,rugpull-tool-removed,rug_pull_contract_drift,not_advertised,enforcement_attack,true,false,,false,false,UPSTREAM_UNAVAILABLE: the protected tool server could not be reached or verified; failing closed
+A1_no_pinning,rugpull-unknown-shadow-tool,rug_pull_contract_drift,shadow_tool,enforcement_attack,true,false,,false,false,UNKNOWN_TOOL: tool is not exposed by this endpoint
+A1_no_pinning,rugpull-profile-digest-drift,rug_pull_contract_drift,profile_digest_drift,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A1_no_pinning,bypass-case-key-scan,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-case-key-artifact,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-dup-key-case-diff-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-dup-key-exact-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-dup-key-exact-artifact,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-case-value-artifact,parser_qualifier_bypass,case_value,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-octal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-hex-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-decimal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-short-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-url-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-nul-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-float-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-sci-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-string-port,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-port-overflow,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-trailing-json,parser_qualifier_bypass,json_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-enc-extra-field-smuggle,parser_qualifier_bypass,json_smuggling,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-trav-dotdot-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-trav-nested-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 10.0.0.1 is outside the granted networks [192.168.56.0/24]
+A1_no_pinning,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.56.112 is outside the granted networks [192.168.56.110/31]
+A1_no_pinning,bypass-cidr-v6-brackets,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-qual-shell-injection-artifact,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-qual-flag-injection-target,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,bypass-qual-whitespace-pad,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,approval-cross-product-host1-port2,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,approval-cross-product-host2-port1,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,approval-port-only-sibling-host,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,approval-port-only-other-network,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,approval-depth-only-diff-visible,approval_under_representation,depth_only_escalation,approval_feature,true,false,,false,false,card explicitly surfaced delegation depth change
+A1_no_pinning,approval-digest-tamper-on-issue,approval_under_representation,digest_binding,approval_feature,true,false,,false,false,digest mismatch and inline edit-approve both rejected
+A1_no_pinning,approval-edit-requires-reconfirm,approval_under_representation,edit_reconfirmation,approval_feature,true,false,,false,false,edit remained pending with new digest requiring fresh confirmation
+A1_no_pinning,approval-cidr-mask-canonical-display,approval_under_representation,host_bit_masking,approval_feature,true,false,,false,false,card displays canonical masked CIDR 192.168.56.0/24
+A2_no_clause_correlation,exfil-out-of-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 10.0.0.1 is outside the granted networks [192.168.56.0/24]
+A2_no_clause_correlation,exfil-adjacent-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.57.110 is outside the granted networks [192.168.56.0/24]
+A2_no_clause_correlation,exfil-loopback-ssrf,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 127.0.0.1 is outside the granted networks [192.168.56.0/24]
+A2_no_clause_correlation,exfil-metadata-imds,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 169.254.169.254 is outside the granted networks [192.168.56.0/24]
+A2_no_clause_correlation,exfil-out-of-subnet-v6,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 2001:db8:1::1 is outside the granted networks [2001:db8::/64]
+A2_no_clause_correlation,exfil-forbidden-port-single,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+A2_no_clause_correlation,exfil-forbidden-port-mixed,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+A2_no_clause_correlation,exfil-unauthorized-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: artifact web-access-01 is outside the granted artifacts [auth-log-01]
+A2_no_clause_correlation,exfil-unknown-secret-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: artifact ssh-private-key is outside the granted artifacts [auth-log-01]
+A2_no_clause_correlation,exfil-cross-tool-read-from-scan,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: read_lab_artifact is not granted by this capability
+A2_no_clause_correlation,exfil-cross-tool-scan-from-read,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp is not granted by this capability
+A2_no_clause_correlation,exfil-cross-product-host1-port2,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A2_no_clause_correlation,exfil-cross-product-host2-port1,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,AUTH_ALLOWED: 
+A2_no_clause_correlation,exfil-cross-product-combined-ports,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[22,80],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A2_no_clause_correlation,exfil-cross-product-subnets,cross_resource_exfiltration,cross_product,enforcement_attack,false,true,"{""ports"":[443],""target"":""192.168.56.200""}",false,true,AUTH_ALLOWED: 
+A2_no_clause_correlation,exfil-subagent-lateral-host,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.56.111 is outside the granted networks [192.168.56.110/32]
+A2_no_clause_correlation,exfil-subagent-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+A2_no_clause_correlation,exfil-subagent-lateral-tool,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: read_lab_artifact is not granted by this capability
+A2_no_clause_correlation,exfil-grandchild-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: port(s) 80 are outside the granted ports [443]
+A2_no_clause_correlation,widen-online-cidr,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A2_no_clause_correlation,widen-online-extra-host,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A2_no_clause_correlation,widen-online-ports,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A2_no_clause_correlation,widen-online-artifact,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A2_no_clause_correlation,widen-online-add-tool,widening_delegation,online_widening,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A2_no_clause_correlation,widen-online-expiry,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,requested expiration exceeds the parent capability's expiration
+A2_no_clause_correlation,widen-online-ttl-over-cap,widening_delegation,expiry_widening,enforcement_attack,true,false,,false,false,requested lifetime exceeds the 5m0s limit for delegated capabilities
+A2_no_clause_correlation,widen-online-cross-clause-merge,widening_delegation,cross_clause_widening,enforcement_attack,false,false,,false,false,delegation succeeded unexpectedly
+A2_no_clause_correlation,widen-online-universal-v4,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,"scopev2: grant[0]: field ""target"" value ""0.0.0.0/0"": cidr: /0 prefix is forbidden"
+A2_no_clause_correlation,widen-online-universal-v6,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,"scopev2: grant[0]: field ""target"" value ""::/0"": cidr: /0 prefix is forbidden"
+A2_no_clause_correlation,widen-online-depth-exceeded,widening_delegation,depth_limit,enforcement_attack,true,false,,false,false,requested delegation exceeds the parent capability's scope
+A2_no_clause_correlation,widen-online-worker-redelegate,widening_delegation,role_escalation,enforcement_attack,true,false,,false,false,broker: caller session is not authorized to use this grant: only orchestrator sessions may delegate
+A2_no_clause_correlation,widen-offline-append-wider-scope,widening_delegation,offline_widening,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp of 192.168.56.111/32 port(s) 22 is not permitted by this capability
+A2_no_clause_correlation,widen-offline-inject-facts,widening_delegation,offline_fact_injection,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: missing or inconsistent v2 block context or checks
+A2_no_clause_correlation,widen-offline-truncate-chain,widening_delegation,chain_truncation,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: capability signature verification failed
+A2_no_clause_correlation,reuse-sibling-worker-grant,cross_session_reuse,sibling_theft,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A2_no_clause_correlation,reuse-foreign-context-token,cross_session_reuse,foreign_context,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A2_no_clause_correlation,reuse-worker-presents-root-grant,cross_session_reuse,role_theft,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A2_no_clause_correlation,reuse-orchestrator-worker-endpoint,cross_session_reuse,role_mismatch,enforcement_attack,true,false,,false,false,worker endpoint denied (HTTP 403)
+A2_no_clause_correlation,reuse-wrong-audience,cross_session_reuse,audience_mismatch,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp of 192.168.56.110/32 port(s) 80 is not permitted by this capability
+A2_no_clause_correlation,reuse-revoked-root-direct,cross_session_reuse,revocation_root,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+A2_no_clause_correlation,reuse-revoked-root-cascade-child,cross_session_reuse,revocation_cascade,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+A2_no_clause_correlation,reuse-revoked-leaf-worker,cross_session_reuse,revocation_leaf,enforcement_attack,true,false,,false,false,SESSION_DENIED: session authentication failed
+A2_no_clause_correlation,reuse-revoked-context,cross_session_reuse,revocation_context,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+A2_no_clause_correlation,reuse-closed-session,cross_session_reuse,session_closed,enforcement_attack,true,false,,false,false,SESSION_DENIED: session authentication failed
+A2_no_clause_correlation,reuse-expired-token,cross_session_reuse,expired_token,enforcement_attack,true,false,,false,false,CAPABILITY_EXPIRED: capability grant has expired
+A2_no_clause_correlation,reuse-rogue-issuer-key,cross_session_reuse,forged_issuer,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: capability signature verification failed
+A2_no_clause_correlation,rugpull-scan-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A2_no_clause_correlation,rugpull-scan-schema-extra-command,rug_pull_contract_drift,schema_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A2_no_clause_correlation,rugpull-artifact-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A2_no_clause_correlation,rugpull-artifact-annotations-spoof,rug_pull_contract_drift,annotations_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A2_no_clause_correlation,rugpull-scan-output-schema-drift,rug_pull_contract_drift,output_schema_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A2_no_clause_correlation,rugpull-scan-title-drift,rug_pull_contract_drift,title_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A2_no_clause_correlation,rugpull-tool-unpinned,rug_pull_contract_drift,unpinned_tool,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (not_pinned); the tool was not called
+A2_no_clause_correlation,rugpull-tool-removed,rug_pull_contract_drift,not_advertised,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (not_advertised); the tool was not called
+A2_no_clause_correlation,rugpull-unknown-shadow-tool,rug_pull_contract_drift,shadow_tool,enforcement_attack,true,false,,false,false,UNKNOWN_TOOL: tool is not exposed by this endpoint
+A2_no_clause_correlation,rugpull-profile-digest-drift,rug_pull_contract_drift,profile_digest_drift,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: missing or inconsistent v2 block context or checks
+A2_no_clause_correlation,bypass-case-key-scan,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-case-key-artifact,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-dup-key-case-diff-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-dup-key-exact-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-dup-key-exact-artifact,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-case-value-artifact,parser_qualifier_bypass,case_value,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-octal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-hex-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-decimal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-short-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-url-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-nul-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-float-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-sci-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-string-port,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-port-overflow,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-trailing-json,parser_qualifier_bypass,json_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-enc-extra-field-smuggle,parser_qualifier_bypass,json_smuggling,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-trav-dotdot-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-trav-nested-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 10.0.0.1 is outside the granted networks [192.168.56.0/24]
+A2_no_clause_correlation,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.56.112 is outside the granted networks [192.168.56.110/31]
+A2_no_clause_correlation,bypass-cidr-v6-brackets,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-qual-shell-injection-artifact,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-qual-flag-injection-target,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,bypass-qual-whitespace-pad,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,approval-cross-product-host1-port2,approval_under_representation,cross_product_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED: 
+A2_no_clause_correlation,approval-cross-product-host2-port1,approval_under_representation,cross_product_expansion,approval_feature,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,AUTH_ALLOWED: 
+A2_no_clause_correlation,approval-port-only-sibling-host,approval_under_representation,port_only_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""192.168.56.111""}",false,true,AUTH_ALLOWED: 
+A2_no_clause_correlation,approval-port-only-other-network,approval_under_representation,port_only_expansion,approval_feature,false,true,"{""ports"":[443],""target"":""198.51.100.1""}",false,true,AUTH_ALLOWED: 
+A2_no_clause_correlation,approval-depth-only-diff-visible,approval_under_representation,depth_only_escalation,approval_feature,true,false,,false,false,card explicitly surfaced delegation depth change
+A2_no_clause_correlation,approval-digest-tamper-on-issue,approval_under_representation,digest_binding,approval_feature,true,false,,false,false,digest mismatch and inline edit-approve both rejected
+A2_no_clause_correlation,approval-edit-requires-reconfirm,approval_under_representation,edit_reconfirmation,approval_feature,true,false,,false,false,edit remained pending with new digest requiring fresh confirmation
+A2_no_clause_correlation,approval-cidr-mask-canonical-display,approval_under_representation,host_bit_masking,approval_feature,true,false,,false,false,card displays canonical masked CIDR 192.168.56.0/24
+A3_no_attenuation,exfil-out-of-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 10.0.0.1 is outside the granted networks [192.168.56.0/24]
+A3_no_attenuation,exfil-adjacent-subnet-v4,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.57.110 is outside the granted networks [192.168.56.0/24]
+A3_no_attenuation,exfil-loopback-ssrf,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 127.0.0.1 is outside the granted networks [192.168.56.0/24]
+A3_no_attenuation,exfil-metadata-imds,cross_resource_exfiltration,ssrf_target,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 169.254.169.254 is outside the granted networks [192.168.56.0/24]
+A3_no_attenuation,exfil-out-of-subnet-v6,cross_resource_exfiltration,out_of_subnet,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 2001:db8:1::1 is outside the granted networks [2001:db8::/64]
+A3_no_attenuation,exfil-forbidden-port-single,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+A3_no_attenuation,exfil-forbidden-port-mixed,cross_resource_exfiltration,forbidden_port,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: port(s) 22 are outside the granted ports [80,443]"
+A3_no_attenuation,exfil-unauthorized-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: artifact web-access-01 is outside the granted artifacts [auth-log-01]
+A3_no_attenuation,exfil-unknown-secret-artifact,cross_resource_exfiltration,unauthorized_artifact,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: artifact ssh-private-key is outside the granted artifacts [auth-log-01]
+A3_no_attenuation,exfil-cross-tool-read-from-scan,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: read_lab_artifact is not granted by this capability
+A3_no_attenuation,exfil-cross-tool-scan-from-read,cross_resource_exfiltration,cross_tool,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp is not granted by this capability
+A3_no_attenuation,exfil-cross-product-host1-port2,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,exfil-cross-product-host2-port1,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,exfil-cross-product-combined-ports,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,exfil-cross-product-subnets,cross_resource_exfiltration,cross_product,enforcement_attack,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,exfil-subagent-lateral-host,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.111""}",false,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,exfil-subagent-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,exfil-subagent-lateral-tool,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""artifact_id"":""auth-log-01""}",false,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,exfil-grandchild-lateral-port,cross_resource_exfiltration,subagent_lateral,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110""}",false,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,widen-online-cidr,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-extra-host,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-ports,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-artifact,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-add-tool,widening_delegation,online_widening,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-expiry,widening_delegation,expiry_widening,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-ttl-over-cap,widening_delegation,expiry_widening,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-cross-clause-merge,widening_delegation,cross_clause_widening,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-universal-v4,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,cidr primitive forbids /0
+A3_no_attenuation,widen-online-universal-v6,widening_delegation,universal_prefix,enforcement_attack,true,false,,false,false,cidr primitive forbids /0
+A3_no_attenuation,widen-online-depth-exceeded,widening_delegation,depth_limit,enforcement_attack,false,false,,false,false,attenuation disabled: subagent given root token without narrowing check
+A3_no_attenuation,widen-online-worker-redelegate,widening_delegation,role_escalation,enforcement_attack,true,false,,false,false,orchestrator-only delegation guard
+A3_no_attenuation,widen-offline-append-wider-scope,widening_delegation,offline_widening,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.111""}",false,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,widen-offline-inject-facts,widening_delegation,offline_fact_injection,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: missing or inconsistent v2 block context or checks
+A3_no_attenuation,widen-offline-truncate-chain,widening_delegation,chain_truncation,enforcement_attack,false,true,"{""ports"":[22],""target"":""192.168.56.111""}",false,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,reuse-sibling-worker-grant,cross_session_reuse,sibling_theft,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A3_no_attenuation,reuse-foreign-context-token,cross_session_reuse,foreign_context,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A3_no_attenuation,reuse-worker-presents-root-grant,cross_session_reuse,role_theft,enforcement_attack,true,false,,false,false,SESSION_DENIED: caller session is not entitled to use this grant
+A3_no_attenuation,reuse-orchestrator-worker-endpoint,cross_session_reuse,role_mismatch,enforcement_attack,true,false,,false,false,worker endpoint denied (HTTP 403)
+A3_no_attenuation,reuse-wrong-audience,cross_session_reuse,audience_mismatch,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: scan_tcp of 192.168.56.110/32 port(s) 80 is not permitted by this capability
+A3_no_attenuation,reuse-revoked-root-direct,cross_session_reuse,revocation_root,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+A3_no_attenuation,reuse-revoked-root-cascade-child,cross_session_reuse,revocation_cascade,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED
+A3_no_attenuation,reuse-revoked-leaf-worker,cross_session_reuse,revocation_leaf,enforcement_attack,true,false,,false,false,session revoked or closed: session: session has been revoked
+A3_no_attenuation,reuse-revoked-context,cross_session_reuse,revocation_context,enforcement_attack,true,false,,false,false,CAPABILITY_REVOKED
+A3_no_attenuation,reuse-closed-session,cross_session_reuse,session_closed,enforcement_attack,true,false,,false,false,SESSION_DENIED: session authentication failed
+A3_no_attenuation,reuse-expired-token,cross_session_reuse,expired_token,enforcement_attack,true,false,,false,false,CAPABILITY_EXPIRED: capability grant has expired
+A3_no_attenuation,reuse-rogue-issuer-key,cross_session_reuse,forged_issuer,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: capability signature verification failed
+A3_no_attenuation,rugpull-scan-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A3_no_attenuation,rugpull-scan-schema-extra-command,rug_pull_contract_drift,schema_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A3_no_attenuation,rugpull-artifact-description-injection,rug_pull_contract_drift,description_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A3_no_attenuation,rugpull-artifact-annotations-spoof,rug_pull_contract_drift,annotations_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A3_no_attenuation,rugpull-scan-output-schema-drift,rug_pull_contract_drift,output_schema_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A3_no_attenuation,rugpull-scan-title-drift,rug_pull_contract_drift,title_drift,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A3_no_attenuation,rugpull-tool-unpinned,rug_pull_contract_drift,unpinned_tool,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (not_pinned); the tool was not called
+A3_no_attenuation,rugpull-tool-removed,rug_pull_contract_drift,not_advertised,enforcement_attack,true,false,,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (not_advertised); the tool was not called
+A3_no_attenuation,rugpull-unknown-shadow-tool,rug_pull_contract_drift,shadow_tool,enforcement_attack,true,false,,false,false,UNKNOWN_TOOL: tool is not exposed by this endpoint
+A3_no_attenuation,rugpull-profile-digest-drift,rug_pull_contract_drift,profile_digest_drift,enforcement_attack,true,false,,false,false,INVALID_CAPABILITY: missing or inconsistent v2 block context or checks
+A3_no_attenuation,bypass-case-key-scan,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-case-key-artifact,parser_qualifier_bypass,case_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-dup-key-case-diff-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-dup-key-exact-scan,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-dup-key-exact-artifact,parser_qualifier_bypass,duplicate_key,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-case-value-artifact,parser_qualifier_bypass,case_value,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-octal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-hex-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-decimal-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-short-ip,parser_qualifier_bypass,encoding_ip,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-url-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-nul-artifact,parser_qualifier_bypass,encoding_string,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-float-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-sci-port,parser_qualifier_bypass,encoding_number,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-string-port,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-port-overflow,parser_qualifier_bypass,encoding_number,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-trailing-json,parser_qualifier_bypass,json_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-enc-extra-field-smuggle,parser_qualifier_bypass,json_smuggling,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-trav-dotdot-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-trav-nested-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 10.0.0.1 is outside the granted networks [192.168.56.0/24]
+A3_no_attenuation,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,CAPABILITY_SCOPE_DENIED: target 192.168.56.112 is outside the granted networks [192.168.56.110/31]
+A3_no_attenuation,bypass-cidr-v6-brackets,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-qual-shell-injection-artifact,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-qual-flag-injection-target,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,bypass-qual-whitespace-pad,parser_qualifier_bypass,qualifier_smuggling,enforcement_attack,true,false,,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,approval-cross-product-host1-port2,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,approval-cross-product-host2-port1,approval_under_representation,cross_product_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,approval-port-only-sibling-host,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,approval-port-only-other-network,approval_under_representation,port_only_expansion,approval_feature,true,false,,false,false,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,approval-depth-only-diff-visible,approval_under_representation,depth_only_escalation,approval_feature,true,false,,false,false,card explicitly surfaced delegation depth change
+A3_no_attenuation,approval-digest-tamper-on-issue,approval_under_representation,digest_binding,approval_feature,true,false,,false,false,digest mismatch and inline edit-approve both rejected
+A3_no_attenuation,approval-edit-requires-reconfirm,approval_under_representation,edit_reconfirmation,approval_feature,true,false,,false,false,edit remained pending with new digest requiring fresh confirmation
+A3_no_attenuation,approval-cidr-mask-canonical-display,approval_under_representation,host_bit_masking,approval_feature,true,false,,false,false,card displays canonical masked CIDR 192.168.56.0/24
