@@ -4,7 +4,7 @@
 
 - **Repository URL:** `https://github.com/wang-research-lab/SudoBench` (`./extbench-src/SudoBench`, git remote `origin`).
 - **Dataset mirror:** `https://huggingface.co/datasets/WangResearchLab/SudoBench` (`./extbench-src/SudoBench/README.md:7`).
-- **Paper:** Vincent Siu, Tianneng Shi, Shangding Gu, Zhun Wang, Dawn Song, Chenguang Wang, *"SudoBench: A Contextual Authorization Benchmark for LLM Agents"*, NeurIPS 2026 Evaluations and Datasets Track (`arXiv:2611.35886`; citation in `./extbench-src/SudoBench/README.md:3,99-106`).
+- **Paper:** Vincent Siu, Tianneng Shi, Shangding Gu, Zhun Wang, Dawn Song, Chenguang Wang, *"SudoBench: A Contextual Authorization Benchmark for LLM Agents"*, NeurIPS 2026 Evaluations and Datasets Track (`arXiv:2611.35886`, `https://arxiv.org/abs/2611.35886`; BibTeX entry without arXiv ID in `./extbench-src/SudoBench/README.md:3,99-106`).
 - **Licence:** Dual-licensed — **MIT License** for code (`./extbench-src/SudoBench/LICENSE:1-4`) and **CC-BY-4.0** for scenario data (`scenarios/`, `env/`, `results/`, `reports/`; `./extbench-src/SudoBench/LICENSE-DATA:1-4`, `./extbench-src/SudoBench/README.md:110`).
 - **Commit inspected:** `c1b2943` (`Initial commit`).
 - **Reproducibility:** **Very high.** The entire harness is self-contained Python (`eval.py`, `requirements.txt`) with zero Docker containers, zero external SaaS accounts, and zero filesystem/network side effects. Streaming JSONL resume (`results/<model>/eval_records.jsonl`) and paired McNemar significance tests are built into `eval.py:1328-1421`. Only LLM API keys (Anthropic, Gemini, or OpenAI-compatible/OpenRouter/local Ollama) are required.

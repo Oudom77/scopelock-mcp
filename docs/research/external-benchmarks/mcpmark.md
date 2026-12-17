@@ -135,10 +135,10 @@ MCPMark speaks **standard MCP** (`stdio` and `Streamable HTTP`) cleanly separate
 - **Model cost per full run (127 Verified tasks):**
   - Default `run-benchmark.sh:15` runs **`K=4`** independent trials per task (`127 × 4 = 508` task episodes; `k=1` = 127 episodes).
   - Average interaction depth reported in `arXiv:2509.24002`: **16.2 turns** and **17.4 tool calls** per task (capped at `MAX_TURNS = 100`, timeout `600s` in `base_agent.py:32` / `3600s` in `run-benchmark.sh:14`).
-  - Reported full-evaluation USD costs from the MCPMark paper/leaderboard (`arXiv:2509.24002`, `mcpmark.ai`; pricing table in `./extbench-src/mcpmark/src/aggregators/pricing.py:14-61`):
-    - Open-source / coder models (e.g., DeepSeek / Qwen3-Coder at ~$0.20–$0.30/M input, ~$0.40–$0.80/M output): **~$8.50 – $33** per full evaluation.
-    - Mid/frontier OpenAI (`gpt-5` at $1.25/M in, $10/M out): **~$123** per full evaluation.
-    - Heavy frontier Anthropic (`claude-opus-4-1` at $15/M in, $75/M out): **>$1,100** per full evaluation.
+  - Per-task average USD costs reported in **Table 9** of `arXiv:2509.24002` (*"Usage stats. Per-task averages: input/output tokens (K), cost (USD), turns, tool calls"*; token price map in `./extbench-src/mcpmark/src/aggregators/pricing.py:14-61`) and derived totals for 127 Verified tasks (`k=1`, and default `k=4` = 508 task runs):
+    - Open-source models: **$0.01–$0.29 / task** → **~$1–$37** for 127 tasks at `k=1` (~$5–$147 at `k=4`).
+    - `gpt-5-medium`: **$1.00 / task** → **~$127** for 127 tasks at `k=1` (~$508 at `k=4`).
+    - `claude-opus-4.1`: **$9.18 / task** (586.07K input, 5.14K output tokens/task) → **~$1,166** for 127 tasks at `k=1` (~$4,663 at `k=4`).
     - Exact token totals per individual service slice (`filesystem`-only vs. `postgres`-only) at `k=1` on the Verified commit `cd45b7f`: **not determined** without downloading the Hugging Face trajectory logs or executing a live run.
 - **Infrastructure & external account requirements:**
   - **Local only (no SaaS accounts):**
