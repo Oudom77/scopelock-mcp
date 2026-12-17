@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eclipse-biscuit/biscuit-go/v2"
-	"scopelock-mcp/internal/thirdparty/idna"
+	"golang.org/x/net/idna"
 )
 
 // The enum universe is profile-specific and checked at both extraction
