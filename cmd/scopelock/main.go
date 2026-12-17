@@ -214,7 +214,7 @@ func main() {
 		if rerr != nil {
 			err = rerr
 		} else {
-			err = ensureBootstrapped(root)
+			err = ensureBootstrapped(root, true)
 		}
 	case "-h", "--help", "help":
 		usage()
@@ -241,7 +241,7 @@ func usage() {
 
 Usage:
   scopelock up [--static] [--no-browser] [--fresh]
-      Auto-bootstrap keys/secrets/pins and run backend, trusted
+      Use the signed registry and run backend, trusted
       approval console, and MCP gateway. Ctrl+C stops all.
       Pass --fresh to clear previous demo logs/proposals (keeps secrets
       and the revocation list, so revoked capabilities stay revoked).
@@ -356,12 +356,8 @@ func runSibling(name string, args []string) error {
 
 // ensureBootstrapped initializes issuer keys, connection secrets, and pinned
 // upstream tool contracts idempotently if any are missing.
-func ensureBootstrapped(root string) error {
+func ensureBootstrapped(root string, installLab bool) error {
 	adminBin, err := resolveSibling("scopelock-admin")
-	if err != nil {
-		return err
-	}
-	mockBin, err := resolveSibling("mock-tool-server")
 	if err != nil {
 		return err
 	}
@@ -382,40 +378,24 @@ func ensureBootstrapped(root string) error {
 		return fmt.Errorf("secrets init failed: %w\n%s", err, string(out))
 	}
 
-	pinsPath := filepath.Join(stateDir, "contracts.pinned.json")
-	if _, err := os.Stat(pinsPath); errors.Is(err, os.ErrNotExist) {
-		fmt.Println("[setup] Pinning approved upstream tool contracts -> state/contracts.pinned.json")
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if _, err := os.Stat(filepath.Join(stateDir, "registry.json")); errors.Is(err, os.ErrNotExist) {
+		if !installLab {
+			return errors.New("signed registry missing. Use scopelock setup for the reviewed lab, or scopelock-admin upstream add for a custom server")
+		}
+		a, err := resolveAddresses(root)
 		if err != nil {
-			return fmt.Errorf("pick ephemeral port for pinning: %w", err)
+			return err
 		}
-		tmpAddr := ln.Addr().String()
-		_ = ln.Close()
-
-		backendSecretPath := filepath.Join(secretsDir, "backend.secret")
-		mockCmd := exec.Command(mockBin, "--listen", tmpAddr, "--control-listen", "", "--secret-file", backendSecretPath)
-		mockCmd.Env = strippedScopeLockEnv(os.Environ())
-		if err := mockCmd.Start(); err != nil {
-			return fmt.Errorf("start temporary mock backend for pinning: %w", err)
-		}
-		defer func() {
-			_ = mockCmd.Process.Kill()
-			_, _ = mockCmd.Process.Wait()
-		}()
-		if err := waitBackendReady("http://"+tmpAddr+"/mcp", 5*time.Second); err != nil {
-			return fmt.Errorf("temporary mock backend failed to start: %w", err)
-		}
-
-		pinCmd := exec.Command(adminBin, "pin", "--tool", policy.OpScanTCP, "--tool", policy.OpReadLabArtifact,
-			"--upstream", "http://"+tmpAddr+"/mcp",
-			"--backend-secret-file", backendSecretPath,
-			"--out", pinsPath,
-		)
-		pinCmd.Env = strippedScopeLockEnv(os.Environ())
-		if out, err := pinCmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("pinning contracts failed: %w\n%s", err, string(out))
+		// This launcher owns the local mock. Install ONLY the two offline,
+		// pre-reviewed definitions, never anything from a live tools/list.
+		cmd := exec.Command(adminBin, "upstream", "add", "lab", "--url", "http://"+a.backend+"/mcp", "--credential", "backend.secret", "--lab-profiles")
+		cmd.Dir = root
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("install reviewed lab profiles: %w", err)
 		}
 	}
+
 	return nil
 }
 
@@ -553,7 +533,7 @@ func hostFlags(home string) (gateway, approval []string) {
 }
 
 func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh bool, hostHome string) (*stack, error) {
-	if err := ensureBootstrapped(root); err != nil {
+	if err := ensureBootstrapped(root, false); err != nil {
 		return nil, err
 	}
 
@@ -653,12 +633,9 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 	// 2. Start scopelock-approval (dynamic mode) OR issue static task.cap.
 	gwArgs := []string{
 		"--listen", a.gateway,
-		"--upstream", "http://" + a.backend + "/mcp",
 		"--issuer-pub", filepath.Join(root, "secrets", "issuer.pub"),
-		"--pins", filepath.Join(root, "state", "contracts.pinned.json"),
 		"--orch-token-file", filepath.Join(root, "secrets", "orch.secret"),
 		"--worker-token-file", filepath.Join(root, "secrets", "worker.secret"),
-		"--backend-secret-file", filepath.Join(root, "secrets", "backend.secret"),
 		"--revocations", filepath.Join(root, "state", "revoked.json"),
 		"--sessions", filepath.Join(root, "state", "sessions.json"),
 		"--audit-log", filepath.Join(root, "audit.log"),

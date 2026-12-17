@@ -111,12 +111,23 @@ func (p *Profile) Extract(raw json.RawMessage) (*ExtractedArgs, error) {
 				out.Constrained[name] = arg
 				continue
 			}
+			if spec.Type == "int" {
+				if _, ok := val.(map[string]any)[name].(json.Number); !ok {
+					return nil, fmt.Errorf("extract: %q expects integer", name)
+				}
+				rawVal = json.RawMessage("[" + string(rawVal) + "]")
+			}
 			arg, err := prim.CanonicalArg(rawVal)
 			if err != nil {
 				return nil, fmt.Errorf("extract: argument %q: %w", name, err)
 			}
+			if spec.Primitive == "enum" && !slices.Contains(spec.Enum, arg.Canonical) {
+				return nil, fmt.Errorf("extract: undeclared enum for %q", name)
+			}
 			out.Constrained[name] = arg
-			if fv, ok := arg.ForwardValue(); ok {
+			if spec.Type == "int" {
+				out.Forward[name] = arg.Ints[0]
+			} else if fv, ok := arg.ForwardValue(); ok {
 				out.Forward[name] = fv
 			}
 		case "passthrough":

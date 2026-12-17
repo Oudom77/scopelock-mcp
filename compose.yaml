@@ -28,20 +28,22 @@ services:
     entrypoint: ["/usr/local/bin/scopelock-gateway"]
     command:
       - --listen=0.0.0.0:8090
-      - --upstream=http://backend:9000/mcp
+      - --registry-root=/run/scopelock
       - --issuer-pub=/run/scopelock/issuer.pub
-      - --pins=/run/scopelock/state/contracts.pinned.json
       - --task-capability=/run/scopelock/state/task.cap
       - --orch-token-file=/run/secrets/orch
-      - --backend-secret-file=/run/secrets/backend
     environment:
       SCOPELOCK_AUDIENCE: ${SCOPELOCK_AUDIENCE:-scopelock-lab-gateway}
-    secrets: [orch, backend]
+    secrets: [orch]
     volumes:
       # Public key and administrator-approved state, read-only.
       # The private key (secrets/issuer.key) is NOT mounted.
       - ./secrets/issuer.pub:/run/scopelock/issuer.pub:ro
+      - ./secrets/backend.secret:/run/scopelock/secrets/backend.secret:ro
+      - ./secrets/registry-admin/issuer.pub:/run/scopelock/secrets/registry-admin/issuer.pub:ro
+      - ./secrets/registry-admin/latest:/run/scopelock/secrets/registry-admin/latest:ro
       - ./state:/run/scopelock/state:ro
+      - ./state/disabled:/run/scopelock/state/disabled
     networks: [backend_net, edge]
     ports:
       - "127.0.0.1:${SCOPELOCK_GATEWAY_PORT:-8090}:8090"
@@ -51,7 +53,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   # Administrator tooling, run on demand, e.g.
-  #   docker compose run --rm admin pin --tool scan_tcp --tool read_lab_artifact --upstream http://backend:9000/mcp --backend-secret-file /work/secrets/backend.secret
+  #   docker compose run --rm admin tools list
   admin:
     build: .
     profiles: [admin]

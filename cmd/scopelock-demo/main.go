@@ -1,7 +1,7 @@
 // Command scopelock-demo is a deterministic MCP client that walks through
 // the ScopeLock classroom scenario without any LLM: valid delegation,
 // authorized execution, scope denials, a refused widening attempt, and a
-// tool-contract rug pull with recovery.
+// tool-contract rug pull with persistent disablement.
 //
 // With no flags it starts a complete authenticated lab in-process on loopback.
 // With -gateway/-control it drives already-running services (local or Docker).
@@ -169,8 +169,9 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 		return err
 	}
 	fmt.Println("   upstream restored to the approved definition")
-	d.expect("Worker repeats the scan again",
-		d.worker, "scan_tcp", scan(child, "192.168.56.110", 80, 443), "allow", "AUTH_ALLOWED")
+	d.expect("Restoring the definition still requires operator review",
+		d.worker, "scan_tcp", scan(child, "192.168.56.110", 80, 443), "deny", "TOOL_CONTRACT_MISMATCH")
+	d.expect("An unaffected tool still works", d.worker, "read_lab_artifact", map[string]any{"capability": root, "artifact_id": "auth-log-01"}, "allow", "AUTH_ALLOWED")
 
 	section("4. Backend execution count & independent correlation")
 	st, err := d.status()
@@ -188,7 +189,7 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 		verdict = "FAIL"
 		d.failed++
 	}
-	fmt.Printf("[%2d] %s  backend tool handlers ran %d time(s); expected exactly 2 (the two allowed scans)\n", d.step, verdict, ran)
+	fmt.Printf("[%2d] %s  backend tool handlers ran %d time(s); expected exactly 2 (one scan and one read)\n", d.step, verdict, ran)
 
 	if env != nil {
 		section("5. Session Broker, Cascading Revocation & Correlated Records (in-process)")
@@ -206,7 +207,7 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 		if err != nil {
 			return err
 		}
-		del, err := env.Broker.Delegate(orchSess, rootGrant.GrantID, labpolicy.ScopeV2(labenv.Audience, time.Time{}, []string{"192.168.56.110/32"}, []int{80, 443}, nil), 5*time.Minute)
+		del, err := env.Broker.Delegate(orchSess, rootGrant.GrantID, labpolicy.ScopeV2(labenv.Audience, time.Time{}, nil, nil, []string{"auth-log-01"}), 5*time.Minute)
 		if err != nil {
 			return err
 		}
@@ -216,21 +217,21 @@ func run(gateway, control, orchToken, orchTokenFile, workerToken, controlSecret,
 		}
 		defer brokerWorker.Close()
 
-		okBroker := d.expect("Brokered worker scans 192.168.56.110 [80,443] with ZERO credentials in tool arguments",
-			brokerWorker, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80, 443}}, "allow", "AUTH_ALLOWED")
+		okBroker := d.expect("Brokered worker reads auth-log-01 with ZERO credentials in tool arguments",
+			brokerWorker, "read_lab_artifact", map[string]any{"artifact_id": "auth-log-01"}, "allow", "AUTH_ALLOWED")
 		d.expect("Brokered worker tries to use orchestrator's root grant_id",
-			brokerWorker, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}, "grant_id": rootGrant.GrantID}, "deny", "SESSION_DENIED")
+			brokerWorker, "read_lab_artifact", map[string]any{"artifact_id": "auth-log-01", "grant_id": rootGrant.GrantID}, "deny", "SESSION_DENIED")
 		if err := env.Broker.RevokeGrant(rootGrant.GrantID, "demo root revocation"); err != nil {
 			return err
 		}
 		d.expect("After revoking ROOT capability, delegated child is immediately rejected (cascading revocation)",
-			brokerWorker, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}}, "deny", "CAPABILITY_REVOKED")
+			brokerWorker, "read_lab_artifact", map[string]any{"artifact_id": "auth-log-01"}, "deny", "CAPABILITY_REVOKED")
 
-		// Verify independent correlated backend record for the brokered allowed scan.
+		// Verify independent correlated backend record for the brokered allowed read.
 		d.step++
 		matched := false
 		for _, rec := range env.Mock.Records() {
-			if rec.RequestID == okBroker.RequestID && rec.Tool == "scan_tcp" && rec.Outcome == "executed" {
+			if rec.RequestID == okBroker.RequestID && rec.Tool == "read_lab_artifact" && rec.Outcome == "executed" {
 				matched = true
 				break
 			}

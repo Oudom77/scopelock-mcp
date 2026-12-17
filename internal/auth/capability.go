@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -333,6 +334,9 @@ func (v *Verifier) evaluate(a biscuit.Authorizer, depth int, req policy.Request)
 	}
 	a.AddPolicy(v.policy)
 	if err := safeAuthorize(a); err != nil {
+		if errors.Is(err, datalog.ErrWorldRunLimitMaxFacts) {
+			return fmt.Errorf("%w: %w", &Error{KindScope, "fact limit"}, err)
+		}
 		return &Error{KindScope, describeFailure(err)}
 	}
 	return nil
@@ -351,4 +355,18 @@ func describeFailure(err error) string {
 		msg = msg[:600] + "..."
 	}
 	return "request is outside the capability's scope: " + msg
+}
+
+// DenialReason is the stable, non-Datalog diagnostic for a rejected token.
+func DenialReason(err error) string {
+	if errors.Is(err, datalog.ErrWorldRunLimitMaxFacts) {
+		return "fact limit"
+	}
+	switch KindOf(err) {
+	case KindExpired:
+		return "expired"
+	case KindScope:
+		return "scope"
+	}
+	return err.Error()
 }

@@ -58,6 +58,19 @@ export function remainingSecondsFromIso(expiresAt?: string, fallback?: number): 
   return Math.max(0, Math.floor(fallback ?? 0))
 }
 
+const primitives = new Set(["cidr", "int_set", "id_set", "repo", "path_prefix", "git_ref", "hostname", "enum", "exact"])
+
+function checkPrimitive(name: string, full: boolean) {
+  if (name === "exact" && !full) throw new Error("This primitive requires full review")
+  if (!primitives.has(name)) throw new Error("Unsupported approval primitive")
+}
+
+function checkScope(scope: ScopeV2, full: boolean) {
+  for (const grant of scope.grants) {
+    for (const c of Object.values(grant.constraints)) checkPrimitive(c.primitive, full)
+  }
+}
+
 function grantLines(g: GrantDisplay): string[] {
   return [
     g.verb + " (" + g.op + ")",
@@ -66,12 +79,18 @@ function grantLines(g: GrantDisplay): string[] {
 }
 
 export function formatScopePlain(grants: GrantDisplay[]): string {
-  return grants.map((g) => [g.verb, ...g.fields.map((f) => f.field + " " + f.display.join(", "))].join(" ")).join(" | ") || "no scope"
+  return grants.map((g) => [g.verb, "(" + g.op + ")", ...g.fields.map((f) => f.field + " " + f.display.join(", "))].join(" ")).join(" | ") || "no scope"
 }
 
 export function formatDiffLines(diff: ScopeDiff): string[] {
-  if (diff.mode === "full" && diff.full) return [diff.full]
+  if (diff.mode === "full" && diff.full) {
+    checkScope(JSON.parse(diff.full), true)
+    return [diff.full]
+  }
   if (diff.mode !== "diff") throw new Error("Incomplete approval card")
+  for (const grant of [...diff.current, ...diff.add]) {
+    for (const f of grant.fields) checkPrimitive(f.primitive, false)
+  }
   return [
     ...diff.add.flatMap((grant) => {
       const [title, ...fields] = grantLines(grant)
@@ -88,6 +107,16 @@ export function shortDigest(digest: string): string {
 
 export function decision(p: ProposalView, approve: boolean, edited?: ScopeV2): DecisionPayload {
   shortDigest(p.digest)
+  if (approve || edited) {
+    formatDiffLines(p.diff)
+    const full = p.diff.mode === "full"
+    checkScope(p.proposed_scope, full)
+    if (p.base_scope) checkScope(p.base_scope, full)
+    if (edited) checkScope(edited, false)
+    if (full && JSON.stringify(JSON.parse(p.diff.full!)) !== JSON.stringify(p.proposed_scope)) {
+      throw new Error("Full card does not match proposal")
+    }
+  }
   if (edited) {
     if (approve || p.diff.mode === "full") throw new Error("Review the entire proposal first")
     return { proposal_id: p.proposal_id, digest: p.digest, approve: false, edited_scope: edited }

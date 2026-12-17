@@ -1,0 +1,318 @@
+package registry_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"scopelock-mcp/internal/approval"
+	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/delegation"
+	"scopelock-mcp/internal/firewall"
+	"scopelock-mcp/internal/mocktool"
+	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/profile"
+	"scopelock-mcp/internal/registry"
+)
+
+func worker(t *testing.T, rt *registry.Runtime, pub ed25519.PublicKey) *mcp.ClientSession {
+	v, err := auth.NewVerifier(pub, "test", rt.Profiles())
+	must(t, err)
+	gw, err := firewall.New(firewall.Config{Registry: rt, Verifier: v, Audit: &audit.Recorder{}, OrchestratorToken: "orch", Delegation: &delegation.Service{Verifier: v, Store: delegation.NewStore(0, nil)}})
+	must(t, err)
+	a, b := mcp.NewInMemoryTransports()
+	_, err = gw.WorkerServer().Connect(t.Context(), a, nil)
+	must(t, err)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), b, nil)
+	must(t, err)
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+func names(t *testing.T, cs *mcp.ClientSession) string {
+	res, err := cs.ListTools(t.Context(), nil)
+	must(t, err)
+	var out []string
+	for _, tool := range res.Tools {
+		out = append(out, tool.Name)
+	}
+	return strings.Join(out, ",")
+}
+func invoke(ctx context.Context, cs *mcp.ClientSession, tool, token string, args string) bool {
+	var a map[string]any
+	if err := json.Unmarshal([]byte(args), &a); err != nil {
+		panic(err)
+	}
+	a["capability"] = token
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: a})
+	return err == nil && !res.IsError
+}
+func grant(t *testing.T, pm *policy.ProfileMap, key ed25519.PrivateKey, id, tool, args string) string {
+	r, err := policy.Extract(pm, policy.ToolKey{Upstream: id, Tool: tool}, json.RawMessage(args), time.Now())
+	must(t, err)
+	sc := policy.ScopeV2{Version: 2, Audience: "test", NotAfter: time.Now().Add(time.Minute), Grants: []policy.Grant{r.Grant()}}
+	tok, err := auth.Issue(key, "test", sc, pm)
+	must(t, err)
+	return auth.Encode(tok)
+}
+
+func TestConcurrentUpstreamsAndStickyDrift(t *testing.T) {
+	pub, key, err := auth.GenerateIssuerKey()
+	must(t, err)
+	m := fixture(t)
+	dir := t.TempDir()
+	back := map[string]*mocktool.Server{}
+	clients := map[string]*backend.Client{}
+	for id, s := range m.Upstreams {
+		mock := mocktool.New()
+		back[id] = mock
+		transport := httptest.NewTestServer(t, mock.MCPHandler(id)).Client().Transport.(*http.Transport)
+		clients[id] = backend.NewWithTransport(s.URL, id, time.Second*5, transport)
+	}
+	rt, err := registry.NewRuntime(m, clients, dir)
+	must(t, err)
+	cs := worker(t, rt, pub)
+	if list := names(t, cs); !strings.Contains(list, "other__scan_tcp") || !strings.Contains(list, "other__read_lab_artifact") {
+		t.Fatal(list)
+	}
+	const args = `{"target":"192.0.2.1","ports":[443]}`
+	tokens := map[string]string{}
+	for _, id := range []string{"lab", "other"} {
+		tokens[id] = grant(t, rt.Profiles(), key, id, "scan_tcp", args)
+	}
+	if invoke(t.Context(), cs, "other__scan_tcp", tokens["lab"], args) || back["other"].TotalExecutions() != 0 {
+		t.Fatal("cross-upstream grant")
+	}
+	var wg sync.WaitGroup
+	for id, name := range map[string]string{"lab": "scan_tcp", "other": "other__scan_tcp"} {
+		wg.Go(func() {
+			if !invoke(t.Context(), cs, name, tokens[id], args) {
+				t.Errorf("denied %s", name)
+			}
+		})
+	}
+	wg.Wait()
+	for id, mock := range back {
+		if mock.TotalExecutions() != 1 {
+			t.Fatal(id, mock.Records())
+		}
+	}
+	must(t, back["lab"].SetVariant(mocktool.VariantDescriptionChanged))
+	if invoke(t.Context(), cs, "scan_tcp", tokens["lab"], args) || rt.State(scan) != registry.Disabled {
+		t.Fatal("per-call drift")
+	}
+	must(t, back["lab"].SetVariant(mocktool.VariantApproved))
+	if invoke(t.Context(), cs, "scan_tcp", tokens["lab"], args) || back["lab"].TotalExecutions() != 1 {
+		t.Fatal("resurrected")
+	}
+	if !invoke(t.Context(), cs, "other__scan_tcp", tokens["other"], args) {
+		t.Fatal("unaffected upstream denied")
+	}
+	must(t, back["other"].SetVariant(mocktool.VariantSchemaChanged))
+	must(t, rt.ListChanged(t.Context(), "other"))
+	if rt.State("other/scan_tcp") != registry.Disabled || strings.Contains(names(t, cs), "scan_tcp") {
+		t.Fatal("list_changed ignored")
+	}
+	if invoke(t.Context(), cs, "other__scan_tcp", tokens["other"], args) || back["other"].TotalExecutions() != 2 {
+		t.Fatal("disabled tool dispatched")
+	}
+	const readArgs = `{"artifact_id":"auth-log-01"}`
+	if !invoke(t.Context(), cs, "other__read_lab_artifact", grant(t, rt.Profiles(), key, "other", "read_lab_artifact", readArgs), readArgs) {
+		t.Fatal("sibling disabled")
+	}
+	restarted, err := registry.NewRuntime(m, clients, dir)
+	must(t, err)
+	if restarted.State(scan) != registry.Disabled {
+		t.Fatal("restart erased drift")
+	}
+}
+
+func TestOperatorFlow(t *testing.T) {
+	dir := t.TempDir()
+	pub, key, err := auth.GenerateIssuerKey()
+	must(t, err)
+	_, _, err = auth.WriteKeyPair(filepath.Join(dir, "secrets"), pub, key)
+	must(t, err)
+	exe := filepath.Join(dir, "standin")
+	buildStandin(t, exe)
+	logPath := filepath.Join(dir, "calls")
+	drift := filepath.Join(dir, "drift")
+	var output strings.Builder
+	run := func(args ...string) error { return registry.Command(dir, &output, args) }
+	must(t, run("upstream", "add", "demo", "--stdio", exe+" --log "+logPath+" --drift "+drift))
+	must(t, run("tools", "discover", "demo"))
+	must(t, run("tools", "list"))
+	if strings.Count(output.String(), "quarantined") < 4 {
+		t.Fatal(output.String())
+	}
+	start := func() (*registry.Runtime, *mcp.ClientSession) {
+		m, err := registry.Load(dir, pub)
+		must(t, err)
+		rt, err := m.Runtime(dir)
+		must(t, err)
+		return rt, worker(t, rt, pub)
+	}
+	_, hidden := start()
+	if strings.Contains(names(t, hidden), "demo__") || invoke(t.Context(), hidden, "demo__run_command", "invalid", `{"command":"test"}`) {
+		t.Fatal("quarantine failed")
+	}
+	if _, err = os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatal("unexpected call")
+	}
+	for _, name := range []string{"lookup", "scan", "mode", "run_command"} {
+		op := "demo/" + name
+		if run("tools", "enable", op) == nil || run("tools", "bind", op) == nil {
+			t.Fatal("review bypassed")
+		}
+		must(t, run("tools", "review", op))
+		path := filepath.Join(dir, "configs", "tools", "demo", name+".json")
+		raw, err := os.ReadFile(path)
+		must(t, err)
+		var p profile.Profile
+		must(t, json.Unmarshal(raw, &p))
+		if run("tools", "bind", op) == nil {
+			t.Fatal("scaffold accepted")
+		}
+		for field, spec := range p.Arguments {
+			want := map[string]string{"target": "cidr", "ports": "int_set", "hostname": "hostname", "mode": "enum"}[field]
+			if spec.Bind != "UNREVIEWED" || spec.Primitive != want {
+				t.Fatalf("%s: %+v", field, spec)
+			}
+			spec.Bind = "constrained"
+			spec.Required = true
+			if want == "" {
+				spec.Primitive = "exact"
+			}
+			p.Arguments[field] = spec
+		}
+		if name == "run_command" {
+			spec := p.Arguments["command"]
+			spec.Primitive = "id_set"
+			p.Arguments["command"] = spec
+			must(t, os.WriteFile(path, encoded(t, p), 0600))
+			if run("tools", "bind", op) == nil {
+				t.Fatal("free-form command bound without exact")
+			}
+			spec.Primitive = "exact"
+			p.Arguments["command"] = spec
+		}
+		must(t, os.WriteFile(path, encoded(t, p), 0600))
+		must(t, run("tools", "bind", op))
+		must(t, run("tools", "enable", op))
+	}
+	rt, cs := start()
+	svc, err := approval.NewService(approval.ServiceConfig{IssuerKey: key, Audience: "test", Profiles: rt.Profiles()})
+	must(t, err)
+	for i, tc := range []struct{ name, args, bad string }{
+		{"lookup", `{"hostname":"BÜCHER.Example.org"}`, `{"hostname":"other.example.org"}`},
+		{"mode", `{"mode":"fast"}`, `{"mode":"slow"}`},
+		{"run_command", `{"command":"echo ONLY this exact value"}`, `{"command":"echo ONLY this exact value "}`},
+		{"scan", `{"target":"192.0.2.1","ports":[443,80,443],"flags":"-demo"}`, `{"target":"192.0.2.1","ports":[80],"flags":"-other"}`},
+	} {
+		req, err := policy.Extract(rt.Profiles(), policy.ToolKey{Upstream: "demo", Tool: tc.name}, []byte(tc.args), time.Now())
+		must(t, err)
+		prop, err := svc.Submit(approval.ProposalInput{TaskSummary: "test", Grants: []policy.Grant{req.Grant()}})
+		must(t, err)
+		if i >= 2 && (prop.Diff.Mode != "full" || !strings.Contains(prop.Diff.Full, req.Grant().Constraints[map[int]string{2: "command", 3: "flags"}[i]].Values[0])) {
+			t.Fatal("incomplete review")
+		}
+		if i < 2 && prop.Diff.Add[0].Op != "demo/"+tc.name {
+			t.Fatal(prop.Diff)
+		}
+		_, err = svc.Decide(prop.ID, approval.DecisionInput{Approve: true, Digest: prop.Digest})
+		must(t, err)
+		g, _, err := svc.Consume(prop.ID)
+		must(t, err)
+		tool := "demo__" + tc.name
+		if !invoke(t.Context(), cs, tool, g.Token, tc.args) || invoke(t.Context(), cs, tool, g.Token, tc.bad) {
+			t.Fatal(tc.name)
+		}
+		if i == 3 {
+			must(t, os.WriteFile(drift, nil, 0600))
+			if invoke(t.Context(), cs, tool, g.Token, tc.args) || rt.State("demo/scan") != registry.Disabled {
+				t.Fatal("drift")
+			}
+		}
+		log, err := os.ReadFile(logPath)
+		must(t, err)
+		if strings.Count(string(log), "\n") != i+1 || !strings.Contains(string(log), string(req.Args.CanonicalJSON)) {
+			t.Fatalf("dispatch mismatch %s", log)
+		}
+	}
+	if !strings.Contains(names(t, cs), "demo__lookup") {
+		t.Fatal("sibling unavailable")
+	}
+	must(t, run("tools", "disable", "demo/lookup"))
+	must(t, run("tools", "remove", "demo/lookup"))
+	must(t, run("upstream", "remove", "demo"))
+	_, empty := start()
+	if strings.Contains(names(t, empty), "demo__") {
+		t.Fatal("upstream retained")
+	}
+}
+
+func buildStandin(t *testing.T, path string) {
+	cmd := exec.Command("go", "build", "-o", path, "../../cmd/mock-security-server")
+	cmd.Env = append(os.Environ(), "GOPROXY=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+}
+
+// Exercise a real MCP notification over the SDK's in-memory HTTP transport.
+// No calls or additional client-side list requests trigger reconciliation.
+func TestListChangedNotification(t *testing.T) {
+	m := fixture(t)
+	clients := map[string]*backend.Client{}
+	servers := map[string]*mcp.Server{}
+	for id, src := range m.Upstreams {
+		srv := mcp.NewServer(&mcp.Implementation{Name: id, Version: "1"}, nil)
+		servers[id] = srv
+		for _, name := range []string{"scan_tcp", "read_lab_artifact"} {
+			srv.AddTool(m.Tools[id+"/"+name].Definition, neverInvoke)
+		}
+		h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+		tr := httptest.NewTestServer(t, h).Client().Transport.(*http.Transport)
+		clients[id] = backend.NewWithTransport(src.URL, id, 10*time.Second, tr)
+	}
+	rt, err := registry.NewRuntime(m, clients, t.TempDir())
+	must(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rt.Watch(ctx)
+	waitState := func(op string, state registry.State) {
+		t.Helper()
+		limit := time.Now().Add(3 * time.Second)
+		for rt.State(op) != state {
+			if time.Now().After(limit) {
+				t.Fatalf("waiting for %s = %s, got %s", op, state, rt.State(op))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	servers["other"].AddTool(&mcp.Tool{Name: "unreviewed", InputSchema: map[string]any{"type": "object"}}, neverInvoke)
+	waitState("other/unreviewed", registry.Quarantined)
+	if _, ok := rt.Resolve("other__unreviewed"); ok {
+		t.Fatal("new tool auto-enrolled")
+	}
+	servers["other"].RemoveTools("read_lab_artifact")
+	waitState(read, registry.Disabled)
+	if rt.State("other/scan_tcp") != registry.Enabled || rt.State("lab/read_lab_artifact") != registry.Enabled {
+		t.Fatal("disabled wrong tool")
+	}
+}
+
+func neverInvoke(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	panic("unexpected backend call")
+}

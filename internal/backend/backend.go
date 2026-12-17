@@ -5,17 +5,21 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/strictjson"
 )
@@ -23,7 +27,7 @@ import (
 const (
 	maxUpstreamResponseBytes = 1 << 20 // 1 MiB cap on raw HTTP response body
 	maxCatalogPages          = 4
-	maxCatalogTools          = 32
+	maxCatalogTools          = 512
 	maxArtifactContentBytes  = 16 << 10
 )
 
@@ -105,10 +109,12 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 
 // Client talks to an upstream MCP server over authenticated streamable HTTP.
 type Client struct {
-	Endpoint string
-	Secret   string
-	Timeout  time.Duration
-	HTTP     *http.Client
+	Command   []string
+	Anonymous bool
+	Endpoint  string
+	Secret    string
+	Timeout   time.Duration
+	HTTP      *http.Client
 }
 
 // New returns an authenticated client with bounded timeouts, disabled
@@ -137,26 +143,80 @@ func NewWithTransport(endpoint, secret string, timeout time.Duration, transport 
 }
 
 func (c *Client) connect(ctx context.Context) (*mcp.ClientSession, error) {
-	if !strings.HasPrefix(c.Endpoint, "http://") && !strings.HasPrefix(c.Endpoint, "https://") {
-		return nil, fmt.Errorf("%w: HTTP(S) upstream endpoint required", ErrUnavailable)
+	return c.session(ctx, nil)
+}
+
+func (c *Client) session(ctx context.Context, changed func()) (*mcp.ClientSession, error) {
+	if ctx.Err() != nil || c.Secret == "" && !c.Anonymous {
+		return nil, ErrUnavailable
 	}
-	if c.Secret == "" {
-		return nil, fmt.Errorf("%w: upstream connection secret is required", ErrUnavailable)
+	opts := &mcp.ClientOptions{}
+	if changed != nil {
+		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed() }
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	client := mcp.NewClient(&mcp.Implementation{Name: "scopelock-gateway", Version: "1.0.0"}, opts)
+	var transport mcp.Transport
+	if len(c.Command) > 0 {
+		cmd := exec.CommandContext(ctx, c.Command[0], c.Command[1:]...)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		if c.Secret != "" {
+			cmd.Env = append(cmd.Env, "MCP_TOKEN="+c.Secret)
+		}
+		transport = &mcp.CommandTransport{Command: cmd, TerminateDuration: time.Second}
+	} else {
+		if !strings.HasPrefix(c.Endpoint, "http://") && !strings.HasPrefix(c.Endpoint, "https://") {
+			return nil, ErrUnavailable
+		}
+		transport = &mcp.StreamableClientTransport{Endpoint: c.Endpoint, HTTPClient: c.HTTP, MaxRetries: -1, DisableStandaloneSSE: changed == nil}
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "scopelock-gateway", Version: "1.0.0"}, nil)
-	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint:             c.Endpoint,
-		HTTPClient:           c.HTTP,
-		MaxRetries:           -1, // fail fast; the gateway fails closed
-		DisableStandaloneSSE: true,
-	}, nil)
+	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, ErrUnavailable
 	}
 	return cs, nil
+}
+
+// Watch keeps an independent MCP notification session. Calls still list and
+// check the definition on their own session, even while reconnecting.
+func (c *Client) Watch(ctx context.Context, update func([]*mcp.Tool)) {
+	for ctx.Err() == nil {
+		changes := make(chan struct{}, 1)
+		cs, err := c.session(ctx, func() {
+			select {
+			case changes <- struct{}{}:
+			default:
+			}
+		})
+		if err == nil {
+			closed := make(chan struct{})
+			go func() { _ = cs.Wait(); close(closed) }()
+			refresh := func() {
+				deadline, cancel := context.WithTimeout(ctx, c.Timeout)
+				defer cancel()
+				if tools, err := listAll(deadline, cs); err == nil {
+					update(tools)
+				}
+			}
+			refresh()
+		loop:
+			for {
+				select {
+				case <-ctx.Done():
+					break loop
+				case <-closed:
+					break loop
+				case <-changes:
+					refresh()
+				}
+			}
+			_ = cs.Close()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 func listAll(ctx context.Context, cs *mcp.ClientSession) ([]*mcp.Tool, error) {
@@ -215,6 +275,7 @@ func (c *Client) CallVerified(ctx context.Context, name string, args map[string]
 		}
 		if t.Name == name {
 			if current != nil {
+				_ = verify(nil)
 				return nil, false, fmt.Errorf("%w: tool %q advertised twice", ErrContract, name)
 			}
 			current = t
@@ -305,4 +366,43 @@ func ValidateOutput(name string, reqArgs map[string]any, res *mcp.CallToolResult
 	default:
 		return nil, fmt.Errorf("%w: unapproved tool %q", ErrResult, name)
 	}
+}
+
+// Output releases only bounded, structured JSON or plain text. Never pass
+// through resource links, tool metadata, credentials or error bodies.
+func (c *Client) Output(name, contract string, args map[string]any, r *mcp.CallToolResult, limit int) (any, error) {
+	if r == nil || r.IsError {
+		return nil, ErrResult
+	}
+	value := r.StructuredContent
+	if value == nil {
+		var parts []string
+		for _, part := range r.Content {
+			text, ok := part.(*mcp.TextContent)
+			if !ok {
+				return nil, ErrResult
+			}
+			parts = append(parts, text.Text)
+		}
+		if len(parts) == 0 {
+			return nil, ErrResult
+		}
+		value = parts
+	}
+	raw, err := json.Marshal(value)
+	if err != nil || len(raw) > limit {
+		return nil, ErrResult
+	}
+	if c.Secret != "" {
+		secret, _ := json.Marshal(c.Secret)
+		if bytes.Contains(raw, secret[1:len(secret)-1]) {
+			return nil, ErrResult
+		}
+	}
+	// The reviewed lab contracts additionally require request/result
+	// correlation. Select that validator by fingerprint, never name alone.
+	if p, ok := labpolicy.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: name}); ok && p.Contract == contract {
+		return ValidateOutput(name, args, r)
+	}
+	return value, nil
 }

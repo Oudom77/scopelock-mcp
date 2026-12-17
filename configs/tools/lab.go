@@ -6,6 +6,8 @@ package labpolicy
 import (
 	"embed"
 	"encoding/json"
+	"errors"
+	"scopelock-mcp/internal/primitive"
 	"strconv"
 	"time"
 
@@ -23,14 +25,7 @@ var registry = load()
 func Profiles() *policy.ProfileMap { return registry }
 
 func load() *policy.ProfileMap {
-	raw, err := files.ReadFile("lab-contracts.json")
-	if err != nil {
-		panic(err)
-	}
-	var tools map[string]*mcp.Tool
-	if err := json.Unmarshal(raw, &tools); err != nil {
-		panic(err)
-	}
+	tools := Definitions()
 	var ps []*profile.Profile
 	for name, tool := range tools {
 		data, err := files.ReadFile("lab/" + name + ".json")
@@ -82,4 +77,56 @@ func Grants(networks []string, ports []int, ids []string) []policy.Grant {
 
 func ScopeV2(audience string, expiry time.Time, networks []string, ports []int, ids []string) policy.ScopeV2 {
 	return policy.ScopeV2{Version: 2, Audience: audience, NotAfter: expiry, Grants: Grants(networks, ports, ids)}
+}
+
+// Definitions returns independent copies of the reviewed offline lab contracts.
+func Definitions() map[string]*mcp.Tool {
+	raw, err := files.ReadFile("lab-contracts.json")
+	if err != nil {
+		panic(err)
+	}
+	var tools map[string]*mcp.Tool
+	if err = json.Unmarshal(raw, &tools); err != nil {
+		panic(err)
+	}
+	return tools
+}
+
+// BindSelection resolves the lab CLI shorthand against enabled registry
+// profiles. Never rewrite identities on grants received over the wire.
+func BindSelection(pm *policy.ProfileMap, grants []policy.Grant) []policy.Grant {
+	for i, g := range grants {
+		if p, ok := pm.Lookup(g.Tool); ok && p.Contract == g.Contract {
+			grants[i].Profile, _ = p.Digest()
+		}
+	}
+	return grants
+}
+
+// IssueReason supplies operator diagnostics for the original lab selection
+// vocabulary. The generic core signals typed failures without tool wording.
+func IssueReason(err error) string {
+	switch {
+	case errors.Is(err, policy.ErrNoGrants):
+		return "scope: grants no operation"
+	case errors.Is(err, policy.ErrEmptyConstraint):
+		return "scope: scan_tcp needs both networks and ports"
+	case errors.Is(err, policy.ErrConstraintLimit):
+		return "scope: at most 64 entries per list"
+	case errors.Is(err, policy.ErrDepth):
+		return "scope: max_delegation_depth must be between 0 and 7"
+	case errors.Is(err, policy.ErrRole):
+		return "scope: invalid allowed role"
+	case errors.Is(err, policy.ErrContext):
+		return "scope: invalid context id"
+	case errors.Is(err, primitive.ErrZeroInteger):
+		return "scope: port 0 is not a valid TCP port"
+	case errors.Is(err, primitive.ErrMappedPrefix):
+		return "scope: IPv4-mapped IPv6 prefix length must be >= 96"
+	case errors.Is(err, primitive.ErrIdentifier):
+		return "scope: invalid artifact id"
+	case errors.Is(err, primitive.ErrUniversal):
+		return "scope"
+	}
+	return err.Error()
 }

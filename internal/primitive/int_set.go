@@ -44,7 +44,12 @@ func parseStrictPositiveInt(raw string) (int64, error) {
 	return v, nil
 }
 
+var ErrZeroInteger = errors.New("int_set: zero outside 1..65535")
+
 func (IntSet) Canonical(raw string) (string, error) {
+	if raw == "0" {
+		return "", ErrZeroInteger
+	}
 	v, err := parseStrictPositiveInt(raw)
 	if err != nil {
 		return "", err

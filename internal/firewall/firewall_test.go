@@ -3,8 +3,10 @@ package firewall
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,12 +26,6 @@ import (
 	"scopelock-mcp/internal/testcap"
 	"scopelock-mcp/internal/toolcontract"
 )
-
-type fakeUpstream struct{}
-
-func (fakeUpstream) CallVerified(ctx context.Context, name string, args map[string]any, verify func(*mcp.Tool) error) (*mcp.CallToolResult, bool, error) {
-	return nil, false, backend.ErrUnavailable
-}
 
 type lab struct {
 	gw      *Gateway
@@ -68,11 +64,15 @@ func newLab(t *testing.T) *lab {
 		t.Fatal(err)
 	}
 	rec := &audit.Recorder{}
+	pins, err := toolcontract.NewPins("", slices.Collect(maps.Values(labpolicy.Definitions())), now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gw, err := New(Config{
 		Verifier:          v,
 		Delegation:        svc,
-		Upstream:          fakeUpstream{},
-		Pins:              &toolcontract.Pins{Tools: map[string]toolcontract.Pin{}},
+		Upstream:          &backend.Client{},
+		Pins:              pins,
 		Audit:             rec,
 		Now:               clock,
 		OrchestratorToken: "test-orch-token",
@@ -108,7 +108,7 @@ func (l *lab) child(t *testing.T, ports []int64, artifacts []string) (handle str
 
 func (l *lab) scan(ctx context.Context, capRef, target string, ports ...int) (audit.Event, string) {
 	raw, _ := json.Marshal(map[string]any{"capability": capRef, "target": target, "ports": ports})
-	res := l.gw.ScanTCP(ctx, EndpointWorker, raw)
+	res := l.gw.protected(ctx, EndpointWorker, policy.OpScanTCP, raw, nil).toolResult()
 	ev, _ := l.rec.Last()
 	return ev, res.Content[0].(*mcp.TextContent).Text
 }
@@ -193,7 +193,7 @@ func TestTargetAndArtifactDenialCauses(t *testing.T) {
 	}
 
 	raw := json.RawMessage(`{"capability":"` + handle + `","artifact_id":"secret-keys"}`)
-	_ = l.gw.ReadLabArtifact(context.Background(), EndpointWorker, raw)
+	_ = l.gw.protected(context.Background(), EndpointWorker, policy.OpReadLabArtifact, raw, nil)
 	ev, _ = l.rec.Last()
 	if ev.Params["scope_denial_cause"] != "artifact" || ev.Params["offending_artifact"] != "secret-keys" {
 		t.Fatalf("artifact denial params = %v", ev.Params)
@@ -344,7 +344,7 @@ func TestBrokeredSessionDenialUsesGrantViewScope(t *testing.T) {
 func TestMissionHandleCarriesApprovedScope(t *testing.T) {
 	l := newLab(t)
 	approved := labpolicy.ScopeV2("test-gateway", l.now.Add(time.Minute), []string{"192.168.56.0/24"}, []int{80, 443}, nil)
-	sc, ok := missionPolicyScope(approved, "ctx_x", l.now.Add(time.Minute).Truncate(time.Second))
+	sc, ok := missionPolicyScope(labpolicy.Profiles(), approved, "ctx_x", l.now.Add(time.Minute).Truncate(time.Second))
 	if !ok {
 		t.Fatal("approved scope did not convert")
 	}

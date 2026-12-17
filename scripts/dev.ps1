@@ -84,11 +84,8 @@ function Setup {
         Write-Host 'issuer key already exists in secrets\ (kept)'
     }
     Invoke-Checked $Admin @('secrets', '--dir', 'secrets')
-    $mockProc = Start-Mock
-    try {
-        Invoke-Checked $Admin @('pin', '--upstream', 'http://127.0.0.1:9000/mcp', '--backend-secret-file', 'secrets\backend.secret', '--out', 'state\contracts.pinned.json')
-    } finally {
-        Stop-Process -Id $mockProc.Id -Force
+    if (-not (Test-Path 'state\registry.json')) {
+        Invoke-Checked $Admin @('upstream', 'add', 'lab', '--url', 'http://127.0.0.1:9000/mcp', '--credential', 'backend.secret', '--lab-profiles')
     }
     Invoke-Checked $Admin @('issue', '--key', 'secrets\issuer.key', '--policy', 'configs\root-policy.json', '--out', 'state\task.cap')
     Write-Host ''
@@ -113,7 +110,7 @@ ScopeLock MCP tasks:
   login      open Mission Control with a fresh single-use login link
   demo       deterministic end-to-end demo against an in-process lab (no setup needed)
   demo-live  the same demo against the services started by "run"
-  clean      remove bin\, state\ and audit.log (keeps secrets\)
+  clean      remove bin\, task.cap and audit.log (keeps secrets\)
 
 Extra arguments are passed to bin\scopelock.exe; quote flag tokens, for example
   .\scripts\dev.ps1 up '--fresh'
@@ -134,12 +131,12 @@ Extra arguments are passed to bin\scopelock.exe; quote flag tokens, for example
         Invoke-Checked $Admin @('issue', '--key', 'secrets\issuer.key', '--policy', 'configs\root-policy.json', '--out', 'state\task.cap')
     }
     'run' {
-        if (-not (Test-Path 'state\contracts.pinned.json')) { Setup }
+        if (-not (Test-Path 'state\registry.json')) { Setup }
         Invoke-Checked $Admin @('issue', '--key', 'secrets\issuer.key', '--policy', 'configs\root-policy.json', '--out', 'state\task.cap')
         $mockProc = Start-Mock
         Write-Host "mock backend running (pid $($mockProc.Id)); starting gateway. Ctrl+C to stop both."
         try {
-            & $Gateway --listen 127.0.0.1:8090 --upstream http://127.0.0.1:9000/mcp --audit-log audit.log
+            & $Gateway --listen 127.0.0.1:8090 --audit-log audit.log
         } finally {
             Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue
         }
@@ -150,9 +147,9 @@ Extra arguments are passed to bin\scopelock.exe; quote flag tokens, for example
         Invoke-Checked $Demo @('--gateway', 'http://127.0.0.1:8090', '--control', 'http://127.0.0.1:9001')
     }
     'clean' {
-        foreach ($p in @('bin', 'state', 'audit.log')) {
+        foreach ($p in @('bin', 'state/task.cap', 'audit.log')) {
             if (Test-Path $p) { Remove-Item -Recurse -Force $p }
         }
-        Write-Host 'removed bin\, state\ and audit.log (secrets\ kept; delete it yourself to rotate keys/secrets)'
+        Write-Host 'removed bin\, task.cap and audit.log (secrets\ kept; delete it yourself to rotate keys/secrets)'
     }
 }

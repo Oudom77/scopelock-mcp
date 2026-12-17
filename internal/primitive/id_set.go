@@ -33,7 +33,7 @@ func validID(raw string) bool {
 
 func (IDSet) Canonical(raw string) (string, error) {
 	if !validID(raw) {
-		return "", errors.New("id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}")
+		return "", ErrIdentifier
 	}
 	return raw, nil
 }
@@ -44,7 +44,7 @@ func (IDSet) CanonicalArg(arg json.RawMessage) (Arg, error) {
 		return Arg{}, fmt.Errorf("id_set: %w", err)
 	}
 	if !validID(s) {
-		return Arg{}, errors.New("id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}")
+		return Arg{}, ErrIdentifier
 	}
 	return Arg{
 		Primitive: "id_set",
@@ -122,3 +122,5 @@ func (p IDSet) Describe(c []string) []string {
 	}
 	return vals
 }
+
+var ErrIdentifier = errors.New("id_set: identifier must match [a-z0-9][a-z0-9_-]{0,63}")

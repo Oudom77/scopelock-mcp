@@ -527,22 +527,22 @@ func TestExpiredCapability(t *testing.T) {
 }
 
 func TestToolContractIntegrity(t *testing.T) {
-	l := startLab(t)
-	child := l.childHandle()
-	scan := func() mcpclient.Reply {
-		return l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80, 443))
-	}
-
-	// Version A: approved fingerprint.
-	if r := scan(); !r.Allowed() {
-		t.Fatalf("approved contract refused: %+v", r.Response)
-	}
-	if ev := l.lastEvent(); ev.Contract.Status != "match" || ev.Contract.Expected != ev.Contract.Actual {
-		t.Fatalf("contract status not recorded: %+v", ev.Contract)
-	}
-
 	for _, variant := range []string{mocktool.VariantDescriptionChanged, mocktool.VariantSchemaChanged} {
 		t.Run(variant, func(t *testing.T) {
+			l := startLab(t)
+			child := l.childHandle()
+			scan := func() mcpclient.Reply {
+				return l.call(l.worker, "scan_tcp", scanArgs(child, "192.168.56.110", 80, 443))
+			}
+
+			// Version A: approved fingerprint.
+			if r := scan(); !r.Allowed() {
+				t.Fatalf("approved contract refused: %+v", r.Response)
+			}
+			if ev := l.lastEvent(); ev.Contract.Status != "match" || ev.Contract.Expected != ev.Contract.Actual {
+				t.Fatalf("contract status not recorded: %+v", ev.Contract)
+			}
+
 			if err := l.Mock.SetVariant(variant); err != nil {
 				t.Fatal(err)
 			}
@@ -558,15 +558,13 @@ func TestToolContractIntegrity(t *testing.T) {
 			if !art.Allowed() {
 				t.Fatalf("unrelated tool blocked by another tool's contract change: %+v", art.Response)
 			}
+			// Restoring the old definition cannot silently re-enable a drifted tool.
+			if err := l.Mock.SetVariant(mocktool.VariantApproved); err != nil {
+				t.Fatal(err)
+			}
+			before = l.Mock.TotalExecutions()
+			l.expectDeny(scan(), audit.ToolContractMismatch, before)
 		})
-	}
-
-	// Restoring version A restores service, with no gateway restart.
-	if err := l.Mock.SetVariant(mocktool.VariantApproved); err != nil {
-		t.Fatal(err)
-	}
-	if r := scan(); !r.Allowed() {
-		t.Fatalf("restored contract refused: %+v", r.Response)
 	}
 }
 

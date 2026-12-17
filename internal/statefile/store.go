@@ -19,7 +19,7 @@ import (
 
 const (
 	currentVersion = 1
-	maxStateBytes  = 10 << 20 // 10 MiB bound against huge/corrupted state files
+	MaxStateBytes  = 10 << 20 // 10 MiB bound against huge/corrupted state files
 )
 
 // ErrCorrupt indicates a persisted state file failed structural or SHA-256
@@ -51,6 +51,10 @@ func WriteAtomic(path string, payload any) error {
 	}
 	data = append(data, '\n')
 
+	// Never replace good state with an envelope the reader cannot parse.
+	if err := strictjson.DecodeBounded(data, &envelope{}, MaxStateBytes); err != nil {
+		return fmt.Errorf("statefile: invalid envelope: %w", err)
+	}
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -108,7 +112,7 @@ func ReadVerified(path string, dst any) error {
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf("%w: state path is not a regular file", ErrCorrupt)
 	}
-	if fi.Size() > maxStateBytes {
+	if fi.Size() > MaxStateBytes {
 		return fmt.Errorf("%w: state file exceeds size bound", ErrCorrupt)
 	}
 	f, err := os.Open(path)
@@ -116,15 +120,15 @@ func ReadVerified(path string, dst any) error {
 		return err
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, maxStateBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(f, MaxStateBytes+1))
 	if err != nil {
 		return fmt.Errorf("%w: read error", ErrCorrupt)
 	}
-	if len(raw) > maxStateBytes {
+	if len(raw) > MaxStateBytes {
 		return fmt.Errorf("%w: state file exceeds size bound", ErrCorrupt)
 	}
 	var env envelope
-	if err := strictjson.Decode(raw, &env); err != nil {
+	if err := strictjson.DecodeBounded(raw, &env, MaxStateBytes); err != nil {
 		return fmt.Errorf("%w: invalid envelope JSON", ErrCorrupt)
 	}
 	if env.Version != currentVersion || len(env.Payload) == 0 {

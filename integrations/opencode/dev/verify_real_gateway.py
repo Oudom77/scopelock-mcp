@@ -22,7 +22,7 @@ Optional loopback port overrides (use distinct values from 1 through 65535)
 
 Safety guarantees:
   - Contains no secrets and never reads secrets/ or state/ directly.
-  - Temporarily swaps repo-root opencode.json and ALWAYS restores it in finally.
+  - Creates a separate workspace with its own registry, credentials and opencode.json.
   - Uses no-op wslview/xdg-open wrappers so no browser window opens.
   - Kills every process it starts (leaves any pre-existing `opencode serve --service` alone)
     and deletes its temporary build/log directory on exit.
@@ -204,8 +204,14 @@ def main() -> None:
     for d in ("data", "cache", "state", "config"):
         (xdg_dir / d).mkdir(parents=True, exist_ok=True)
 
-    root_cfg = REPO_ROOT / "opencode.json"
-    orig_cfg_text = root_cfg.read_text(encoding="utf-8")
+    # Keep signed endpoint identities, keys, drift state and configuration
+    # isolated across rehearsals on different ports.
+    workspace = tmp / "workspace"
+    (workspace / "configs").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "configs/root-policy.json", workspace / "configs")
+    (workspace / "integrations").mkdir()
+    (workspace / "integrations/opencode").symlink_to(DEV_DIR.parent, target_is_directory=True)
+    root_cfg = workspace / "opencode.json"
 
     # Plugin-based config matching README.md (no mcp section)
     test_cfg = {
@@ -249,7 +255,7 @@ def main() -> None:
         wait_http(f"{LLM_URL}/models", timeout=8)
         print(f"✓ mock_llm.py listening on :{LLM_PORT}")
 
-        # Temporarily swap repo-root opencode.json
+        # Write the isolated OpenCode configuration
         root_cfg.write_text(json.dumps(test_cfg, indent=2) + "\n", encoding="utf-8")
 
         # Launch REAL Go gateway + OpenCode via `scopelock opencode`
@@ -263,7 +269,14 @@ def main() -> None:
                 *(f"SCOPELOCK_{name}_PORT={port}" for name, port in SERVICE_PORTS.items()),
             ]
         )
-        tmux.start(f"cd {REPO_ROOT} && {env_prefix} {bin_dir / 'scopelock'} opencode")
+        subprocess.run(
+            [str(bin_dir / "scopelock"), "setup"],
+            cwd=workspace,
+            env={**os.environ, **{f"SCOPELOCK_{name}_PORT": str(port) for name, port in SERVICE_PORTS.items()}},
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        tmux.start(f"cd {workspace} && {env_prefix} {bin_dir / 'scopelock'} opencode")
         pane_pid = tmux.pane_pid()
         if pane_pid is not None:
             started_root_pids.append(pane_pid)
@@ -456,10 +469,6 @@ def main() -> None:
                 time.sleep(0.5)
                 still_busy = busy_ports()
 
-        # Always restore repo-root opencode.json
-        subprocess.run(["git", "checkout", "--", "opencode.json"], cwd=str(REPO_ROOT), check=False)
-        if root_cfg.exists() and root_cfg.read_text(encoding="utf-8") != orig_cfg_text:
-            root_cfg.write_text(orig_cfg_text, encoding="utf-8")
         # Delete temporary build dir and all logs
         shutil.rmtree(tmp, ignore_errors=True)
         if still_busy:
@@ -467,7 +476,7 @@ def main() -> None:
                 f"Ports still busy after teardown: {', '.join(map(str, still_busy))}"
             )
         print(
-            f"\n✓ Restored root opencode.json, verified ports free ({', '.join(map(str, REQUIRED_PORTS))}), "
+            f"\n✓ Verified ports free ({', '.join(map(str, REQUIRED_PORTS))}), "
             "stopped all started processes, and removed temp dir."
         )
 

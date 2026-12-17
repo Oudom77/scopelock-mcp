@@ -56,7 +56,7 @@ func (t ToolRef) OperationID() (string, error) {
 	if err := ValidateOpPart(t.Upstream); err != nil {
 		return "", fmt.Errorf("profile: invalid upstream %q: %w", t.Upstream, err)
 	}
-	if err := ValidateOpPart(t.Name); err != nil {
+	if err := validatePart(t.Name, true); err != nil {
 		return "", fmt.Errorf("profile: invalid tool name %q: %w", t.Name, err)
 	}
 	op := t.Upstream + "/" + t.Name
@@ -106,14 +106,17 @@ type CardSpec struct {
 // contract fingerprint, and complete inputSchema binding. Any subsequent
 // mutation invalidates Verified().
 type Profile struct {
-	ProfileVersion int                      `json:"profile_version"`
-	Tool           ToolRef                  `json:"tool"`
-	Contract       string                   `json:"contract"`
-	Effect         string                   `json:"effect"`
-	Arguments      map[string]ArgSpec       `json:"arguments"`
-	Composites     map[string]CompositeSpec `json:"composites"`
-	Output         OutputSpec               `json:"output"`
-	Card           CardSpec                 `json:"card"`
+	// RegistryBinding commits the signed upstream reference and per-tool
+	// policy revision to the same digest used by extraction and Biscuit.
+	RegistryBinding string                   `json:"registry_binding,omitempty"`
+	ProfileVersion  int                      `json:"profile_version"`
+	Tool            ToolRef                  `json:"tool"`
+	Contract        string                   `json:"contract"`
+	Effect          string                   `json:"effect"`
+	Arguments       map[string]ArgSpec       `json:"arguments"`
+	Composites      map[string]CompositeSpec `json:"composites"`
+	Output          OutputSpec               `json:"output"`
+	Card            CardSpec                 `json:"card"`
 
 	// verifiedDigest is set exclusively by LoadForTool / LoadFileForTool to
 	// the profile's canonical Digest() after all verification checks pass.
@@ -127,11 +130,12 @@ func (p *Profile) Clone() *Profile {
 		return nil
 	}
 	cp := &Profile{
-		ProfileVersion: p.ProfileVersion,
-		Tool:           p.Tool,
-		Contract:       p.Contract,
-		Effect:         p.Effect,
-		Output:         p.Output,
+		RegistryBinding: p.RegistryBinding,
+		ProfileVersion:  p.ProfileVersion,
+		Tool:            p.Tool,
+		Contract:        p.Contract,
+		Effect:          p.Effect,
+		Output:          p.Output,
 		Card: CardSpec{
 			Verb:   p.Card.Verb,
 			Fields: slices.Clone(p.Card.Fields),
@@ -310,8 +314,14 @@ func (p *Profile) Validate() error {
 		spec := p.Arguments[name]
 		switch spec.Bind {
 		case "constrained":
-			if spec.Type != "" || spec.MaxLen != nil || spec.Min != nil || spec.Max != nil || len(spec.Enum) > 0 {
+			if (spec.Type != "" && !(spec.Primitive == "int_set" && spec.Type == "int")) || spec.MaxLen != nil || spec.Min != nil || spec.Max != nil || (len(spec.Enum) > 0 && spec.Primitive != "enum") {
 				return fmt.Errorf("profile: constrained argument %q must not set passthrough fields", name)
+			}
+			if spec.Primitive == "enum" {
+				enum, _ := primitive.Lookup("enum")
+				if len(spec.Enum) == 0 || len(spec.Enum) > 64 || len(enum.Describe(spec.Enum)) != len(spec.Enum) {
+					return fmt.Errorf("profile: %q requires 1..64 unique enum values", name)
+				}
 			}
 			if spec.Primitive == "repo" {
 				return fmt.Errorf("profile: argument %q uses composite primitive repo; declare it under composites", name)
@@ -568,36 +578,8 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 		return errors.New("profile: inputSchema missing \"type\": \"object\"")
 	}
 
-	// Reject complex, dynamic, or open JSON Schema constructs at the top level
-	// that could hide extra properties from static binding checks.
-	forbiddenSchemaKeywords := []string{
-		"$ref",
-		"$dynamicRef",
-		"$recursiveRef",
-		"oneOf",
-		"anyOf",
-		"allOf",
-		"not",
-		"patternProperties",
-		"dependencies",
-		"dependentRequired",
-		"dependentSchemas",
-		"unevaluatedProperties",
-		"unevaluatedItems",
-		"if",
-		"then",
-		"else",
-	}
-	for _, kw := range forbiddenSchemaKeywords {
-		if _, exists := obj[kw]; exists {
-			return fmt.Errorf("profile: inputSchema top-level keyword %q is forbidden", kw)
-		}
-	}
-	if addProps, exists := obj["additionalProperties"]; exists {
-		b, ok := addProps.(bool)
-		if !ok || b {
-			return errors.New("profile: inputSchema additionalProperties must be absent or false")
-		}
+	if err := checkSchemaKeywords(obj); err != nil {
+		return err
 	}
 
 	schemaProps := map[string]struct{}{}
@@ -662,14 +644,18 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 	return nil
 }
 
-// ValidateOpPart checks one component (upstream or tool name) of an operation id.
-func ValidateOpPart(s string) error {
+// ValidateOpPart checks an upstream identifier. MCP tool names also allow uppercase.
+func ValidateOpPart(s string) error { return validatePart(s, false) }
+func validatePart(s string, mixed bool) error {
 	if len(s) == 0 || len(s) > maxOpIDLen {
 		return errors.New("must be non-empty")
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-') {
+		if !(mixed && c >= 'A' && c <= 'Z' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-') {
+			if mixed {
+				return errors.New("must contain only [a-zA-Z0-9_.-]")
+			}
 			return errors.New("must contain only [a-z0-9_.-]")
 		}
 	}
@@ -708,4 +694,33 @@ func ValidSHA256Digest(d string) bool {
 		}
 	}
 	return true
+}
+
+// strictjson has already bounded depth and rejected duplicate object keys.
+func checkSchemaKeywords(value any) error {
+	switch v := value.(type) {
+	case []any:
+		for _, item := range v {
+			if err := checkSchemaKeywords(item); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for key, item := range v {
+			switch key {
+			case "$ref", "$dynamicRef", "$recursiveRef", "oneOf", "anyOf", "allOf", "not",
+				"patternProperties", "dependencies", "dependentRequired", "dependentSchemas",
+				"unevaluatedProperties", "unevaluatedItems", "if", "then", "else":
+				return fmt.Errorf("profile: inputSchema keyword %q is forbidden", key)
+			case "additionalProperties":
+				if item != false {
+					return errors.New("profile: inputSchema additionalProperties must be absent or false")
+				}
+			}
+			if err := checkSchemaKeywords(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

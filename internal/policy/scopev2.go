@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -35,7 +36,7 @@ type ToolKey struct {
 }
 
 // OperationID validates k and returns "<upstream>/<tool>" (charset
-// [a-z0-9_.-], '/', max 128 bytes).
+// [a-z0-9_.-] plus uppercase in tool names, '/', max 128 bytes).
 func (k ToolKey) OperationID() (string, error) {
 	return profile.ToolRef{Upstream: k.Upstream, Name: k.Tool}.OperationID()
 }
@@ -139,6 +140,18 @@ func NewProfileMap(profiles ...*profile.Profile) (*ProfileMap, error) {
 // primitive mismatch, unknown primitive, empty constraint, or >64 values per
 // constraint.
 func (s ScopeV2) Normalize(profiles ProfileLookup) (ScopeV2, error) {
+	return s.normalize(profiles, false)
+}
+
+// NormalizeSignedBlock is only for reconstructing already signed checks.
+// A stale alternative cannot match the live (operation, contract, profile)
+// facts. Preserve its exact typed checks for byte comparison, even when
+// the old profile no longer exists. Issue and attenuation require Normalize.
+func (s ScopeV2) NormalizeSignedBlock(profiles ProfileLookup) (ScopeV2, error) {
+	return s.normalize(profiles, true)
+}
+
+func (s ScopeV2) normalize(profiles ProfileLookup, signed bool) (ScopeV2, error) {
 	if profiles == nil {
 		return ScopeV2{}, errors.New("scopev2: profile lookup is required")
 	}
@@ -159,20 +172,20 @@ func (s ScopeV2) Normalize(profiles ProfileLookup) (ScopeV2, error) {
 		AllowedRole: s.AllowedRole,
 	}
 	if out.ContextID != "" && !ValidIdentifier(out.ContextID) {
-		return ScopeV2{}, errors.New("scopev2: invalid context_id")
+		return ScopeV2{}, ErrContext
 	}
 	if out.AllowedRole != "" && out.AllowedRole != RoleOrchestrator && out.AllowedRole != RoleWorker {
-		return ScopeV2{}, errors.New("scopev2: invalid allowed_role")
+		return ScopeV2{}, ErrRole
 	}
 	if s.MaxDelegationDepth != nil {
 		if *s.MaxDelegationDepth < 0 || *s.MaxDelegationDepth > 7 {
-			return ScopeV2{}, errors.New("scopev2: max_delegation_depth must be between 0 and 7")
+			return ScopeV2{}, ErrDepth
 		}
 		d := *s.MaxDelegationDepth
 		out.MaxDelegationDepth = &d
 	}
 	if len(s.Grants) == 0 {
-		return ScopeV2{}, errors.New("scopev2: at least one grant is required")
+		return ScopeV2{}, ErrNoGrants
 	}
 	if len(s.Grants) > MaxGrantsV2 {
 		return ScopeV2{}, fmt.Errorf("scopev2: at most %d grants allowed", MaxGrantsV2)
@@ -185,7 +198,7 @@ func (s ScopeV2) Normalize(profiles ProfileLookup) (ScopeV2, error) {
 	keyed := make([]keyedGrant, 0, len(s.Grants))
 
 	for i, g := range s.Grants {
-		ng, canon, err := normalizeGrant(g, profiles)
+		ng, canon, err := normalizeGrant(g, profiles, signed)
 		if err != nil {
 			return ScopeV2{}, fmt.Errorf("scopev2: grant[%d]: %w", i, err)
 		}
@@ -210,37 +223,26 @@ func (s ScopeV2) Normalize(profiles ProfileLookup) (ScopeV2, error) {
 	return out, nil
 }
 
-func normalizeGrant(g Grant, profiles ProfileLookup) (Grant, []byte, error) {
+func normalizeGrant(g Grant, profiles ProfileLookup, signed bool) (Grant, []byte, error) {
 	if _, err := g.Tool.OperationID(); err != nil {
 		return Grant{}, nil, err
 	}
-	prof, ok := profiles.Lookup(g.Tool)
-	if !ok || prof == nil {
-		return Grant{}, nil, fmt.Errorf("unknown tool %s/%s", g.Tool.Upstream, g.Tool.Tool)
-	}
-	prof = prof.Clone()
-	if !prof.Verified() {
-		return Grant{}, nil, fmt.Errorf("profile for %s/%s is not verified via LoadForTool", g.Tool.Upstream, g.Tool.Tool)
-	}
-	if prof.Tool.Upstream != g.Tool.Upstream || prof.Tool.Name != g.Tool.Tool {
-		return Grant{}, nil, fmt.Errorf("profile tool mismatch: lookup returned %s/%s for grant %s/%s",
-			prof.Tool.Upstream, prof.Tool.Name, g.Tool.Upstream, g.Tool.Tool)
-	}
-	if err := prof.Validate(); err != nil {
-		return Grant{}, nil, fmt.Errorf("invalid profile for %s/%s: %w", g.Tool.Upstream, g.Tool.Tool, err)
-	}
-	if !profile.ValidSHA256Digest(g.Contract) || subtle.ConstantTimeCompare([]byte(g.Contract), []byte(prof.Contract)) != 1 {
-		return Grant{}, nil, errors.New("contract digest missing or does not match profile")
-	}
-	profDigest, err := prof.Digest()
+	prof, err := liveProfile(g, profiles)
+	var expectedFields map[string]string
 	if err != nil {
-		return Grant{}, nil, err
+		if !signed || !profile.ValidSHA256Digest(g.Contract) || !profile.ValidSHA256Digest(g.Profile) {
+			return Grant{}, nil, err
+		}
+		expectedFields = make(map[string]string)
+		for field, c := range g.Constraints {
+			if !profile.ValidFieldName(field) {
+				return Grant{}, nil, errors.New("invalid signed field")
+			}
+			expectedFields[field] = c.Primitive
+		}
+	} else {
+		expectedFields = prof.ConstrainedFields()
 	}
-	if !profile.ValidSHA256Digest(g.Profile) || subtle.ConstantTimeCompare([]byte(g.Profile), []byte(profDigest)) != 1 {
-		return Grant{}, nil, errors.New("profile digest missing or does not match profile")
-	}
-
-	expectedFields := prof.ConstrainedFields()
 	// Reject any field not in the profile.
 	for field := range g.Constraints {
 		if _, ok := expectedFields[field]; !ok {
@@ -249,7 +251,7 @@ func normalizeGrant(g Grant, profiles ProfileLookup) (Grant, []byte, error) {
 	}
 	// Require every constrained field of the profile to be present.
 	normConstraints := make(map[string]Constraint, len(expectedFields))
-	for _, field := range prof.SortedConstrainedFields() {
+	for _, field := range slices.Sorted(maps.Keys(expectedFields)) {
 		wantPrimName := expectedFields[field]
 		c, present := g.Constraints[field]
 		if !present {
@@ -263,10 +265,10 @@ func normalizeGrant(g Grant, profiles ProfileLookup) (Grant, []byte, error) {
 			return Grant{}, nil, fmt.Errorf("field %q primitive %q does not match profile primitive %q", field, c.Primitive, wantPrimName)
 		}
 		if len(c.Values) == 0 {
-			return Grant{}, nil, fmt.Errorf("field %q has empty constraint", field)
+			return Grant{}, nil, fmt.Errorf("field %q: %w", field, ErrEmptyConstraint)
 		}
 		if len(c.Values) > MaxScopeEntries {
-			return Grant{}, nil, fmt.Errorf("field %q exceeds maximum %d constraint values", field, MaxScopeEntries)
+			return Grant{}, nil, fmt.Errorf("field %q: %w", field, ErrConstraintLimit)
 		}
 		seen := make(map[string]struct{}, len(c.Values))
 		vals := make([]string, 0, len(c.Values))
@@ -274,6 +276,9 @@ func normalizeGrant(g Grant, profiles ProfileLookup) (Grant, []byte, error) {
 			canonVal, err := prim.Canonical(raw)
 			if err != nil {
 				return Grant{}, nil, fmt.Errorf("field %q value %q: %w", field, raw, err)
+			}
+			if prof != nil && c.Primitive == "enum" && !slices.Contains(prof.Arguments[field].Enum, canonVal) {
+				return Grant{}, nil, fmt.Errorf("field %q value outside declared enum", field)
 			}
 			if _, dup := seen[canonVal]; !dup {
 				seen[canonVal] = struct{}{}
@@ -462,3 +467,43 @@ func (s ScopeV2) SubsetOf(parent ScopeV2) bool {
 	}
 	return true
 }
+
+func liveProfile(g Grant, profiles ProfileLookup) (*profile.Profile, error) {
+	prof, ok := profiles.Lookup(g.Tool)
+	if !ok || prof == nil {
+		return nil, fmt.Errorf("unknown tool %s/%s", g.Tool.Upstream, g.Tool.Tool)
+	}
+	prof = prof.Clone()
+	if !prof.Verified() {
+		return nil, fmt.Errorf("profile for %s/%s is not verified via LoadForTool", g.Tool.Upstream, g.Tool.Tool)
+	}
+	if prof.Tool.Upstream != g.Tool.Upstream || prof.Tool.Name != g.Tool.Tool {
+		return nil, fmt.Errorf("profile tool mismatch: lookup returned %s/%s for grant %s/%s",
+			prof.Tool.Upstream, prof.Tool.Name, g.Tool.Upstream, g.Tool.Tool)
+	}
+	if err := prof.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid profile for %s/%s: %w", g.Tool.Upstream, g.Tool.Tool, err)
+	}
+	if !profile.ValidSHA256Digest(g.Contract) || subtle.ConstantTimeCompare([]byte(g.Contract), []byte(prof.Contract)) != 1 {
+		return nil, errors.New("contract digest missing or does not match profile")
+	}
+	profDigest, err := prof.Digest()
+	if err != nil {
+		return nil, err
+	}
+	if !profile.ValidSHA256Digest(g.Profile) || subtle.ConstantTimeCompare([]byte(g.Profile), []byte(profDigest)) != 1 {
+		return nil, errors.New("profile digest missing or does not match profile")
+	}
+
+	return prof, nil
+}
+
+var ErrContext = errors.New("scopev2: invalid context_id")
+
+var ErrRole = errors.New("scopev2: invalid allowed_role")
+
+var ErrDepth = errors.New("scopev2: max_delegation_depth must be between 0 and 7")
+
+var ErrNoGrants = errors.New("scopev2: at least one grant is required")
+var ErrEmptyConstraint = errors.New("empty constraint")
+var ErrConstraintLimit = fmt.Errorf("exceeds maximum %d constraint values", MaxScopeEntries)

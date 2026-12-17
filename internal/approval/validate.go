@@ -20,7 +20,8 @@ var (
 
 // LoadCeiling reads an administrator maximum-policy JSON file (compatible with
 // configs/root-policy.json).
-func LoadCeiling(path string) (*Ceiling, error) {
+func LoadCeiling(path string) (*Ceiling, error) { return LoadCeilingFor(path, labpolicy.Profiles()) }
+func LoadCeilingFor(path string, pm *policy.ProfileMap) (*Ceiling, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -50,7 +51,7 @@ func LoadCeiling(path string) (*Ceiling, error) {
 		c.MaxDelegationDepth = IntPtr(MaxDelegationDepthCap)
 	}
 	// Validate all configured constraints against the reviewed profiles.
-	if _, _, _, err := c.parsed(); err != nil {
+	if _, _, _, err := c.parsed(pm); err != nil {
 		return nil, fmt.Errorf("approval: invalid ceiling scope: %w", err)
 	}
 	return &c, nil
@@ -58,7 +59,7 @@ func LoadCeiling(path string) (*Ceiling, error) {
 
 // ValidateCeiling ensures an in-memory Ceiling has sensible defaults and valid
 // syntax.
-func (c *Ceiling) parsed() (policy.ScopeV2, time.Duration, int, error) {
+func (c *Ceiling) parsed(pm *policy.ProfileMap) (policy.ScopeV2, time.Duration, int, error) {
 	if c == nil {
 		return policy.ScopeV2{}, DefaultMaxGrantTTL, MaxDelegationDepthCap, nil
 	}
@@ -76,19 +77,20 @@ func (c *Ceiling) parsed() (policy.ScopeV2, time.Duration, int, error) {
 	if maxDepth > MaxDelegationDepthCap {
 		maxDepth = MaxDelegationDepthCap
 	}
-	sc, err := labpolicy.ScopeV2("ceiling", time.Now().Add(maxTTL), c.Networks, c.Ports, c.Artifacts).Normalize(labpolicy.Profiles())
+	selection := labpolicy.BindSelection(pm, labpolicy.Grants(c.Networks, c.Ports, c.Artifacts))
+	sc, err := (policy.ScopeV2{Version: 2, Audience: "ceiling", NotAfter: time.Now().Add(maxTTL), Grants: append(selection, c.Grants...)}).Normalize(pm)
 	if err != nil {
 		return policy.ScopeV2{}, 0, 0, fmt.Errorf("approval: invalid ceiling: %w", err)
 	}
 	return sc, maxTTL, maxDepth, nil
 }
 
-func validateScope(sc policy.ScopeV2, now time.Time, ceiling *Ceiling) (policy.ScopeV2, error) {
-	parent, maxTTL, maxDepth, err := ceiling.parsed()
+func validateScope(sc policy.ScopeV2, now time.Time, ceiling *Ceiling, pm *policy.ProfileMap) (policy.ScopeV2, error) {
+	parent, maxTTL, maxDepth, err := ceiling.parsed(pm)
 	if err != nil {
 		return policy.ScopeV2{}, err
 	}
-	norm, err := sc.Normalize(labpolicy.Profiles())
+	norm, err := sc.Normalize(pm)
 	if err != nil {
 		return policy.ScopeV2{}, fmt.Errorf("%w: %v", ErrInvalidProposal, err)
 	}
@@ -109,8 +111,8 @@ func validateScope(sc policy.ScopeV2, now time.Time, ceiling *Ceiling) (policy.S
 	return norm, nil
 }
 
-func proposed(audience, context string, grants []policy.Grant, seconds, depth int, now time.Time, ceiling *Ceiling) (policy.ScopeV2, error) {
-	_, limit, _, err := ceiling.parsed()
+func proposed(audience, context string, grants []policy.Grant, seconds, depth int, now time.Time, ceiling *Ceiling, pm *policy.ProfileMap) (policy.ScopeV2, error) {
+	_, limit, _, err := ceiling.parsed(pm)
 	if err != nil {
 		return policy.ScopeV2{}, err
 	}
@@ -124,7 +126,7 @@ func proposed(audience, context string, grants []policy.Grant, seconds, depth in
 		return policy.ScopeV2{}, ErrInvalidProposal
 	}
 	sc := policy.ScopeV2{Version: 2, Audience: audience, ContextID: context, Grants: grants, MaxDelegationDepth: &depth, NotAfter: now.Add(time.Duration(seconds) * time.Second)}
-	return validateScope(sc, now, ceiling)
+	return validateScope(sc, now, ceiling, pm)
 }
 
 func sanitizeSummary(s string) (string, error) {

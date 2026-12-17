@@ -35,6 +35,9 @@ type ActivityItem struct {
 // backend execution JSONL log, correlates them by request_id, and returns the
 // newest `limit` events in plain-English form.
 func LoadCorrelatedActivity(auditPath, execLogPath string, limit int) []ActivityItem {
+	return loadActivity(auditPath, execLogPath, limit, labpolicy.Profiles())
+}
+func loadActivity(auditPath, execLogPath string, limit int, pm *policy.ProfileMap) []ActivityItem {
 	if limit <= 0 {
 		limit = 30
 	}
@@ -80,9 +83,11 @@ func LoadCorrelatedActivity(auditPath, execLogPath string, limit int) []Activity
 		ev := events[i]
 		_, ran := backendByReq[ev.RequestID]
 		backendStatus := "N/A"
-		if _, ok := labpolicy.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: ev.Tool}); ok {
+		if _, ok := pm.Lookup(activityKey(ev.Tool)); ok {
 			if ran {
 				backendStatus = "EXECUTED"
+			} else if ev.Outcome == audit.Allow {
+				backendStatus = "NO EXECUTION LOG"
 			} else {
 				backendStatus = "BLOCKED (0 ran)"
 			}
@@ -98,7 +103,7 @@ func LoadCorrelatedActivity(auditPath, execLogPath string, limit int) []Activity
 			Tool:            ev.Tool,
 			Decision:        decision,
 			Category:        ev.Category,
-			Summary:         summarizeEvent(ev),
+			Summary:         summarizeEvent(ev, pm),
 			PlainReason:     simplifyReason(ev),
 			BackendStatus:   backendStatus,
 			CapabilityID:    ev.CapabilityID,
@@ -108,8 +113,15 @@ func LoadCorrelatedActivity(auditPath, execLogPath string, limit int) []Activity
 	return out
 }
 
-func summarizeEvent(ev audit.Event) string {
-	if p, ok := labpolicy.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: ev.Tool}); ok {
+func activityKey(alias string) policy.ToolKey {
+	id, name, prefixed := strings.Cut(alias, "__")
+	if !prefixed {
+		return policy.ToolKey{Upstream: "lab", Tool: alias}
+	}
+	return policy.ToolKey{Upstream: id, Tool: name}
+}
+func summarizeEvent(ev audit.Event, pm *policy.ProfileMap) string {
+	if p, ok := pm.Lookup(activityKey(ev.Tool)); ok {
 		parts := []string{p.Card.Verb}
 		for _, field := range p.Card.Fields {
 			if v, ok := ev.Params[field]; ok {

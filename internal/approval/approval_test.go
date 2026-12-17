@@ -38,7 +38,7 @@ func NormalizeAndValidate(targets []string, ports []int, ids []string, ttl int, 
 	if !allow {
 		depth = 0
 	}
-	return proposed("lab", "", labpolicy.Grants(targets, ports, ids), ttl, depth, time.Now(), ceil)
+	return proposed("lab", "", labpolicy.Grants(targets, ports, ids), ttl, depth, time.Now(), ceil, labpolicy.Profiles())
 }
 
 func TestNormalizeAndValidateAndCeilingEnforcement(t *testing.T) {

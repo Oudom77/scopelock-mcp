@@ -113,7 +113,7 @@ func verifiedScopes(token []byte, profiles *policy.ProfileMap, preflight bool) (
 		if proto.Unmarshal(signed.Block, &block) != nil || strictjson.Decode([]byte(block.GetContext()), &sc) != nil {
 			return policy.ScopeV2{}, invalid
 		}
-		norm, err := sc.Normalize(profiles)
+		norm, err := sc.NormalizeSignedBlock(profiles)
 		if err != nil {
 			return policy.ScopeV2{}, invalid
 		}
@@ -121,7 +121,16 @@ func verifiedScopes(token []byte, profiles *policy.ProfileMap, preflight bool) (
 		if i > 0 {
 			audience = parent.Audience
 		}
-		parsed, ctx, err := compileBlock(norm, audience, profiles, i == 0)
+		compiled, err := compile.Reconstruct(norm, audience, profiles, i == 0)
+		if err != nil {
+			return policy.ScopeV2{}, invalid
+		}
+		parsed, err := compiled.ToBiscuit()
+		if err != nil {
+			return policy.ScopeV2{}, invalid
+		}
+		raw, err := norm.CanonicalJSON()
+		ctx := string(raw)
 		if err != nil || ctx != block.GetContext() {
 			return policy.ScopeV2{}, invalid
 		}

@@ -23,10 +23,14 @@ const MaxDepth = 32
 // variants such as "target" and "Target"), trailing tokens, excessive nesting,
 // and invalid UTF-8. Numbers remain exact json.Number values.
 func Value(raw []byte) (any, error) {
+	return value(raw, MaxBytes)
+}
+
+func value(raw []byte, limit int) (any, error) {
 	if !utf8.Valid(raw) {
 		return nil, errors.New("invalid UTF-8 JSON")
 	}
-	if len(raw) == 0 || len(raw) > MaxBytes {
+	if len(raw) == 0 || len(raw) > limit {
 		return nil, errors.New("JSON size outside limits")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -102,7 +106,13 @@ func readValue(dec *json.Decoder, depth int) (any, error) {
 // Decode requires raw to be a single valid JSON object with no duplicate or
 // case-variant keys, no unknown fields, and valid UTF-8, then unmarshals into dst.
 func Decode(raw []byte, dst any) error {
-	val, err := Value(raw)
+	return DecodeBounded(raw, dst, MaxBytes)
+}
+
+// DecodeBounded permits a separate limit for local state containing multiple
+// independently bounded messages. Network inputs use Decode.
+func DecodeBounded(raw []byte, dst any, limit int) error {
+	val, err := value(raw, limit)
 	if err != nil {
 		return err
 	}

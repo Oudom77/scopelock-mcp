@@ -6,14 +6,15 @@
 package labenv
 
 import (
-	"context"
 	"crypto/ed25519"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"scopelock-mcp/configs/tools"
@@ -165,10 +166,7 @@ func Start(opts Options) (*Env, error) {
 	}
 	e.IssuerKey = priv
 	upstream := backend.New(e.BackendURL, e.BackendSecret, 5*time.Second)
-	tools, err := upstream.ListTools(context.Background())
-	if err != nil {
-		return fail(err)
-	}
+	tools := slices.Collect(maps.Values(labpolicy.Definitions()))
 	if e.Pins, err = toolcontract.NewPins(e.BackendURL, tools, now()); err != nil {
 		return fail(err)
 	}

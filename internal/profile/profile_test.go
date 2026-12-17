@@ -218,7 +218,7 @@ func TestValidateAgainstSchemaRejectsForbiddenKeywordsAndAdditionalProperties(t 
 		t.Fatalf("schema with additionalProperties=false should pass: %v", err)
 	}
 
-	// Forbidden top-level JSON Schema keywords (F2 + F7).
+	// Reject hidden constructs even under arrays and nested schemas.
 	forbidden := map[string]any{
 		"$ref":                  "#/defs/other",
 		"$dynamicRef":           "#/defs/other",
@@ -246,6 +246,14 @@ func TestValidateAgainstSchemaRejectsForbiddenKeywordsAndAdditionalProperties(t 
 		}
 		if err := p.ValidateAgainstSchema(schema); err == nil {
 			t.Errorf("ValidateAgainstSchema must reject top-level %q", kw)
+		}
+		delete(schema, kw)
+		schema["properties"] = map[string]any{
+			"target": baseProps["target"],
+			"ports":  map[string]any{"type": "array", "items": map[string]any{"prefixItems": []any{map[string]any{kw: val}}}},
+		}
+		if err := p.ValidateAgainstSchema(schema); err == nil {
+			t.Errorf("accepted nested %q", kw)
 		}
 	}
 

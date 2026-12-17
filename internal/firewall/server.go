@@ -58,21 +58,6 @@ const capabilityParam = `"capability":{"type":"string","description":"Optional c
 const grantIDParam = `"grant_id":{"type":"string","description":"Optional non-secret broker grant identifier when multiple grants are bound to the session."}`
 
 var (
-	scanTool = &mcp.Tool{
-		Name:        "scan_tcp",
-		Description: "Check TCP port state on ONE approved lab host (simulated lab network). Requires an authorized capability (bound to your broker session or presented explicitly) whose scope covers the target address and every requested port; if any port is outside the scope the whole call is denied. A response with \"decision\":\"deny\" means nothing was executed.",
-		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["target","ports"],"properties":{` +
-			`"target":{"type":"string","description":"Literal IP address of the lab host, e.g. 192.168.56.110. No hostnames or CIDR ranges."},` +
-			`"ports":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"integer","minimum":1,"maximum":65535},"description":"TCP ports to check."},` +
-			capabilityParam + `,` + grantIDParam + `}}`),
-	}
-	artifactTool = &mcp.Tool{
-		Name:        "read_lab_artifact",
-		Description: "Read one predefined synthetic lab artifact (for example a log excerpt) by identifier. Requires an authorized capability whose scope includes that artifact. This is not a file reader: paths are rejected.",
-		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["artifact_id"],"properties":{` +
-			`"artifact_id":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$","description":"Identifier of a predefined lab artifact, e.g. auth-log-01."},` +
-			capabilityParam + `,` + grantIDParam + `}}`),
-	}
 	taskCapabilityTool = &mcp.Tool{
 		Name:        "get_task_capability",
 		Description: "Return a reference to the currently active human-approved mission capability (or static lab capability) together with its approved scope. Always call this FIRST before request_approval so tasks inside the active mission run without extra popups. If result.capability (cap_...) is present, use it ONLY as the parent for delegate_capability; if it is absent (implicit-grant mode), call delegate_capability without a capability argument.",
@@ -126,6 +111,38 @@ func (g *Gateway) buildServer(endpoint string, tools map[*mcp.Tool]rawHandler) *
 	}
 	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if endpoint == EndpointWorker {
+				if method == "tools/list" {
+					list, err := g.ProtectedTools(ctx)
+					if err != nil {
+						return nil, err
+					}
+					for _, tool := range list {
+						// Only worker calls carry credential envelope fields.
+						raw, _ := json.Marshal(tool.InputSchema)
+						var schema map[string]any
+						if err = json.Unmarshal(raw, &schema); err != nil {
+							return nil, err
+						}
+						props, _ := schema["properties"].(map[string]any)
+						if props == nil {
+							props = map[string]any{}
+							schema["properties"] = props
+						}
+						for _, field := range []string{"capability", "grant_id"} {
+							props[field] = map[string]string{"type": "string"}
+						}
+						tool.InputSchema = schema
+						tool.OutputSchema = nil
+					}
+					return &mcp.ListToolsResult{Tools: append(list, inspectTool)}, nil
+				}
+				if method == "tools/call" {
+					if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && !known[p.Name] {
+						return g.protected(ctx, endpoint, p.Name, p.Arguments, nil).toolResult(), nil
+					}
+				}
+			}
 			if method == "tools/call" {
 				if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && !known[p.Name] {
 					ev := g.newEvent(endpoint, "(unknown)")
@@ -152,11 +169,7 @@ func (g *Gateway) OrchestratorServer() *mcp.Server {
 // WorkerServer exposes the protected tools only. It has no way to obtain the
 // task capability or to mint handles.
 func (g *Gateway) WorkerServer() *mcp.Server {
-	return g.buildServer(EndpointWorker, map[*mcp.Tool]rawHandler{
-		scanTool:     g.ScanTCP,
-		artifactTool: g.ReadLabArtifact,
-		inspectTool:  g.InspectCapability,
-	})
+	return g.buildServer(EndpointWorker, map[*mcp.Tool]rawHandler{inspectTool: g.InspectCapability})
 }
 
 func requireBearer(secret string, next http.Handler) http.Handler {

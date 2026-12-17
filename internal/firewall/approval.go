@@ -102,7 +102,7 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 		return g.finish(ev, nil)
 	}
 
-	grants, err := requestedGrants(a.Grants, a.Targets, normPorts, a.ArtifactIDs)
+	grants, err := requestedGrants(g.cfg.Verifier.Profiles(), a.Grants, a.Targets, normPorts, a.ArtifactIDs)
 	if err != nil || (a.Grants != nil && a.Ports != nil) {
 		deny(&ev, audit.ToolArgumentDenied, "ambiguous or invalid grant selection")
 		return g.finish(ev, nil)
@@ -231,7 +231,7 @@ func (g *Gateway) RequestApproval(ctx context.Context, endpoint string, raw json
 
 	// Legacy handle mode (OpenCode static MCP config): return short-lived handle.
 	var handle string
-	if aScope, ok := missionPolicyScope(grant.ApprovedScope, grant.ContextID, grant.ExpiresAt); ok {
+	if aScope, ok := missionPolicyScope(g.cfg.Verifier.Profiles(), grant.ApprovedScope, grant.ContextID, grant.ExpiresAt); ok {
 		handle, err = g.cfg.Delegation.Store.PutWithScope(tokenBytes, grant.ExpiresAt, aScope)
 	} else {
 		handle, err = g.cfg.Delegation.Store.Put(tokenBytes, grant.ExpiresAt)

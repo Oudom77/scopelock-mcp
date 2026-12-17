@@ -178,8 +178,20 @@ func writeString(out *bytes.Buffer, s string) {
 // Fingerprint computes the contract fingerprint of an MCP tool definition,
 // formatted as "sha256:<hex>".
 func Fingerprint(t *mcp.Tool) (string, error) {
+	canon, err := Definition(t)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	h.Write([]byte(domain))
+	h.Write(canon)
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Definition is the complete canonical input to Fingerprint, also used for review.
+func Definition(t *mcp.Tool) ([]byte, error) {
 	if t == nil {
-		return "", errors.New("fingerprint: nil tool")
+		return nil, errors.New("fingerprint: nil tool")
 	}
 	contract := map[string]any{
 		"name":         t.Name,
@@ -191,16 +203,9 @@ func Fingerprint(t *mcp.Tool) (string, error) {
 	}
 	raw, err := json.Marshal(contract)
 	if err != nil {
-		return "", fmt.Errorf("fingerprint: %w", err)
+		return nil, fmt.Errorf("fingerprint: %w", err)
 	}
-	canon, err := Canonicalize(raw)
-	if err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	h.Write([]byte(domain))
-	h.Write(canon)
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+	return Canonicalize(raw)
 }
 
 func nullIfEmpty(s string) any {

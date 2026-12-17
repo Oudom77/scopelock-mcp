@@ -43,7 +43,7 @@ test("typed difference includes only newly granted fields and one line per scala
     "+ Query (example/query)", '  address [cidr] ["198.51.100.10/32"]', '  numbers [int_set] ["3","4"]',
     "expiry old → new", "delegation depth old → new", "role old → new", "context old → new",
   ])
-  assert.equal(formatScopePlain([a,b]), "Query address 192.0.2.0/24 numbers 1, 2 | Query address 198.51.100.10/32 numbers 3, 4")
+  assert.equal(formatScopePlain([a,b]), "Query (example/query) address 192.0.2.0/24 numbers 1, 2 | Query (example/query) address 198.51.100.10/32 numbers 3, 4")
   const denied = JSON.parse(formatModelDenial({ tool: "query", reason: "declined", allowed: [a, b] }))
   assert.deepEqual(denied.allowed, [a,b])
 })
@@ -75,4 +75,34 @@ test("full mode shows every byte of the proposal and disables partial edits", ()
   assert.throws(() => decision(p, false, p.proposed_scope))
   assert.equal(decision(p, true).digest, proposal.digest)
   assert.throws(() => formatDiffLines({ mode: "full" }))
+})
+
+test("unknown primitives block approval in diff and full mode, including hidden clauses", () => {
+  for (const where of ["current","add","proposed","full"]) {
+    const p = structuredClone(proposal)
+    if (where === "current" || where === "add") p.diff[where][0].fields[0].primitive = "future"
+    else {
+      p.proposed_scope.grants[0].constraints.address.primitive = "future"
+      if (where === "full") p.diff = {mode: "full", full: JSON.stringify(p.proposed_scope)}
+    }
+    assert.throws(() => decision(p, true), /primitive/)
+    assert.equal(decision(p, false).approve, false)
+  }
+})
+
+test("exact requires a matching full scope and retains all bytes", () => {
+  const p = structuredClone(proposal)
+  p.proposed_scope.grants[1].constraints.address = { primitive: "exact", values: ["  ü\n\tend "] }
+  assert.throws(() => decision(p, true))
+  p.diff = { mode: "full", full: JSON.stringify(proposal.proposed_scope) }
+  assert.throws(() => decision(p, true))
+  p.diff.full = JSON.stringify(p.proposed_scope)
+  assert.equal(decision(p, true).digest, p.digest)
+  assert.deepEqual(formatDiffLines(p.diff), [p.diff.full])
+})
+
+test("summaries distinguish identical verbs from two upstreams", () => {
+  const text = formatScopePlain([a, {...a, op:"other/query"}])
+  assert.match(text, /example\/query/)
+  assert.match(text, /other\/query/)
 })

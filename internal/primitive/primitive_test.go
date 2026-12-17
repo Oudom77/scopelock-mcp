@@ -322,6 +322,21 @@ func TestPropertiesAllPrimitives(t *testing.T) {
 		},
 	}
 
+	for _, tc := range []struct {
+		name              string
+		constraints, args []string
+	}{
+		{"hostname", []string{"*.example.org", "*.dev.example.org", "BÜCHER.example.org", "app.test"}, []string{"A.dev.example.org", "a.example.org", "other.test", "xn--bcher-kva.example.org", "app.test", "example.org"}},
+		{"enum", []string{"red", "green", "Blue"}, []string{"red", "green", "Blue", "blue"}},
+		{"exact", []string{"", "--mode=A", "multi word", "\n", "é", "a\\b"}, []string{"", "--mode=A", "--mode=a", "multi  word", "e\u0301", "a\\b", "\n"}},
+	} {
+		prim, ok := primitive.Lookup(tc.name)
+		if !ok {
+			t.Errorf("missing %s", tc.name)
+			continue
+		}
+		specs = append(specs, propSpec{prim: prim, genVal: func(r *rand.Rand) string { return tc.constraints[r.Intn(len(tc.constraints))] }, genArg: func(r *rand.Rand) json.RawMessage { b, _ := json.Marshal(tc.args[r.Intn(len(tc.args))]); return b }})
+	}
 	for idx, sp := range specs {
 		sp := sp
 		t.Run(sp.prim.Name(), func(t *testing.T) {
@@ -693,5 +708,33 @@ func TestZeroArgAndInvalidConstraintsFailClosed(t *testing.T) {
 		if _, err := p.CompileConstraint("f", "bad-param", []string{"x"}); err == nil {
 			t.Errorf("%s: CompileConstraint must reject invalid param name", name)
 		}
+	}
+}
+
+func TestHostnameAndByteIdentity(t *testing.T) {
+	h, ok := primitive.Lookup("hostname")
+	if !ok {
+		t.Fatal("missing hostname")
+	}
+	for _, s := range []string{"127.0.0.1", "::1", "127.1", "2130706433", "0x7f000001", "foo:42", "*.example.org", "foo..com", "xn--", "a b", "a_2.org", "-example.org", "*.", "bad/host", "a\u0000b"} {
+		b, _ := json.Marshal(s)
+		if _, err := h.CanonicalArg(b); err == nil {
+			t.Errorf("accepted host %q", s)
+		}
+	}
+	a, err := h.CanonicalArg([]byte(`"BÜCHER.Example.ORG"`))
+	if err != nil || a.Canonical != "xn--bcher-kva.example.org" || !h.Covers([]string{"*.example.org"}, a) || h.Covers([]string{"*.ample.org"}, a) {
+		t.Fatal(a, err)
+	}
+	if !h.SubsetOf([]string{"*.dev.example.org"}, []string{"*.example.org"}) || h.SubsetOf([]string{"example.org"}, []string{"*.example.org"}) {
+		t.Fatal("suffix boundary")
+	}
+	e, _ := primitive.Lookup("exact")
+	a, err = e.CanonicalArg([]byte(`"é"`))
+	if err != nil || e.Covers([]string{"e\u0301"}, a) || !e.Covers([]string{"é"}, a) {
+		t.Fatal("exact normalized")
+	}
+	if _, err = e.CanonicalArg([]byte(`"\ud800"`)); err == nil {
+		t.Fatal("surrogate accepted")
 	}
 }

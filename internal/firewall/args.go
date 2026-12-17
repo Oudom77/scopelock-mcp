@@ -69,9 +69,9 @@ type requestApprovalArgs struct {
 
 // MCP management calls can specify independent v2 grants or use one
 // lab selection. Combining both representations would be ambiguous.
-func requestedGrants(grants []policy.Grant, targets []string, ports []int, ids []string) ([]policy.Grant, error) {
+func requestedGrants(pm *policy.ProfileMap, grants []policy.Grant, targets []string, ports []int, ids []string) ([]policy.Grant, error) {
 	if grants == nil {
-		return labpolicy.Grants(targets, ports, ids), nil
+		return labpolicy.BindSelection(pm, labpolicy.Grants(targets, ports, ids)), nil
 	}
 	if len(grants) == 0 || len(grants) > policy.MaxGrantsV2 || targets != nil || ports != nil || ids != nil {
 		return nil, errors.New("provide only a nonempty grants array or a lab selection")

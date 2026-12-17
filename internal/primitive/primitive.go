@@ -91,6 +91,9 @@ type Primitive interface {
 }
 
 var registry = map[string]Primitive{
+	"enum":        stringPrimitive("enum"),
+	"hostname":    stringPrimitive("hostname"),
+	"exact":       stringPrimitive("exact"),
 	"cidr":        CIDR{},
 	"int_set":     IntSet{},
 	"id_set":      IDSet{},

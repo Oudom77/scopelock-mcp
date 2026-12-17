@@ -82,12 +82,12 @@ func parseCanonicalCIDRWithInfo(raw string) (netip.Prefix, bool, error) {
 	}
 	if p.Addr().Is4In6() {
 		if p.Bits() < 96 {
-			return netip.Prefix{}, false, errors.New("cidr: IPv4-mapped IPv6 prefix length must be >= 96")
+			return netip.Prefix{}, false, ErrMappedPrefix
 		}
 		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 	}
 	if p.Bits() == 0 {
-		return netip.Prefix{}, false, errors.New("cidr: /0 prefix is forbidden")
+		return netip.Prefix{}, false, ErrUniversal
 	}
 	masked := p.Masked()
 	if !masked.IsValid() || masked.Bits() == 0 {
@@ -215,3 +215,7 @@ func (p CIDR) Describe(c []string) []string {
 	}
 	return vals
 }
+
+var ErrMappedPrefix = errors.New("cidr: IPv4-mapped IPv6 prefix length must be >= 96")
+
+var ErrUniversal = errors.New("cidr: /0 prefix is forbidden")

@@ -35,6 +35,7 @@ var (
 
 // ServiceConfig configures the trusted approval & issuer service.
 type ServiceConfig struct {
+	Profiles   *policy.ProfileMap
 	IssuerKey  ed25519.PrivateKey
 	Audience   string
 	Ceiling    *Ceiling
@@ -54,6 +55,7 @@ type persistedState struct {
 // immutable scope freezing, Ed25519 Biscuit issuance, and single-use grant
 // consumption.
 type Service struct {
+	profiles      *policy.ProfileMap
 	mu            sync.Mutex
 	issuerKey     ed25519.PrivateKey
 	audience      string
@@ -79,13 +81,17 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Profiles == nil {
+		cfg.Profiles = labpolicy.Profiles()
+	}
 	if cfg.Ceiling != nil {
-		if _, _, _, err := cfg.Ceiling.parsed(); err != nil {
+		if _, _, _, err := cfg.Ceiling.parsed(cfg.Profiles); err != nil {
 			return nil, err
 		}
 	}
 
 	s := &Service{
+		profiles:    cfg.Profiles,
 		issuerKey:   append(ed25519.PrivateKey(nil), cfg.IssuerKey...),
 		audience:    cfg.Audience,
 		ceiling:     cfg.Ceiling,
@@ -225,7 +231,7 @@ func (s *Service) Submit(in ProposalInput) (Proposal, error) {
 		bind = ctxID
 	}
 	grants := append(slices.Clone(old.Grants), in.Grants...)
-	scope, err := proposed(s.audience, bind, grants, in.TTLSeconds, maxDepth, now, s.ceiling)
+	scope, err := proposed(s.audience, bind, grants, in.TTLSeconds, maxDepth, now, s.ceiling, s.profiles)
 	if err != nil {
 		s.mu.Unlock()
 		return Proposal{}, err
@@ -236,7 +242,7 @@ func (s *Service) Submit(in ProposalInput) (Proposal, error) {
 		return Proposal{}, err
 	}
 	prop := Proposal{
-		Digest: digest, BaseScope: base, Diff: RenderCard(old, scope, labpolicy.Profiles()),
+		Digest: digest, BaseScope: base, Diff: RenderCard(old, scope, s.profiles),
 		ID:                   propID,
 		Status:               StatusPending,
 		CreatedAt:            now,
@@ -292,6 +298,16 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 	if dec.Digest == "" || dec.Digest != prop.Digest {
 		return Proposal{}, ErrScopeTampered
 	}
+	if dec.Approve || dec.EditedScope != nil {
+		var base policy.ScopeV2
+		if prop.BaseScope != nil {
+			base = *prop.BaseScope
+		}
+		card := RenderCard(base, prop.ProposedScope, s.profiles)
+		if card.Mode == "invalid" || !reflect.DeepEqual(card, prop.Diff) {
+			return Proposal{}, ErrScopeTampered
+		}
+	}
 	reason := strings.TrimSpace(dec.Reason)
 	if len(reason) > MaxNoteItemLen {
 		reason = reason[:MaxNoteItemLen]
@@ -301,7 +317,7 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		if dec.Approve || prop.Diff.Mode == "full" {
 			return Proposal{}, ErrInvalidProposal
 		}
-		edited, err := validateScope(*dec.EditedScope, prop.CreatedAt, s.ceiling)
+		edited, err := validateScope(*dec.EditedScope, prop.CreatedAt, s.ceiling, s.profiles)
 		if err != nil {
 			return Proposal{}, err
 		}
@@ -326,7 +342,7 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		}
 		prop.ProposedScope = edited
 		prop.Digest = digest
-		prop.Diff = RenderCard(old, edited, labpolicy.Profiles())
+		prop.Diff = RenderCard(old, edited, s.profiles)
 		previous := s.proposals[proposalID]
 		s.proposals[proposalID] = prop
 		if err := s.saveLocked(); err != nil {
@@ -349,7 +365,7 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		return prop.snapshot(), nil
 	}
 
-	approvedScope, err := validateScope(prop.ProposedScope, prop.CreatedAt, s.ceiling)
+	approvedScope, err := validateScope(prop.ProposedScope, prop.CreatedAt, s.ceiling, s.profiles)
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -361,13 +377,13 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		return Proposal{}, ErrScopeTampered
 	}
 	grantExp := approvedScope.NotAfter
-	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, approvedScope, labpolicy.Profiles())
+	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, approvedScope, s.profiles)
 	if err != nil {
 		return Proposal{}, fmt.Errorf("approval: issue biscuit: %w", err)
 	}
 
 	pub := s.issuerKey.Public().(ed25519.PublicKey)
-	verifier, err := auth.NewVerifier(pub, s.audience, labpolicy.Profiles())
+	verifier, err := auth.NewVerifier(pub, s.audience, s.profiles)
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -435,14 +451,14 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 	if label == "" {
 		label = "Human-activated mission scope"
 	}
-	_, _, ceilMaxDepth, err := s.ceiling.parsed()
+	_, _, ceilMaxDepth, err := s.ceiling.parsed(s.profiles)
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, err
 	}
 
 	depth := min(2, ceilMaxDepth)
 	now := s.now().UTC()
-	scope, err := proposed(s.audience, "", labpolicy.Grants(targets, ports, artifacts), ttlSeconds, depth, now, s.ceiling)
+	scope, err := proposed(s.audience, "", labpolicy.BindSelection(s.profiles, labpolicy.Grants(targets, ports, artifacts)), ttlSeconds, depth, now, s.ceiling, s.profiles)
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, err
 	}
@@ -463,12 +479,12 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 	defer s.mu.Unlock()
 
 	grantExp := scope.NotAfter
-	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, scope, labpolicy.Profiles())
+	tokenBytes, err := auth.Issue(s.issuerKey, s.audience, scope, s.profiles)
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, fmt.Errorf("approval: issue mission biscuit: %w", err)
 	}
 	pub := s.issuerKey.Public().(ed25519.PublicKey)
-	verifier, err := auth.NewVerifier(pub, s.audience, labpolicy.Profiles())
+	verifier, err := auth.NewVerifier(pub, s.audience, s.profiles)
 	if err != nil {
 		return Proposal{}, IssuedGrant{}, err
 	}
@@ -502,7 +518,7 @@ func (s *Service) IssueDirectMission(label string, targets []string, ports []int
 		DecisionReason: "activated directly via mission preset",
 		TaskSummary:    label,
 		ContextID:      ctxID,
-		ProposedScope:  scope, Digest: scopeHash, Diff: RenderCard(policy.ScopeV2{}, scope, labpolicy.Profiles()),
+		ProposedScope:  scope, Digest: scopeHash, Diff: RenderCard(policy.ScopeV2{}, scope, s.profiles),
 		ApprovedScope:       &scopeCopy,
 		ApprovedScopeHash:   scopeHash,
 		CapabilityID:        info.ID,

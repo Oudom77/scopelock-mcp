@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/strictjson"
@@ -583,6 +584,7 @@ func (s *HTTPServer) setOperatorSessionCookie(w http.ResponseWriter) error {
 }
 
 type OperatorMissionView struct {
+	Card             Card           `json:"card"`
 	Active           bool           `json:"active"`
 	CapabilityID     string         `json:"capability_id,omitempty"`
 	ContextID        string         `json:"context_id,omitempty"`
@@ -592,6 +594,7 @@ type OperatorMissionView struct {
 
 // OperatorListResponse is the JSON body of GET /operator/proposals.
 type OperatorListResponse struct {
+	CeilingCard   Card                   `json:"ceiling_card"`
 	Ceiling       *Ceiling               `json:"ceiling,omitempty"`
 	Presets       []MissionPreset        `json:"presets"`
 	ActiveMission OperatorMissionView    `json:"active_mission"`
@@ -618,6 +621,7 @@ func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) 
 		}
 		activeCapID = am.CapabilityID
 		mv = OperatorMissionView{
+			Card:             RenderCard(policy.ScopeV2{}, am.ApprovedScope, s.svc.profiles),
 			Active:           true,
 			CapabilityID:     am.CapabilityID,
 			ContextID:        am.ContextID,
@@ -653,25 +657,31 @@ func (s *HTTPServer) handleOperatorList(w http.ResponseWriter, r *http.Request) 
 		})
 	}
 	ceil := s.svc.Ceiling()
+	maximum, _, _, _ := ceil.parsed(s.svc.profiles)
+	presets := MissionPresets(ceil)
+	if ceil == nil && s.svc.profiles != labpolicy.Profiles() {
+		presets = nil
+	}
 	writeJSON(w, http.StatusOK, OperatorListResponse{
-		Ceiling:       ceil,
-		Presets:       MissionPresets(ceil),
+		Ceiling: ceil,
+		Presets: presets, CeilingCard: RenderCard(policy.ScopeV2{}, maximum, s.svc.profiles),
 		ActiveMission: mv,
 		Proposals:     views,
 	})
 }
 
 func (s *HTTPServer) handleOperatorActivity(w http.ResponseWriter, r *http.Request) {
-	items := LoadCorrelatedActivity(s.auditLogPath, s.execLogPath, 25)
+	items := loadActivity(s.auditLogPath, s.execLogPath, 25, s.svc.profiles)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 type missionRequest struct {
-	Label       string   `json:"label,omitempty"`
-	Targets     []string `json:"targets,omitempty"`
-	Ports       []int    `json:"ports,omitempty"`
-	ArtifactIDs []string `json:"artifact_ids,omitempty"`
-	TTLSeconds  int      `json:"ttl_seconds,omitempty"`
+	Grants      []policy.Grant `json:"grants,omitempty"`
+	Label       string         `json:"label,omitempty"`
+	Targets     []string       `json:"targets,omitempty"`
+	Ports       []int          `json:"ports,omitempty"`
+	ArtifactIDs []string       `json:"artifact_ids,omitempty"`
+	TTLSeconds  int            `json:"ttl_seconds,omitempty"`
 }
 
 func (s *HTTPServer) handleOperatorMission(w http.ResponseWriter, r *http.Request) {
@@ -683,6 +693,19 @@ func (s *HTTPServer) handleOperatorMission(w http.ResponseWriter, r *http.Reques
 	var req missionRequest
 	if err := strictjson.Decode(body, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+		return
+	}
+	if req.Grants != nil {
+		if req.Targets != nil || req.Ports != nil || req.ArtifactIDs != nil {
+			writeJSONError(w, 400, "INVALID_MISSION", "ambiguous grants")
+			return
+		}
+		prop, err := s.svc.Submit(ProposalInput{TaskSummary: req.Label, TTLSeconds: req.TTLSeconds, Grants: req.Grants})
+		if err != nil {
+			writeJSONError(w, 400, "INVALID_MISSION", err.Error())
+			return
+		}
+		writeJSON(w, 200, prop)
 		return
 	}
 	prop, _, err := s.svc.IssueDirectMission(req.Label, req.Targets, req.Ports, req.ArtifactIDs, req.TTLSeconds)
@@ -1015,12 +1038,10 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
     <details style="margin-top:8px">
       <summary style="cursor:pointer;font-size:13px;color:#93c5fd;font-weight:600">+ Custom Mission Scope (auto-revokes any previous mission)</summary>
       <div class="grid" style="margin-top:10px">
-        <div><label>Targets / CIDRs</label><input type="text" id="cmTargets" value="192.168.56.110"></div>
-        <div><label>TCP Ports</label><input type="text" id="cmPorts" value="80, 443"></div>
-        <div><label>Lab Artifacts (optional)</label><input type="text" id="cmArtifacts" placeholder="web-access-01"></div>
+        <div><label>Reviewed grants (JSON array)</label><textarea id="cmGrants" rows="6">[]</textarea></div>
         <div><label>TTL (seconds)</label><input type="number" id="cmTTL" min="10" max="1800" value="900"></div>
       </div>
-      <button class="btn-approve" id="btnCustomMission">Arm Custom Mission</button>
+      <button class="btn-approve" id="btnCustomMission">Review Custom Mission</button>
     </details>
   </div>
 
@@ -1090,28 +1111,7 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-function parseCSV(str) {
-  return str.split(',').map(x => x.trim()).filter(Boolean);
-}
-
-// Strict port parser: never silently strips typos like "80 443", "80-443", or "ssh".
-function parsePortsStrict(str) {
-  const tokens = parseCSV(str);
-  const out = [];
-  for (const t of tokens) {
-    if (!/^[0-9]+$/.test(t)) {
-      throw new Error('Invalid port "' + t + '" (use comma-separated integers 1-65535, e.g. 80, 443)');
-    }
-    const n = Number(t);
-    if (!Number.isInteger(n) || n < 1 || n > 65535) {
-      throw new Error('Port ' + t + ' is out of valid TCP range 1-65535');
-    }
-    out.push(n);
-  }
-  return out;
-}
-
-async function activatePreset(label, targets, ports, artifacts, ttl, btn) {
+async function activatePreset(payload, btn) {
   if (busy) return;
   busy = true;
   if (btn) btn.disabled = true;
@@ -1119,14 +1119,14 @@ async function activatePreset(label, targets, ports, artifacts, ttl, btn) {
     const res = await fetch('/operator/mission', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ label, targets, ports, artifact_ids: artifacts, ttl_seconds: ttl })
+      body: JSON.stringify(payload)
     });
     const data = await res.json();
     if (!res.ok) {
       flash('Mission activation failed: ' + (data.error || res.statusText), true);
       return;
     }
-    flash('Active Mission armed: ' + label + ' (Biscuit ' + (data.capability_id || '') + '). Previous missions auto-revoked.', false);
+    flash(data.status === 'pending' ? 'Review and approve the new card.' : 'Active Mission armed: ' + payload.label + ' (Biscuit ' + (data.capability_id || '') + '). Previous missions auto-revoked.', false);
     await refresh();
   } finally {
     busy = false;
@@ -1196,7 +1196,8 @@ function describeGrant(g) {
   return g.verb+' ('+g.op+') '+g.fields.map(f=>f.field+' ('+f.primitive+') '+JSON.stringify(f.display)).join(' · ');
 }
 function reviewLines(d) {
-  if (d.mode==='full') return ['Approve the complete scope',d.full];
+  if (d.mode==='full') return ['Complete scope',d.full];
+  if (d.mode!=='diff') return ['Unrenderable proposal'];
   return [...d.current.map(g=>'Current · '+describeGrant(g)),...d.add.map(g=>'+ '+describeGrant(g)),...d.changes.map(c=>c.field+' '+(c.before?c.before+' → ':'')+c.after)];
 }
 function buildPendingCard(p) {
@@ -1228,6 +1229,11 @@ function buildPendingCard(p) {
       '<button class="btn-deny" data-action="deny" data-id="' + esc(p.proposal_id) + '">Deny Request</button>' +
     '</div>';
 
+  const known = new Set(['cidr','int_set','id_set','repo','path_prefix','git_ref','enum','hostname','exact']);
+  const valid = ['full','diff'].includes(p.diff.mode) &&
+    [...(p.diff.current||[]),...(p.diff.add||[])].every(g=>g.fields.every(f=>known.has(f.primitive))) &&
+    s.grants?.every(g=>Object.values(g.constraints).every(c=>known.has(c.primitive) && (c.primitive!=='exact'||p.diff.mode==='full')));
+  if (!valid) div.querySelector('[data-action=approve]').disabled=true;
   div.dataset.digest=p.digest;
   div.editor=div.querySelector('textarea');
   if (div.editor) div.editor.oninput=()=>{
@@ -1241,16 +1247,14 @@ document.addEventListener('click', (e) => {
   if (!btn) return;
   if (btn.dataset.preset) {
     const p = presetsByKey[btn.dataset.preset];
-    if (p) activatePreset(p.label, p.targets || [], p.ports || [], p.artifact_ids || [], p.ttl_seconds, btn);
+    if (p) activatePreset({label:p.label,targets:p.targets,ports:p.ports,artifact_ids:p.artifact_ids,ttl_seconds:p.ttl_seconds},btn);
     return;
   }
   if (btn.id === 'btnCustomMission') {
     try {
-      const targets = parseCSV(document.getElementById('cmTargets').value);
-      const ports = parsePortsStrict(document.getElementById('cmPorts').value);
-      const artifacts = parseCSV(document.getElementById('cmArtifacts').value);
-      const ttl = Number(document.getElementById('cmTTL').value || 900);
-      activatePreset('Custom Mission', targets, ports, artifacts, ttl, btn);
+      const grants=JSON.parse(document.getElementById('cmGrants').value);
+      if(!Array.isArray(grants)||!grants.length) throw new Error('Enter at least one grant');
+      activatePreset({label:'Custom Mission',grants,ttl_seconds:Number(document.getElementById('cmTTL').value)},btn);
     } catch (err) {
       flash(err.message, true);
     }
@@ -1288,11 +1292,8 @@ async function refresh() {
 
     const c = data.ceiling;
     if (c) {
-      document.getElementById('ceilingBox').innerHTML =
-        '<strong>Admin Maximum Ceiling:</strong> networks=<code>' + esc((c.networks || []).join(', ')) +
-        '</code> &bull; ports=<code>' + esc((c.ports || []).join(', ')) +
-        '</code> &bull; artifacts=<code>' + esc((c.artifacts || []).join(', ')) +
-        '</code> &bull; max_ttl=<code>' + esc(c.ttl || '30m') + '</code>';
+      document.getElementById('ceilingBox').textContent = 'Administrator ceiling · ' +
+        reviewLines(data.ceiling_card).join(' · ') + ' · TTL ' + (c.ttl || '30m');
     } else {
       document.getElementById('ceilingBox').textContent = 'No static ceiling file configured (operator reviews all valid scopes directly).';
     }
@@ -1325,7 +1326,7 @@ async function refresh() {
         const sc = am.scope || {};
         ms.innerHTML =
           '<span class="status st-approved" style="margin-right:8px">ACTIVE MISSION</span>' +
-          '<code>'+esc(JSON.stringify(sc.grants))+
+          '<code>'+esc(reviewLines(am.card).join(" · "))+
           '</code> &bull; Biscuit <code>' + esc(am.capability_id) + '</code> &bull; expires in <strong>' + esc(formatMMSS(am.remaining_seconds)) + '</strong> ' +
           '<button class="btn-revoke" style="margin-left:10px" data-action="revoke" data-cap="' + esc(am.capability_id) + '" data-ctx="' + esc(am.context_id) + '">Revoke Mission</button>';
       } else {

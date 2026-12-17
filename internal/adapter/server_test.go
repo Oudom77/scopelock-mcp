@@ -26,6 +26,7 @@ import (
 	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/firewall"
 	"scopelock-mcp/internal/mocktool"
+	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/revocation"
 	"scopelock-mcp/internal/session"
 	"scopelock-mcp/internal/toolcontract"
@@ -919,5 +920,23 @@ func TestProposalCancelApproveRaceRevokesCapability(t *testing.T) {
 	}
 	if l.mock.TotalExecutions() != 0 {
 		t.Fatalf("unexpected execution after raced cancel: %d", l.mock.TotalExecutions())
+	}
+}
+
+func TestDisplayFallbackAndUpstreamKey(t *testing.T) {
+	l := setup(t)
+	s := server{broker: l.br}
+	sc := labpolicy.ScopeV2("test", time.Now().Add(time.Minute), []string{a}, []int{80}, []string{"auth-log-01"})
+	sc.Grants[1].Constraints["artifact_id"] = policy.Constraint{Primitive: "unknown", Values: []string{"do-not-omit"}}
+	view := s.display(sc)
+	if !strings.Contains(view.summary(), "do-not-omit") || !strings.Contains(view.summary(), a) {
+		t.Fatal(view.summary())
+	}
+	req, err := policy.Extract(labpolicy.Profiles(), sc.Grants[0].Tool, []byte(`{"target":"192.0.2.1","ports":[80]}`), time.Now())
+	check(t, err)
+	key := keyFor("caller", req)
+	req.Tool.Upstream = "other"
+	if key == keyFor("caller", req) {
+		t.Fatal("proposal collision")
 	}
 }

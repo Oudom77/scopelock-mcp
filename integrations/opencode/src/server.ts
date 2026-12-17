@@ -566,6 +566,8 @@ export default Plugin.define({
 
     // Fetch protected tools from GET /adapter/v1/tools and register as native plugin tools
     let registeredToolNames = new Set<string>()
+    let registeredCatalog = ""
+    let syncing: Promise<boolean> | undefined
     let toolTransformHandle: { dispose: () => Promise<void> } | undefined
 
     async function fetchProtectedTools(): Promise<McpToolDef[]> {
@@ -584,21 +586,22 @@ export default Plugin.define({
       }
     }
 
-    async function syncProtectedTools(): Promise<boolean> {
-      const tools = await fetchProtectedTools()
-      if (tools.length === 0) return false
+    function syncProtectedTools(): Promise<boolean> {
+      return syncing ??= updateTools().finally(() => { syncing = undefined })
+    }
 
-      const nextNames = new Set(tools.map((t) => t.name))
-      const unchanged =
-        nextNames.size === registeredToolNames.size &&
-        Array.from(nextNames).every((n) => registeredToolNames.has(n))
-      if (unchanged && toolTransformHandle) return true
+    async function updateTools(): Promise<boolean> {
+      const tools = await fetchProtectedTools()
+      const catalog = JSON.stringify(tools)
+      if (catalog === registeredCatalog && toolTransformHandle) return true
 
       if (toolTransformHandle) {
         await toolTransformHandle.dispose().catch(() => {})
         toolTransformHandle = undefined
       }
 
+      registeredToolNames.clear()
+      if (tools.length === 0) return false
       toolTransformHandle = await ctx.tool.transform((reg: any) => {
         if (typeof reg.namespace === "function") {
           try {
@@ -622,7 +625,8 @@ export default Plugin.define({
         }
       })
 
-      registeredToolNames = nextNames
+      registeredCatalog = catalog
+      registeredToolNames = new Set(tools.map((t) => t.name))
       audit({ kind: "tools_registered", tools: Array.from(registeredToolNames) })
       return true
     }
@@ -647,9 +651,7 @@ export default Plugin.define({
           })
         }
       }
-      if (registeredToolNames.size === 0) {
-        await syncProtectedTools()
-      }
+      await syncProtectedTools()
     })
 
     // Retry tool discovery briefly on startup if ScopeLock was still booting

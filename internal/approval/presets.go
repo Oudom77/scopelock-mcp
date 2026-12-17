@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/policy"
 )
 
@@ -37,7 +38,7 @@ func MissionPresets(c *Ceiling) []MissionPreset {
 		return fallbackMissionPresets()
 	}
 
-	_, maxTTL, _, err := c.parsed()
+	_, maxTTL, _, err := c.parsed(labpolicy.Profiles())
 	if err != nil {
 		return []MissionPreset{}
 	}

@@ -32,7 +32,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
@@ -40,6 +39,7 @@ import (
 	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/registry"
 	"scopelock-mcp/internal/revocation"
 	"scopelock-mcp/internal/session"
 	"scopelock-mcp/internal/toolcontract"
@@ -47,6 +47,7 @@ import (
 
 // Config wires the gateway's dependencies.
 type Config struct {
+	Registry   *registry.Runtime
 	Verifier   *auth.Verifier
 	Delegation *delegation.Service
 	// ApprovalClient, if configured, enables dynamic human-in-the-loop
@@ -61,7 +62,7 @@ type Config struct {
 	Revocation *revocation.Store
 	// Limiter bounds repeated invalid/forged credential attempts.
 	Limiter  *DenialLimiter
-	Upstream backend.Upstream
+	Upstream *backend.Client
 	// Pins are the administrator-approved upstream tool contracts.
 	Pins  *toolcontract.Pins
 	Audit audit.Sink
@@ -100,9 +101,11 @@ func New(cfg Config) (*Gateway, error) {
 		return nil, errors.New("firewall: verifier is required")
 	case cfg.Delegation == nil || cfg.Delegation.Store == nil:
 		return nil, errors.New("firewall: delegation service is required")
-	case cfg.Upstream == nil:
+	case cfg.Registry != nil && cfg.Registry.Profiles() != cfg.Verifier.Profiles():
+		return nil, errors.New("firewall: registry and verifier disagree")
+	case cfg.Registry == nil && cfg.Upstream == nil:
 		return nil, errors.New("firewall: upstream is required")
-	case cfg.Pins == nil:
+	case cfg.Registry == nil && cfg.Pins == nil:
 		return nil, errors.New("firewall: pinned tool contracts are required")
 	case cfg.Audit == nil:
 		return nil, errors.New("firewall: audit sink is required")
@@ -113,6 +116,13 @@ func New(cfg Config) (*Gateway, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.Registry == nil {
+		var err error
+		cfg.Registry, err = registry.NewLabRuntime(cfg.Verifier.Profiles(), cfg.Upstream, cfg.Pins)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &Gateway{cfg: cfg}, nil
 }
@@ -275,8 +285,8 @@ func (g *Gateway) checkRevocation(ev *audit.Event, revIDs []string) bool {
 	return true
 }
 
-func missionPolicyScope(c policy.ScopeV2, contextID string, expiresAt time.Time) (policy.ScopeV2, bool) {
-	sc, err := c.Normalize(labpolicy.Profiles())
+func missionPolicyScope(pm *policy.ProfileMap, c policy.ScopeV2, contextID string, expiresAt time.Time) (policy.ScopeV2, bool) {
+	sc, err := c.Normalize(pm)
 	return sc, err == nil && sc.NotAfter.Equal(expiresAt) && (sc.ContextID == "" || sc.ContextID == contextID)
 }
 
@@ -307,16 +317,6 @@ func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt
 
 // ---- protected tools -------------------------------------------------------
 
-// ScanTCP enforces and forwards a scan_tcp call.
-func (g *Gateway) ScanTCP(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
-	return g.protected(ctx, endpoint, policy.OpScanTCP, raw, nil).toolResult()
-}
-
-// ReadLabArtifact enforces and forwards a read_lab_artifact call.
-func (g *Gateway) ReadLabArtifact(ctx context.Context, endpoint string, raw json.RawMessage) *mcp.CallToolResult {
-	return g.protected(ctx, endpoint, policy.OpReadLabArtifact, raw, nil).toolResult()
-}
-
 // protected shares validation, rate limiting and enforcement across MCP and
 // host calls. Only the trusted host callback can supply a grant for the latter.
 func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json.RawMessage, selectGrant GrantSelector) Response {
@@ -330,8 +330,15 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
 		return g.record(ev, nil)
 	}
-	key := policy.ToolKey{Upstream: "lab", Tool: tool}
-	if _, ok := g.cfg.Verifier.Profiles().Lookup(key); !ok {
+	route, ok := g.cfg.Registry.Resolve(tool)
+	key := route.Key
+	op, _ := key.OperationID()
+	if g.cfg.Registry.State(op) == registry.Disabled {
+		ev.Contract.Status = "disabled"
+		deny(&ev, audit.ToolContractMismatch, "disabled pending review")
+		return g.record(ev, nil)
+	}
+	if !ok {
 		ev.Tool = "(unknown)"
 		deny(&ev, audit.UnknownTool, "tool is not exposed by this endpoint")
 		return g.record(ev, nil)
@@ -353,7 +360,9 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 	args := req.Args.Forward
 	ev.Params = map[string]any{"capability": refKind(capRef)}
 	for name := range req.Args.Constrained {
-		ev.Params[name] = args[name]
+		if req.Args.Constrained[name].Primitive != "exact" {
+			ev.Params[name] = args[name]
+		}
 	}
 	if host {
 		selection := selectGrant(req)
@@ -365,11 +374,11 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 		// A human decision can take minutes. Evaluate time at dispatch.
 		req.Now = g.cfg.Now()
 	}
-	return g.enforce(ctx, endpoint, ev, capRef, grantID, req, args)
+	return g.enforce(ctx, endpoint, ev, capRef, grantID, req, args, route)
 }
 
 // enforce runs steps 3-9 of the pipeline for an already-parsed request.
-func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, capRef, grantID string, req policy.Request, upstreamArgs map[string]any) Response {
+func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, capRef, grantID string, req policy.Request, upstreamArgs map[string]any, route registry.Route) Response {
 	ev.ChecksPassed = []string{"typed_arguments"}
 	rateKey := callerRateKey(ctx, endpoint)
 
@@ -496,8 +505,8 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	var contract toolcontract.Result
 	checked := false
 	upstreamCtx := backend.WithRequestID(ctx, ev.RequestID)
-	res, attempted, err := g.cfg.Upstream.CallVerified(upstreamCtx, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
-		contract = g.cfg.Pins.Check(req.Tool.Tool, current)
+	res, attempted, err := route.Client.CallVerified(upstreamCtx, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
+		contract = g.cfg.Registry.Check(route, current)
 		if !contract.OK() || contract.Actual != req.Contract {
 			return fmt.Errorf("status %s", contract.Status)
 		}
@@ -534,7 +543,8 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	}
 	ev.ChecksPassed = append(ev.ChecksPassed, "tool_contract_fingerprint")
 
-	result, err := backend.ValidateOutput(req.Tool.Tool, upstreamArgs, res)
+	prof, _ := g.cfg.Verifier.Profiles().Lookup(req.Tool)
+	result, err := route.Client.Output(req.Tool.Tool, req.Contract, upstreamArgs, res, prof.Output.MaxBytes)
 	if err != nil {
 		deny(&ev, audit.UpstreamResultDenied, "the protected tool returned an invalid or unexpected structured output")
 		return g.record(ev, nil)
@@ -686,7 +696,7 @@ func (g *Gateway) legacyRoot(ctx context.Context, ev *audit.Event) (legacyRootRe
 					if !g.checkRevocation(ev, inf.RevocationIDs) {
 						return legacyRootRef{}, false
 					}
-					mScope, haveScope := missionPolicyScope(mission.ApprovedScope, mission.ContextID, mission.ExpiresAt)
+					mScope, haveScope := missionPolicyScope(g.cfg.Verifier.Profiles(), mission.ApprovedScope, mission.ContextID, mission.ExpiresAt)
 					handle, putErr := g.cachedMissionHandle(inf.ID, tokenBytes, mission.ExpiresAt, mScope, haveScope)
 					if putErr == nil {
 						return legacyRootRef{handle: handle, inf: inf, mission: mission}, true
@@ -766,7 +776,7 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 			return g.finish(ev, nil)
 		}
 	}
-	grants, err := requestedGrants(a.Grants, a.Targets, ports, a.ArtifactIDs)
+	grants, err := requestedGrants(g.cfg.Verifier.Profiles(), a.Grants, a.Targets, ports, a.ArtifactIDs)
 	if err != nil {
 		deny(&ev, audit.ToolArgumentDenied, err.Error())
 		return g.finish(ev, nil)

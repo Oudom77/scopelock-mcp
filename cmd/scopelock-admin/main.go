@@ -12,12 +12,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"scopelock-mcp/internal/strictjson"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/registry"
 	"scopelock-mcp/internal/revocation"
 	"scopelock-mcp/internal/toolcontract"
 )
@@ -35,6 +37,13 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
+	}
+	if os.Args[1] == "upstream" || os.Args[1] == "tools" {
+		if err := registry.Command(".", os.Stdout, os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	cmds := map[string]func([]string) error{
 		"keygen":    keygen,
@@ -60,6 +69,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage: scopelock-admin <command> [flags]
 
 commands:
+  upstream   add or remove a named HTTP or stdio server
+  tools      discover, review, bind, enable, list, disable or remove tools
   keygen     generate the issuer Ed25519 key pair (private key stays with the administrator)
   secrets    generate bearer connection secrets for backend, orchestrator and worker endpoints
   issue      sign a root capability from a policy file
@@ -104,23 +115,30 @@ func initSecrets(args []string) error {
 
 // policyFile is the administrator's root policy (see configs/root-policy.json).
 type policyFile struct {
-	Audience  string   `json:"audience"`
-	ContextID string   `json:"context_id,omitempty"`
-	Networks  []string `json:"networks"`
-	Ports     []int    `json:"ports"`
-	Artifacts []string `json:"artifacts"`
-	TTL       string   `json:"ttl"`
+	Grants    []policy.Grant `json:"grants,omitempty"`
+	Audience  string         `json:"audience"`
+	ContextID string         `json:"context_id,omitempty"`
+	Networks  []string       `json:"networks"`
+	Ports     []int          `json:"ports"`
+	Artifacts []string       `json:"artifacts"`
+	TTL       string         `json:"ttl"`
 }
 
-func loadPolicy(path string, now time.Time) (string, policy.ScopeV2, error) {
+func registryProfiles(pub ed25519.PublicKey) (*policy.ProfileMap, error) {
+	m, err := registry.Load(".", pub)
+	if err != nil {
+		return nil, err
+	}
+	return m.Profiles()
+}
+
+func loadPolicy(path string, now time.Time, pm *policy.ProfileMap) (string, policy.ScopeV2, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", policy.ScopeV2{}, err
 	}
 	var pf policyFile
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&pf); err != nil {
+	if err := strictjson.Decode(raw, &pf); err != nil {
 		return "", policy.ScopeV2{}, fmt.Errorf("%s: %w", path, err)
 	}
 	ttl, err := time.ParseDuration(pf.TTL)
@@ -129,7 +147,11 @@ func loadPolicy(path string, now time.Time) (string, policy.ScopeV2, error) {
 	}
 	scope := labpolicy.ScopeV2(pf.Audience, now.Add(ttl), pf.Networks, pf.Ports, pf.Artifacts)
 	scope.ContextID = pf.ContextID
-	scope, err = scope.Normalize(labpolicy.Profiles())
+	scope.Grants = append(labpolicy.BindSelection(pm, scope.Grants), pf.Grants...)
+	scope, err = scope.Normalize(pm)
+	if err != nil && pf.Grants == nil {
+		return "", policy.ScopeV2{}, errors.New(labpolicy.IssueReason(err))
+	}
 	return pf.Audience, scope, err
 }
 
@@ -153,11 +175,15 @@ func issue(args []string) error {
 	if err != nil {
 		return fmt.Errorf("loading issuer key (run \"scopelock-admin keygen\" first?): %w", err)
 	}
-	audience, scope, err := loadPolicy(*policyPath, time.Now())
+	pm, err := registryProfiles(priv.Public().(ed25519.PublicKey))
 	if err != nil {
 		return err
 	}
-	token, err := auth.Issue(priv, audience, scope, labpolicy.Profiles())
+	audience, scope, err := loadPolicy(*policyPath, time.Now(), pm)
+	if err != nil {
+		return err
+	}
+	token, err := auth.Issue(priv, audience, scope, pm)
 	if err != nil {
 		return err
 	}
@@ -231,9 +257,9 @@ func pin(args []string) error {
 	}
 	fmt.Println("Review these upstream tool definitions. Pinning them means you approve them.")
 	for _, t := range tools {
-		schema, _ := json.Marshal(t.InputSchema)
-		fmt.Printf("\n  tool:         %s\n  description:  %s\n  input schema: %s\n  fingerprint:  %s\n",
-			t.Name, t.Description, schema, pins.Tools[t.Name].Fingerprint)
+		if err := registry.Preview(os.Stdout, "lab", t); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(*out), 0755); err != nil {
 		return err
@@ -269,7 +295,11 @@ func attenuate(args []string) error {
 	if err != nil {
 		return err
 	}
-	verifier, err := auth.NewVerifier(pub, *audience, labpolicy.Profiles())
+	pm, err := registryProfiles(pub)
+	if err != nil {
+		return err
+	}
+	verifier, err := auth.NewVerifier(pub, *audience, pm)
 	if err != nil {
 		return err
 	}
@@ -286,6 +316,7 @@ func attenuate(args []string) error {
 		nums = append(nums, n)
 	}
 	scope := labpolicy.ScopeV2(*audience, time.Now().Add(*ttl), splitList(*targets), nums, splitList(*arts))
+	scope.Grants = labpolicy.BindSelection(pm, scope.Grants)
 	scope.ContextID = info.Scope.ContextID
 	scope.AllowedRole = info.Scope.AllowedRole
 	scope.MaxDelegationDepth = info.Scope.MaxDelegationDepth
@@ -331,7 +362,11 @@ func inspect(args []string) error {
 	if err != nil {
 		return err
 	}
-	v, err := auth.NewVerifier(pub, *audience, labpolicy.Profiles())
+	pm, err := registryProfiles(pub)
+	if err != nil {
+		return err
+	}
+	v, err := auth.NewVerifier(pub, *audience, pm)
 	if err != nil {
 		return err
 	}

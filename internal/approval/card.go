@@ -38,6 +38,11 @@ func Describe(g policy.Grant, profiles *policy.ProfileMap) (GrantView, bool) {
 	if !ok {
 		return GrantView{}, false
 	}
+	digest, err := p.Digest()
+	if err != nil || digest != g.Profile || p.Contract != g.Contract {
+		return GrantView{}, false
+	}
+	fields := p.ConstrainedFields()
 	op, err := g.Tool.OperationID()
 	if err != nil {
 		return GrantView{}, false
@@ -46,6 +51,9 @@ func Describe(g policy.Grant, profiles *policy.ProfileMap) (GrantView, bool) {
 	for _, name := range p.Card.Fields {
 		c, ok := g.Constraints[name]
 		if !ok {
+			return GrantView{}, false
+		}
+		if fields[name] != c.Primitive || c.Primitive == "exact" {
 			return GrantView{}, false
 		}
 		prim, ok := primitive.Lookup(c.Primitive)
@@ -65,7 +73,7 @@ func Describe(g policy.Grant, profiles *policy.ProfileMap) (GrantView, bool) {
 }
 
 func (v GrantView) Summary() string {
-	parts := []string{v.Verb}
+	parts := []string{v.Verb, "(" + v.Op + ")"}
 	for _, f := range v.Fields {
 		parts = append(parts, f.Field+" "+strings.Join(f.Display, ", "))
 	}
@@ -79,6 +87,15 @@ func RenderCard(old, next policy.ScopeV2, profiles *policy.ProfileMap) Card {
 	full := func() Card {
 		raw, _ := next.CanonicalJSON()
 		return Card{Mode: "full", Full: string(raw), Current: []GrantView{}, Add: []GrantView{}, Changes: []Change{}}
+	}
+	for _, sc := range []policy.ScopeV2{old, next} {
+		for _, g := range sc.Grants {
+			for _, c := range g.Constraints {
+				if _, ok := primitive.Lookup(c.Primitive); !ok {
+					return Card{Mode: "invalid"}
+				}
+			}
+		}
 	}
 	for _, g := range old.Grants {
 		v, ok := Describe(g, profiles)

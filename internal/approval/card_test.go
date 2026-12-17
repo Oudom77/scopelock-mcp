@@ -164,6 +164,32 @@ func TestExpansionCannotEditPriorGrant(t *testing.T) {
 	}
 }
 
+func labWording(src string) bool {
+	compact := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' {
+			return r
+		}
+		if r == ' ' || r == '_' || r == '-' || r == '\t' {
+			return -1
+		}
+		return r
+	}, strings.ToLower(src))
+	for _, term := range []string{"scantcp", "readlabartifact", "tcpport", "labartifact", "runcommand"} {
+		if strings.Contains(compact, term) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLabWordingVariants(t *testing.T) {
+	for _, term := range []string{"scanTcp", "ScanTCP", "scan-tcp", "scan_tcp", "TCP Ports", "Lab Artifacts", "ReadLabArtifact", "read-lab-artifact", "run_command"} {
+		if !labWording(term) {
+			t.Errorf("missed %q", term)
+		}
+	}
+}
+
 func TestApprovalUIsHaveNoLabToolNames(t *testing.T) {
 	for _, root := range []string{".", "../../integrations/opencode/src"} {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -177,15 +203,41 @@ func TestApprovalUIsHaveNoLabToolNames(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for _, op := range []string{policy.OpScanTCP, policy.OpReadLabArtifact} {
-				if strings.Contains(string(data), op) {
-					t.Errorf("%s references %q", path, op)
-				}
+			if labWording(string(data)) {
+				t.Errorf("%s contains hard-coded tool wording", path)
 			}
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestUnknownPrimitiveRefusesApproval(t *testing.T) {
+	_, key, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceConfig{IssuerKey: key, Audience: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := svc.Submit(ProposalInput{TaskSummary: "test", Grants: labpolicy.Grants([]string{"192.0.2.2"}, []int{80}, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ProposedScope.Grants[0].Constraints["extra"] = policy.Constraint{Primitive: "future", Values: []string{"value"}}
+	p.Digest, err = p.ProposedScope.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Diff = RenderCard(policy.ScopeV2{}, p.ProposedScope, svc.profiles)
+	svc.proposals[p.ID] = p
+	if p.Diff.Mode != "invalid" {
+		t.Fatal(p.Diff)
+	}
+	if _, err := svc.Decide(p.ID, DecisionInput{Approve: true, Digest: p.Digest}); !errors.Is(err, ErrScopeTampered) || len(svc.readyGrants) != 0 {
+		t.Fatal(err)
 	}
 }

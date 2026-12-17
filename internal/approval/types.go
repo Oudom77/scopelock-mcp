@@ -48,13 +48,14 @@ const (
 // Ceiling defines the administrator's hard upper bound on what any dynamic
 // approval may grant (typically loaded from configs/root-policy.json).
 type Ceiling struct {
-	Audience           string        `json:"audience"`
-	Networks           []string      `json:"networks"`
-	Ports              []int         `json:"ports"`
-	Artifacts          []string      `json:"artifacts"`
-	MaxTTL             time.Duration `json:"-"`
-	MaxTTLString       string        `json:"ttl,omitempty"`
-	MaxDelegationDepth *int          `json:"max_delegation_depth,omitempty"`
+	Grants             []policy.Grant `json:"grants,omitempty"`
+	Audience           string         `json:"audience"`
+	Networks           []string       `json:"networks"`
+	Ports              []int          `json:"ports"`
+	Artifacts          []string       `json:"artifacts"`
+	MaxTTL             time.Duration  `json:"-"`
+	MaxTTLString       string         `json:"ttl,omitempty"`
+	MaxDelegationDepth *int           `json:"max_delegation_depth,omitempty"`
 }
 
 // IntPtr returns a pointer to v (helper for Ceiling/Scope literals).

@@ -16,6 +16,7 @@ import (
 	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/firewall"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/registry"
 	"scopelock-mcp/internal/session"
 	"scopelock-mcp/internal/strictjson"
 )
@@ -23,7 +24,7 @@ import (
 type proposalKey struct{ caller, tool, args string }
 
 func keyFor(caller string, req policy.Request) proposalKey {
-	return proposalKey{caller, req.Tool.Tool, string(req.Args.CanonicalJSON)}
+	return proposalKey{caller, registry.PublicName(req.Tool), string(req.Args.CanonicalJSON)}
 }
 
 type proposalView struct {
@@ -171,6 +172,9 @@ func (s *server) startLocked(caller session.Session, tree *mission, req policy.R
 	}
 	if strings.TrimSpace(intent) == "" {
 		intent = summary
+		if len(intent) > approval.MaxSummaryLen {
+			intent = "Review the complete requested scope"
+		}
 	}
 	in := approval.ProposalInput{
 		SessionID: caller.ID, ContextID: tree.id, TaskSummary: intent, TTLSeconds: tree.ttlSeconds,

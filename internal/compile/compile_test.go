@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1041,7 +1042,7 @@ func TestUnverifiedProfileRefusedByCompile(t *testing.T) {
 	sc := policy.ScopeV2{
 		Version:  2,
 		Audience: testAudience,
-		Grants:   []policy.Grant{grantFor(t, &unverified, map[string]policy.Constraint{
+		Grants: []policy.Grant{grantFor(t, &unverified, map[string]policy.Constraint{
 			"target": {Primitive: "cidr", Values: []string{"192.168.56.10/32"}},
 			"ports":  {Primitive: "int_set", Values: []string{"80"}},
 		})},
@@ -1360,5 +1361,52 @@ func TestConcurrentLookupExtractAndCompile(t *testing.T) {
 	close(errCh)
 	for err := range errCh {
 		t.Fatalf("concurrent execution failed: %v", err)
+	}
+}
+
+func TestRegistryPrimitiveAttenuation(t *testing.T) {
+	pub, priv := testKeys(t)
+	for _, tc := range []struct{ name, allow, deny, outside string }{
+		{"hostname", "a.example.org", "b.example.org", "example.org"},
+		{"enum", "quick", "slow", "other"},
+		{"exact", "full string", "full string ", "FULL STRING"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := profile.ArgSpec{Bind: "constrained", Primitive: tc.name, Required: true}
+			if tc.name == "enum" {
+				spec.Enum = []string{tc.allow, tc.deny, tc.outside}
+			}
+			p, _ := profiletest.MustVerify(t, profile.Profile{ProfileVersion: 1, Tool: profile.ToolRef{Upstream: "test", Name: "action"}, Effect: "read", Arguments: map[string]profile.ArgSpec{"field": spec}, Card: profile.CardSpec{Verb: "Action", Fields: []string{"field"}}, Output: profile.OutputSpec{MaxBytes: 1024}}, json.RawMessage(`{"type":"object","properties":{"field":{"type":"string"}},"required":["field"]}`))
+			pm, err := policy.NewProfileMap(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scope := func(values ...string) policy.ScopeV2 {
+				return policy.ScopeV2{Version: 2, Audience: testAudience, NotAfter: fixedExp, Grants: []policy.Grant{grantFor(t, p, map[string]policy.Constraint{"field": {Primitive: tc.name, Values: values}})}}
+			}
+			parent := scope(tc.allow, tc.deny)
+			if tc.name == "hostname" {
+				parent = scope("*.example.org")
+			}
+			child := scope(tc.allow)
+			if !child.SubsetOf(parent) || parent.SubsetOf(child) {
+				t.Fatal("incorrect attenuation")
+			}
+			root := issueToken(t, priv, parent, pm)
+			narrow := attenuateToken(t, root, child, pm)
+			wide := attenuateToken(t, root, scope(tc.outside), pm)
+			args := func(v string) string { return fmt.Sprintf(`{"field":%q}`, v) }
+			if authorizeCall(t, pub, root, p, args(tc.deny)) != nil || authorizeCall(t, pub, narrow, p, args(tc.allow)) != nil || authorizeCall(t, pub, narrow, p, args(tc.deny)) == nil || authorizeCall(t, pub, wide, p, args(tc.outside)) == nil {
+				t.Fatal("attenuation failed", authorizeCall(t, pub, root, p, args(tc.deny)), authorizeCall(t, pub, narrow, p, args(tc.allow)), authorizeCall(t, pub, narrow, p, args(tc.deny)), authorizeCall(t, pub, wide, p, args(tc.outside)))
+			}
+			if tc.name == "enum" {
+				if _, err := p.Extract([]byte(args("not-declared"))); err == nil {
+					t.Fatal("undeclared argument")
+				}
+				if _, err := scope("not-declared").Normalize(pm); err == nil {
+					t.Fatal("undeclared grant")
+				}
+			}
+		})
 	}
 }

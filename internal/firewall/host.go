@@ -3,7 +3,6 @@ package firewall
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -21,38 +20,7 @@ func (g *Gateway) HostServices() (*broker.Broker, *approval.Client) {
 
 // ProtectedTools exposes only the fields covered by the reviewed fingerprint.
 func (g *Gateway) ProtectedTools(ctx context.Context) ([]*mcp.Tool, error) {
-	catalog, ok := g.cfg.Upstream.(interface {
-		ListTools(context.Context) ([]*mcp.Tool, error)
-	})
-	if !ok {
-		return nil, errors.New("upstream catalog unavailable")
-	}
-	tools, err := catalog.ListTools(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := []*mcp.Tool{}
-	counts := map[string]int{}
-	for _, tool := range tools {
-		if tool != nil {
-			counts[tool.Name]++
-		}
-	}
-	for _, tool := range tools {
-		if tool == nil || counts[tool.Name] != 1 {
-			continue
-		}
-		p, ok := g.cfg.Verifier.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: tool.Name})
-		if !ok {
-			continue
-		}
-		check := g.cfg.Pins.Check(tool.Name, tool)
-		if !check.OK() || check.Actual != p.Contract {
-			continue
-		}
-		out = append(out, &mcp.Tool{Name: tool.Name, Title: tool.Title, Description: tool.Description, InputSchema: tool.InputSchema, OutputSchema: tool.OutputSchema, Annotations: tool.Annotations})
-	}
-	return out, nil
+	return g.cfg.Registry.Tools(ctx)
 }
 
 // GrantSelector runs after strict validation. An empty grant ID stops the

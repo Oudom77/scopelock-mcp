@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,19 +22,7 @@ func authResult(t *testing.T, err error) outcome {
 	if err == nil {
 		return outcome{"allow", "authorized"}
 	}
-	switch auth.KindOf(err) {
-	case auth.KindExpired:
-		return outcome{"deny", "expired"}
-	case auth.KindInvalid:
-		return outcome{"deny", err.Error()}
-	case auth.KindScope:
-		if strings.Contains(err.Error(), "too many facts") {
-			return outcome{"deny", "fact limit"}
-		}
-		return outcome{"deny", "scope"}
-	}
-	t.Fatal(err)
-	return outcome{}
+	return outcome{"deny", auth.DenialReason(err)}
 }
 
 type authInput struct {
@@ -66,21 +53,7 @@ func runAuth(t *testing.T, raw json.RawMessage) outcome {
 	in.Scope.Audience = in.Audience
 	token, err := auth.Issue(key, in.Audience, in.Scope.ScopeV2, labpolicy.Profiles())
 	if err != nil {
-		// Match the frozen reason vocabulary to the actual v2 validation error.
-		for detail, reason := range map[string]string{
-			"at least one grant": "grants no operation", "empty constraint": "scan_tcp needs both networks and ports",
-			"int_set:": "port 0 is not a valid TCP port", "exceeds maximum 64": "at most 64 entries per list",
-			"max_delegation_depth must": "max_delegation_depth must be between 0 and 7", "invalid allowed_role": "invalid allowed role", "invalid context_id": "invalid context id",
-			"IPv4-mapped IPv6 prefix length": "IPv4-mapped IPv6 prefix length must be >= 96", "id_set:": "invalid artifact id",
-		} {
-			if strings.Contains(err.Error(), detail) {
-				return outcome{"deny", "scope: " + reason}
-			}
-		}
-		if strings.Contains(err.Error(), "/0 prefix is forbidden") {
-			return outcome{"deny", "scope"}
-		}
-		return outcome{"deny", err.Error()}
+		return outcome{"deny", labpolicy.IssueReason(err)}
 	}
 	now := epoch.Add(time.Duration(in.Seconds) * time.Second)
 	req := testcap.Request(in.Tool, map[string]any{"target": in.Target.Addr().String(), "ports": in.Ports}, now)

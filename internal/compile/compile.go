@@ -126,6 +126,10 @@ func Authority(scope policy.ScopeV2, audience string, profiles policy.ProfileLoo
 	if norm.Audience != audience {
 		return CompiledBlock{}, errors.New("compile: scope audience does not match signing audience")
 	}
+	return authority(norm)
+}
+
+func authority(norm policy.ScopeV2) (CompiledBlock, error) {
 	ops, err := norm.Operations()
 	if err != nil {
 		return CompiledBlock{}, err
@@ -166,6 +170,23 @@ func Attenuation(scope policy.ScopeV2, parentAudience string, profiles policy.Pr
 	if subtle.ConstantTimeCompare([]byte(norm.Audience), []byte(parentAudience)) != 1 {
 		return CompiledBlock{}, errors.New("compile: child scope audience does not match parent audience")
 	}
+	return attenuation(norm)
+}
+
+// Reconstruct never issues authority. Rebuild even obsolete alternatives
+// for exact comparison with the signed protobuf block.
+func Reconstruct(scope policy.ScopeV2, audience string, profiles policy.ProfileLookup, root bool) (CompiledBlock, error) {
+	norm, err := scope.NormalizeSignedBlock(profiles)
+	if err != nil || norm.Audience != audience {
+		return CompiledBlock{}, errors.New("invalid signed scope")
+	}
+	if root {
+		return authority(norm)
+	}
+	return attenuation(norm)
+}
+
+func attenuation(norm policy.ScopeV2) (CompiledBlock, error) {
 	checksSrc, params, err := compileScopeChecks(norm)
 	if err != nil {
 		return CompiledBlock{}, err

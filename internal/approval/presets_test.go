@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
 )
 
@@ -37,7 +38,7 @@ func assertPresetsValidForCeiling(t *testing.T, ceil *Ceiling, presets []Mission
 	if err != nil {
 		t.Fatalf("NewService failed: %v", err)
 	}
-	_, _, ceilMaxDepth, err := ceil.parsed()
+	_, _, ceilMaxDepth, err := ceil.parsed(labpolicy.Profiles())
 	if err != nil {
 		t.Fatalf("ceiling.parsed failed: %v", err)
 	}

@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"flag"
@@ -22,6 +23,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"scopelock-mcp/internal/registry"
 	"strings"
 	"syscall"
 	"time"
@@ -58,14 +60,15 @@ func main() {
 	operatorSecretFile := flag.String("operator-secret-file", env("SCOPELOCK_APPROVAL_SECRET_FILE", "secrets/approval.secret"), "out-of-band human operator approval secret")
 	hostUIFile := flag.String("host-ui-secret", "", "optional native approval UI bearer secret file")
 	openBrowser := flag.Bool("open-browser", false, "automatically open the one-time unlocked Mission Control dashboard in the browser")
+	root := flag.String("registry-root", ".", "directory containing signed registry and admin public key")
 	flag.Parse()
 
-	if err := run(*listen, *keyFile, *ceilingFile, *audience, *stateFile, *revFile, *auditLog, *execLog, *gatewaySecretFile, *operatorSecretFile, *hostUIFile, *openBrowser); err != nil {
+	if err := run(*listen, *root, *keyFile, *ceilingFile, *audience, *stateFile, *revFile, *auditLog, *execLog, *gatewaySecretFile, *operatorSecretFile, *hostUIFile, *openBrowser); err != nil {
 		log.Fatalf("scopelock-approval: %v", err)
 	}
 }
 
-func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile, hostUIFile string, openBrowser bool) error {
+func run(listen, root, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile, hostUIFile string, openBrowser bool) error {
 	priv, err := auth.LoadPrivateKey(keyFile)
 	if err != nil {
 		return fmt.Errorf("issuer private key: %w", err)
@@ -87,9 +90,17 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, e
 		}
 	}
 
+	m, err := registry.Load(root, priv.Public().(ed25519.PublicKey))
+	if err != nil {
+		return err
+	}
+	profiles, err := m.Profiles()
+	if err != nil {
+		return err
+	}
 	var ceil *approval.Ceiling
 	if strings.TrimSpace(ceilingFile) != "" {
-		ceil, err = approval.LoadCeiling(ceilingFile)
+		ceil, err = approval.LoadCeilingFor(ceilingFile, profiles)
 		if err != nil {
 			return fmt.Errorf("ceiling policy: %w", err)
 		}
@@ -113,7 +124,7 @@ func run(listen, keyFile, ceilingFile, audience, statePath, revPath, auditLog, e
 
 	baseURL := "http://" + listen
 	svc, err := approval.NewService(approval.ServiceConfig{
-		IssuerKey:  priv,
+		IssuerKey: priv, Profiles: profiles,
 		Audience:   audience,
 		Ceiling:    ceil,
 		StatePath:  statePath,
