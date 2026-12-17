@@ -101,6 +101,28 @@ For the normal launcher, update the maximum policy in `configs/root-policy.json`
 
 For static access, `scopelock-admin issue --policy configs/root-policy.json --out state/task.cap` signs the specified grants. The MCP management calls accept the same independent grants array. For a dynamic rehearsal request `demo__scan` with `{"target":"192.0.2.1","ports":[443],"flags":"-demo"}`. Changing the flags, host or port outside this ceiling must leave the echo log unchanged. Review, bind and enable `lookup` and `mode` separately. Their suggested primitives are `hostname` and `enum`. Leave `run_command` quarantined unless you have reviewed and confirmed `exact` for `command`. Add each permitted operation separately to the policy.
 
+## GitHub example
+
+Use a fresh workspace with the built binaries in `bin/`, the issuer keys from first setup and the bundled `configs/tools/github/` directory. The stdio fixture reads only in-memory files. Generate a disposable token locally and keep it out of the shell environment.
+
+```sh
+(umask 077 && set -C && openssl rand -hex 32 > secrets/github.secret)
+scopelock-admin upstream add github --stdio './bin/mock-github-server --log state/github-calls.jsonl' --credential github.secret
+scopelock-admin tools discover github
+scopelock-admin tools review github/get_file_contents
+# Compare the preview and pin with configs/tools/github/get_file_contents.json.
+scopelock-admin tools bind github/get_file_contents
+scopelock-admin tools enable github/get_file_contents
+scopelock-admin tools list
+scopelock-admin issue --policy configs/tools/github/policy.json --out state/task.cap
+```
+
+Discovery quarantines all four tools. Enable only the read. Leave both writes and `search_code` quarantined. The fixture's search pagination schema uses an unsupported `maximum` keyword. Repository-scoped search would also need a dedicated query qualifier validator.
+
+Try `github__get_file_contents` with `{"owner":"acme","repo":"site","path":"docs/README.md","ref":"refs/heads/main"}`. The `repo` composite lowercases owner and name. The `path_prefix` grant covers `docs` and its descendants, case-sensitively. The fixture defaults an omitted ref to `refs/heads/main`, but the reviewed profile **requires an explicit ref**. Missing refs and bare names are denied. The `git_ref` grant allows only that branch, `refs/tags/v1` and the full SHA in `policy.json`. A denial adds no line to `state/github-calls.jsonl`.
+
+`manifest.json` is a review snapshot including the upstream command and credential filename. Always generate the signed registry locally. Run `GOPROXY=off go test -count=1 ./tests/github` with cached dependencies to replay the example offline. For the integration branch, run `tests/github/config_only_test.sh generic` to check changed paths.
+
 ## Drift, retirement and trust
 
 A changed or missing definition disables just that tool. The gateway checks notifications and rechecks the live definition on the call session before dispatch. Runtime disablement is recorded under `state/disabled/` by profile digest and survives restoration of the previous definition. To re-review an enabled entry after a runtime disablement, first record the disable action in the signed registry. If discovery already recorded it as disabled, proceed to rediscovery.

@@ -1,0 +1,42 @@
+{
+  "profile_version": 1,
+  "tool": {
+    "upstream": "github",
+    "name": "get_file_contents"
+  },
+  "contract": "sha256:7e67f646a6be9d3e9e609cf9021cde183e082191d04dead3a5639eea411d9c72",
+  "effect": "read",
+  "arguments": {
+    "path": {
+      "bind": "constrained",
+      "primitive": "path_prefix",
+      "required": true
+    },
+    "ref": {
+      "bind": "constrained",
+      "primitive": "git_ref",
+      "required": true
+    }
+  },
+  "composites": {
+    "repo": {
+      "primitive": "repo",
+      "fields": [
+        "owner",
+        "repo"
+      ],
+      "required": true
+    }
+  },
+  "output": {
+    "max_bytes": 65536
+  },
+  "card": {
+    "verb": "Read repository file",
+    "fields": [
+      "repo",
+      "path",
+      "ref"
+    ]
+  }
+}

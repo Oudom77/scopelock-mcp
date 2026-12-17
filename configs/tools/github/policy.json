@@ -1,0 +1,18 @@
+{
+  "audience": "scopelock-lab-gateway",
+  "ttl": "30m",
+  "grants": [{
+    "tool": {"upstream": "github", "tool": "get_file_contents"},
+    "profile": "sha256:cabe83725ea0c1aa628d70451e7907f02e033c394a61acc6f773924b97142409",
+    "contract": "sha256:7e67f646a6be9d3e9e609cf9021cde183e082191d04dead3a5639eea411d9c72",
+    "constraints": {
+      "repo": {"primitive": "repo", "values": ["acme/site"]},
+      "path": {"primitive": "path_prefix", "values": ["docs"]},
+      "ref": {"primitive": "git_ref", "values": [
+        "abcdef0123456789abcdef0123456789abcdef01",
+        "refs/heads/main",
+        "refs/tags/v1"
+      ]}
+    }
+  }]
+}

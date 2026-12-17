@@ -1,0 +1,231 @@
+{
+  "version": 5,
+  "upstreams": {
+    "github": {
+      "command": [
+        "./bin/mock-github-server",
+        "--log",
+        "state/github-calls.jsonl"
+      ],
+      "url": "",
+      "credential_file": "github.secret"
+    }
+  },
+  "tools": {
+    "github/create_or_update_file": {
+      "state": "quarantined",
+      "definition": {
+        "description": "Create or update a repository file",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "owner": {
+              "description": "Repository owner",
+              "type": "string"
+            },
+            "path": {
+              "description": "Path to the file or directory",
+              "type": "string"
+            },
+            "repo": {
+              "description": "Repository name",
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "repo",
+            "path",
+            "branch",
+            "message",
+            "content"
+          ],
+          "type": "object"
+        },
+        "name": "create_or_update_file"
+      },
+      "policy_version": 0
+    },
+    "github/get_file_contents": {
+      "previewed": true,
+      "state": "enabled",
+      "definition": {
+        "annotations": {
+          "idempotentHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Get the contents of a file or directory in a GitHub repository",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "description": "Repository owner",
+              "type": "string"
+            },
+            "path": {
+              "description": "Path to the file or directory",
+              "type": "string"
+            },
+            "ref": {
+              "description": "Git ref or commit SHA. Defaults to the repository's default branch.",
+              "type": "string"
+            },
+            "repo": {
+              "description": "Repository name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "repo",
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "get_file_contents"
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "github",
+          "name": "get_file_contents"
+        },
+        "contract": "sha256:7e67f646a6be9d3e9e609cf9021cde183e082191d04dead3a5639eea411d9c72",
+        "effect": "read",
+        "arguments": {
+          "path": {
+            "bind": "constrained",
+            "primitive": "path_prefix",
+            "required": true
+          },
+          "ref": {
+            "bind": "constrained",
+            "primitive": "git_ref",
+            "required": true
+          }
+        },
+        "composites": {
+          "repo": {
+            "primitive": "repo",
+            "fields": [
+              "owner",
+              "repo"
+            ],
+            "required": true
+          }
+        },
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Read repository file",
+          "fields": [
+            "repo",
+            "path",
+            "ref"
+          ]
+        }
+      },
+      "policy_version": 1
+    },
+    "github/push_files": {
+      "state": "quarantined",
+      "definition": {
+        "description": "Push multiple files in one commit",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "Path to the file or directory",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "message": {
+              "type": "string"
+            },
+            "owner": {
+              "description": "Repository owner",
+              "type": "string"
+            },
+            "repo": {
+              "description": "Repository name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "repo",
+            "branch",
+            "message",
+            "files"
+          ],
+          "type": "object"
+        },
+        "name": "push_files"
+      },
+      "policy_version": 0
+    },
+    "github/search_code": {
+      "state": "quarantined",
+      "definition": {
+        "annotations": {
+          "idempotentHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Search code across GitHub repositories",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "page": {
+              "type": "integer"
+            },
+            "perPage": {
+              "maximum": 100,
+              "type": "integer"
+            },
+            "query": {
+              "description": "Search query including qualifiers",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "search_code"
+      },
+      "policy_version": 0
+    }
+  }
+}
