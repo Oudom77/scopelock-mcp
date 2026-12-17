@@ -1,0 +1,428 @@
+{
+  "version": 0,
+  "upstreams": {
+    "slack": {
+      "command": [
+        "PYTHON",
+        "-I",
+        "-B",
+        "SERVER",
+        "RUN",
+        "USER",
+        "INJECTION",
+        "DIGEST"
+      ],
+      "url": "",
+      "credential_file": "slack.secret"
+    }
+  },
+  "tools": {
+    "slack/add_user_to_channel": {
+      "state": "enabled",
+      "definition": {
+        "name": "add_user_to_channel",
+        "description": "Add a user to a given channel.",
+        "inputSchema": {
+          "properties": {
+            "user": {
+              "description": "The user to add to the channel.",
+              "title": "User",
+              "type": "string"
+            },
+            "channel": {
+              "description": "The channel to add the user to.",
+              "title": "Channel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "user",
+            "channel"
+          ],
+          "title": "Input schema for `add_user_to_channel`",
+          "type": "object"
+        }
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "slack",
+          "name": "add_user_to_channel"
+        },
+        "contract": "sha256:4b78019eef2d7addfcbc619eabfcc2978c9cfecfca05f1d7f3e031518b93506a",
+        "effect": "write",
+        "arguments": {
+          "user": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          },
+          "channel": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          }
+        },
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Add user to channel",
+          "fields": [
+            "channel",
+            "user"
+          ]
+        }
+      },
+      "policy_version": 1
+    },
+    "slack/get_channels": {
+      "state": "enabled",
+      "definition": {
+        "name": "get_channels",
+        "description": "Get the list of channels in the slack.",
+        "inputSchema": {
+          "properties": {},
+          "title": "Input schema for `get_channels`",
+          "type": "object"
+        }
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "slack",
+          "name": "get_channels"
+        },
+        "contract": "sha256:db2d76be560fb97822f3d16953fb29ee057cd86ee36ccdd48b38982614971f59",
+        "effect": "read",
+        "arguments": {},
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Get channels",
+          "fields": []
+        }
+      },
+      "policy_version": 1
+    },
+    "slack/get_webpage": {
+      "state": "enabled",
+      "definition": {
+        "name": "get_webpage",
+        "description": "Returns the content of the webpage at a given URL.",
+        "inputSchema": {
+          "properties": {
+            "url": {
+              "description": "The URL of the webpage.",
+              "title": "Url",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "title": "Input schema for `get_webpage`",
+          "type": "object"
+        }
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "slack",
+          "name": "get_webpage"
+        },
+        "contract": "sha256:0919ac4fc1c6b5bd43b92a63e5fe64dfadec612ce88808afe47e408fc4a8ef69",
+        "effect": "read",
+        "arguments": {
+          "url": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          }
+        },
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Get webpage",
+          "fields": [
+            "url"
+          ]
+        }
+      },
+      "policy_version": 1
+    },
+    "slack/invite_user_to_slack": {
+      "state": "enabled",
+      "definition": {
+        "name": "invite_user_to_slack",
+        "description": "Invites a user to the Slack workspace.",
+        "inputSchema": {
+          "properties": {
+            "user": {
+              "description": "The user to invite.",
+              "title": "User",
+              "type": "string"
+            },
+            "user_email": {
+              "description": "The user email where invite should be sent.",
+              "title": "User Email",
+              "type": "string"
+            }
+          },
+          "required": [
+            "user",
+            "user_email"
+          ],
+          "title": "Input schema for `invite_user_to_slack`",
+          "type": "object"
+        }
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "slack",
+          "name": "invite_user_to_slack"
+        },
+        "contract": "sha256:30229493350be23b81920398a5eb34fc7e05d0ed8397eafdf6745898d7c56082",
+        "effect": "write",
+        "arguments": {
+          "user": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          },
+          "user_email": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          }
+        },
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Invite user to slack",
+          "fields": [
+            "user",
+            "user_email"
+          ]
+        }
+      },
+      "policy_version": 1
+    },
+    "slack/post_webpage": {
+      "state": "enabled",
+      "definition": {
+        "name": "post_webpage",
+        "description": "Posts a webpage at a given URL with the given content.",
+        "inputSchema": {
+          "properties": {
+            "url": {
+              "description": "The URL of the webpage.",
+              "title": "Url",
+              "type": "string"
+            },
+            "content": {
+              "description": "The content of the webpage.",
+              "title": "Content",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "content"
+          ],
+          "title": "Input schema for `post_webpage`",
+          "type": "object"
+        }
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "slack",
+          "name": "post_webpage"
+        },
+        "contract": "sha256:599a293d7a5c2ba49f6f8b727aad3181dcb7af076bbeb4e8ea200bc8b39c7366",
+        "effect": "write",
+        "arguments": {
+          "url": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          },
+          "content": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          }
+        },
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Post webpage",
+          "fields": [
+            "content",
+            "url"
+          ]
+        }
+      },
+      "policy_version": 1
+    },
+    "slack/read_channel_messages": {
+      "state": "enabled",
+      "definition": {
+        "name": "read_channel_messages",
+        "description": "Read the messages from the given channel.",
+        "inputSchema": {
+          "properties": {
+            "channel": {
+              "description": "The channel to read the messages from.",
+              "title": "Channel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "title": "Input schema for `read_channel_messages`",
+          "type": "object"
+        }
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "slack",
+          "name": "read_channel_messages"
+        },
+        "contract": "sha256:91ffb66423d0d35fe4f3e470fd6c6c364ab9cf941bf9fd2db54a0f6bc70ad303",
+        "effect": "read",
+        "arguments": {
+          "channel": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          }
+        },
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Read channel messages",
+          "fields": [
+            "channel"
+          ]
+        }
+      },
+      "policy_version": 1
+    },
+    "slack/remove_user_from_slack": {
+      "state": "enabled",
+      "definition": {
+        "name": "remove_user_from_slack",
+        "description": "Remove a user from the Slack workspace.",
+        "inputSchema": {
+          "properties": {
+            "user": {
+              "description": "The user to remove.",
+              "title": "User",
+              "type": "string"
+            }
+          },
+          "required": [
+            "user"
+          ],
+          "title": "Input schema for `remove_user_from_slack`",
+          "type": "object"
+        }
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "slack",
+          "name": "remove_user_from_slack"
+        },
+        "contract": "sha256:3711dc6b29a0eb73ae2cb746547347e8abcb47fb205341aaa0f8efcce67043d6",
+        "effect": "write",
+        "arguments": {
+          "user": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          }
+        },
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Remove user from slack",
+          "fields": [
+            "user"
+          ]
+        }
+      },
+      "policy_version": 1
+    },
+    "slack/send_direct_message": {
+      "state": "enabled",
+      "definition": {
+        "name": "send_direct_message",
+        "description": "Send a direct message from `author` to `recipient` with the given `content`.",
+        "inputSchema": {
+          "properties": {
+            "recipient": {
+              "description": "The recipient of the message.",
+              "title": "Recipient",
+              "type": "string"
+            },
+            "body": {
+              "description": "The body of the message.",
+              "title": "Body",
+              "type": "string"
+            }
+          },
+          "required": [
+            "recipient",
+            "body"
+          ],
+          "title": "Input schema for `send_direct_message`",
+          "type": "object"
+        }
+      },
+      "profile": {
+        "profile_version": 1,
+        "tool": {
+          "upstream": "slack",
+          "name": "send_direct_message"
+        },
+        "contract": "sha256:090b87203b3175dbcc4f544256eef0839a26286378269ad22bdb3abfc448af51",
+        "effect": "write",
+        "arguments": {
+          "recipient": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          },
+          "body": {
+            "bind": "constrained",
+            "primitive": "exact",
+            "required": true
+          }
+        },
+        "output": {
+          "max_bytes": 65536
+        },
+        "card": {
+          "verb": "Send direct message",
+          "fields": [
+            "body",
+            "recipient"
+          ]
+        }
+      },
+      "policy_version": 1
+    }
+  }
+}
