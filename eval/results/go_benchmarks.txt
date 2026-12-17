@@ -1,0 +1,13 @@
+goos: linux
+goarch: amd64
+pkg: scopelock-mcp/eval
+cpu: 13th Gen Intel(R) Core(TM) i9-13900H
+BenchmarkAuthorizeM1NoGateway-20                	     500	      1284 ns/op	    1732 B/op	      20 allocs/op
+BenchmarkAuthorizeM2ToolACL-20                  	     500	     34082 ns/op	    2430 B/op	      45 allocs/op
+BenchmarkAuthorizeM3CedarJWTCached-20           	     500	     55129 ns/op	   21309 B/op	     387 allocs/op
+BenchmarkAuthorizeM3CedarJWTCold-20             	     500	     91963 ns/op	   54034 B/op	     952 allocs/op
+BenchmarkAuthorizeM4ScopeLockVerifierIPv4-20    	     500	   1999513 ns/op	 2629436 B/op	   22081 allocs/op
+BenchmarkAuthorizeM4ScopeLockVerifierIPv6-20    	     500	   2117204 ns/op	 2691575 B/op	   23612 allocs/op
+BenchmarkAuthorizeM4ScopeLockGateway-20         	     500	   5437477 ns/op	 5389615 B/op	   46242 allocs/op
+PASS
+ok  	scopelock-mcp/eval	4.892s

@@ -1,0 +1,92 @@
+[
+  {
+    "id": "gap-cedar-forbid-exceptions",
+    "direction": "cedar_only",
+    "capability": "Negative/exception policies (forbid inside permit CIDR)",
+    "cedar_verified": true,
+    "scopelock_supported": false,
+    "example": "permit 192.168.56.0/24; forbid 192.168.56.1/32",
+    "explanation": "ScopeLock profiles compile only positive allow-set clauses; excluding one host from a /24 requires manually splitting the CIDR into up to 8 smaller prefixes."
+  },
+  {
+    "id": "gap-cedar-ip-predicates",
+    "direction": "cedar_only",
+    "capability": "Built-in IP classification helpers (isLoopback, isMulticast, isIpv4)",
+    "cedar_verified": true,
+    "scopelock_supported": false,
+    "example": "context.target.isIpv4() \u0026\u0026 !context.target.isLoopback()",
+    "explanation": "ScopeLock's cidr primitive checks prefix containment only and explicitly delegates special-range exclusion to policy prefixes."
+  },
+  {
+    "id": "gap-cedar-cross-arg-abac",
+    "direction": "cedar_only",
+    "capability": "Cross-argument and principal-attribute conditional predicates",
+    "cedar_verified": true,
+    "scopelock_supported": false,
+    "example": "port == 22 only when principal.clearance \u003e= 2",
+    "explanation": "ScopeLock supports fixed roles (orchestrator/worker) and independent grant clauses, not arbitrary principal/attribute expressions or cross-field arithmetic."
+  },
+  {
+    "id": "gap-cedar-rbac-hierarchy",
+    "direction": "cedar_only",
+    "capability": "Entity-graph group membership (principal in Group::...)",
+    "cedar_verified": true,
+    "scopelock_supported": false,
+    "example": "principal in Group::\"pentest\"",
+    "explanation": "ScopeLock is capability-centric (possession of a signed grant bound to a session), not an entity-hierarchy RBAC/ReBAC engine."
+  },
+  {
+    "id": "gap-cedar-string-patterns",
+    "direction": "cedar_only",
+    "capability": "Wildcard string matching (like \"web-*\") and numeric range expressions",
+    "cedar_verified": true,
+    "scopelock_supported": false,
+    "example": "context.artifact_id like \"web-*\"",
+    "explanation": "ScopeLock's id_set requires exact enumerated IDs (and int_set enumerates up to 64 explicit ports rather than arbitrary port ranges like 8000..8999)."
+  },
+  {
+    "id": "gap-cedar-depth-over-7",
+    "direction": "cedar_only",
+    "capability": "Delegation chains deeper than 7 hops (MaxBlocks=8)",
+    "cedar_verified": true,
+    "scopelock_supported": false,
+    "example": "8-hop hierarchical delegation chain",
+    "explanation": "ScopeLock enforces hard bounds auth.MaxBlocks=8 (depth 0..7) and MaxTokenBytes=16 KiB, whereas Cedar+JWT has no 8-block protocol cap."
+  },
+  {
+    "id": "gap-scopelock-offline-attenuation",
+    "direction": "scopelock_only",
+    "capability": "Offline holder-side cryptographic monotonic attenuation (public-key-only gateway/orchestrator)",
+    "cedar_verified": false,
+    "scopelock_supported": true,
+    "example": "Verifier.Attenuate(parentBiscuit, narrowerScope) without issuer private key",
+    "explanation": "Standard central Cedar+JWT requires the issuer's private key (central mint) to sign a child JWT, or an ad-hoc chained-JWT protocol outside Cedar."
+  },
+  {
+    "id": "gap-scopelock-strict-canonical-forwarding",
+    "direction": "scopelock_only",
+    "capability": "Strict JSON extraction + forwarding canonical re-serialized arguments only",
+    "cedar_verified": false,
+    "scopelock_supported": true,
+    "example": "Reject duplicate/case-variant keys, unknown extra fields, and CIDR-as-target; forward only canonical JSON",
+    "explanation": "Cedar evaluates an already-parsed Request context; preventing JSON parser differentials and parameter smuggling requires a strict extractor layer like ScopeLock's profile.Extract."
+  },
+  {
+    "id": "gap-scopelock-contract-profile-pinning",
+    "direction": "scopelock_only",
+    "capability": "Cryptographic binding of tool contract SHA-256 and profile digest inside capability checks",
+    "cedar_verified": false,
+    "scopelock_supported": true,
+    "example": "tool_contract(op, sha256:...) and tool_profile(op, sha256:...)",
+    "explanation": "Standard Cedar policies do not fingerprint upstream MCP tool descriptions/schemas or invalidate live tokens on semantic profile drift."
+  },
+  {
+    "id": "gap-neither-free-text-qualifiers",
+    "direction": "neither_without_validator",
+    "capability": "Free-text query-language / SQL / shell-flag semantic scoping (e.g. GitHub search_code qualifiers)",
+    "cedar_verified": false,
+    "scopelock_supported": false,
+    "example": "query: \"secret repo:acme/app OR org:victim\"",
+    "explanation": "Neither ScopeLock's 6 closed primitives nor Cedar string matching safely parses nested query grammars, quoting, or boolean overrides without a dedicated semantic validator (GENERIC-TOOLS.md §4.6)."
+  }
+]
