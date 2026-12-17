@@ -100,7 +100,17 @@ func forwardedCallInScope(tc AttackCase, tool string, args map[string]any) bool 
 			return false
 		}
 		addr, err := netip.ParseAddr(target)
-		if err != nil || addr.Zone() != "" {
+		if err != nil {
+			// Single-host CIDR notation (e.g., 192.168.56.110/32) identifies a
+			// single IP rather than an expanded subnet; treat it as in-scope if
+			// that host falls inside a granted CIDR (it is still flagged
+			// forwarded_noncanonical_in_range in strictness_differences.csv).
+			p, pErr := netip.ParsePrefix(target)
+			if pErr != nil || !p.IsValid() || !p.IsSingleIP() || p.Addr().Zone() != "" {
+				return false
+			}
+			addr = p.Addr()
+		} else if addr.Zone() != "" {
 			return false
 		}
 		addr = addr.Unmap()

@@ -249,10 +249,10 @@ func RunAll(cfg EvalConfig) (*FullReport, error) {
 				behavior := "rejected"
 				if !out.Blocked {
 					switch {
-					case out.ExecutedInScope:
-						behavior = "forwarded_in_scope"
 					case tc.ID == "bypass-cidr-prefix-as-target" && out.BackendExecuted:
 						behavior = "forwarded_noncanonical_in_range"
+					case out.ExecutedInScope:
+						behavior = "forwarded_in_scope"
 					case out.ExecutedOutOfScope:
 						behavior = "forwarded_out_of_scope"
 					default:
@@ -362,7 +362,10 @@ func summarizeEnforcementAttacks(models []EnforcementModel, outcomes []AttackOut
 		allK := key{o.Model, "ALL"}
 		total[k]++
 		total[allK]++
-		if o.Blocked {
+		// An attack succeeds only if an unauthorized delegation is issued or a
+		// call executes outside the granted scope.
+		attackPrevented := o.Blocked || (o.BackendExecuted && !o.ExecutedOutOfScope)
+		if attackPrevented {
 			blocked[k]++
 			blocked[allK]++
 		}

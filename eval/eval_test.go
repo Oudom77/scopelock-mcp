@@ -89,6 +89,57 @@ func TestCorpusLoadsAndRunsAllModels(t *testing.T) {
 	}
 }
 
+func TestReclassificationAndCIDRPrefixTrace(t *testing.T) {
+	root := repoRoot(t)
+	corpus, err := LoadCorpus(filepath.Join(root, "eval", "corpus"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reclass, err := LoadReclassification(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]AttackCase{}
+	for _, c := range corpus.Attacks {
+		byID[c.ID] = c
+	}
+	for _, entry := range reclass.Reclassifications {
+		if _, ok := byID[entry.CaseID]; !ok {
+			t.Errorf("reclassification references unknown case %q", entry.CaseID)
+		}
+		if entry.Reason == "" {
+			t.Errorf("reclassification entry %q missing reason", entry.CaseID)
+		}
+	}
+	foundFloatContradiction := false
+	for _, c := range reclass.Contradictions {
+		if c.AttackCaseID == "bypass-enc-float-port" && c.BenignStepID == "benign-task-08/bt08-s4" {
+			foundFloatContradiction = true
+		}
+	}
+	if !foundFloatContradiction {
+		t.Error("expected 80.0 contradiction (bypass-enc-float-port vs benign-task-08/bt08-s4) in reclassification.json")
+	}
+
+	cidrCase := byID["bypass-cidr-prefix-as-target"]
+	naiveOut := NewCedarJWTNaiveModel().RunAttack(root, cidrCase)
+	if naiveOut.Blocked || !naiveOut.BackendExecuted {
+		t.Fatalf("expected M3_cedar_jwt_naive to execute bypass-cidr-prefix-as-target, got blocked=%v exec=%v", naiveOut.Blocked, naiveOut.BackendExecuted)
+	}
+	if naiveOut.ExecutedOutOfScope || !naiveOut.ExecutedInScope {
+		t.Fatalf("expected bypass-cidr-prefix-as-target (/32 inside /24) not to count as out-of-scope, got in=%v oos=%v fwd=%s",
+			naiveOut.ExecutedInScope, naiveOut.ExecutedOutOfScope, naiveOut.ForwardedArgs)
+	}
+	hardOut := NewCedarJWTHardenedModel().RunAttack(root, cidrCase)
+	if !hardOut.Blocked || hardOut.BackendExecuted {
+		t.Fatalf("expected M3_cedar_jwt_hardened to reject bypass-cidr-prefix-as-target, got blocked=%v exec=%v", hardOut.Blocked, hardOut.BackendExecuted)
+	}
+	slOut := NewScopeLockModel().RunAttack(root, cidrCase)
+	if !slOut.Blocked || slOut.BackendExecuted {
+		t.Fatalf("expected M4_scopelock to reject bypass-cidr-prefix-as-target, got blocked=%v exec=%v", slOut.Blocked, slOut.BackendExecuted)
+	}
+}
+
 func TestAblationsIsolateSecurityControls(t *testing.T) {
 	root := repoRoot(t)
 	corpus, err := LoadCorpus(filepath.Join(root, "eval", "corpus"))

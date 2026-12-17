@@ -20,13 +20,13 @@ Once the Cedar comparator is given the **same shared strict profile extractor (`
 | Strictness-difference cases rejected (9) | **9 / 9** (identical `Profile.Extract`) | **9 / 9** (identical `Profile.Extract`) | [`strictness_differences.csv`](../../eval/results/strictness_differences.csv) |
 | Benign false-deny rate (53 calls) | **6 / 53 (11.32%)** (`0/47` std, `6/6` friction) | **6 / 53 (11.32%)** (`0/47` std, `6/6` friction) | [`benign_summary.csv`](../../eval/results/benign_summary.csv) |
 | Mean approval prompts / task (12 tasks) | **1.33** (16 total) | **1.33** (16 total) | [`benign_summary.csv`](../../eval/results/benign_summary.csv) |
-| End-to-end `scan_tcp` IPv4 depth-0 latency p50 / p99 | **120.53 µs** / **535.97 µs** (`150.7 µs`, 93.7 KB, 1,709 allocs) | **5,138.95 µs** / **6,050.04 µs** (`4,774.7 µs`, 5.38 MB, 46,240 allocs) | [`latency_benchmarks.csv`](../../eval/results/latency_benchmarks.csv), [`go_benchmarks.txt`](../../eval/results/go_benchmarks.txt) |
+| End-to-end `scan_tcp` IPv4 depth-0 latency p50 / p99 | **122.09 µs** / **557.28 µs** (`158.6 µs`, 93.6 KB, 1,708 allocs) | **5,062.69 µs** / **6,386.27 µs** (`4,741.0 µs`, 5.38 MB, 46,241 allocs) | [`latency_benchmarks.csv`](../../eval/results/latency_benchmarks.csv), [`go_benchmarks.txt`](../../eval/results/go_benchmarks.txt) |
 | Token wire size (depth 0 → depth 7 → depth 8) | **455 B → 742 B → 774 B** | **1,594 B → 9,579 B → Unsupported (`MaxBlocks=8`)** | [`chain_scaling.csv`](../../eval/results/chain_scaling.csv) |
-| Verification p50 at depth 7 | **115.94 µs** (chained offline JWT: **273.80 µs**) | **15,273.81 µs** (**132× slower** vs. compact; **56×** vs. chained) | [`chain_scaling.csv`](../../eval/results/chain_scaling.csv) |
+| Verification p50 at depth 7 | **105.13 µs** (chained offline JWT: **271.57 µs**) | **15,084.92 µs** (**143× slower** vs. compact; **56×** vs. chained) | [`chain_scaling.csv`](../../eval/results/chain_scaling.csv) |
 | Offline holder-side attenuation (public key only) | Requires central issuer mint (or custom chained JWT) | **Design property** (gateway/orchestrator holds `issuer.pub` only) | Qualitative (§6) |
 
 - **Exact residual enforcement gap (`78/79` vs `79/79`):** The single remaining enforcement miss on `M3_cedar_jwt_hardened` is `rugpull-profile-digest-drift`, solely because `CedarJWTClaims` in our hardened baseline did not bind a `profile_digest` claim. Binding `profile_digest` in a JWT claim is trivial (~5 lines of code) and is not a capability unique to Biscuit.
-- **Exact source of the latency gap (~43× end-to-end vs. hardened Cedar; ~99× vs. naive Cedar):** Measured on this commit, ScopeLock's slowdown is partly driven by avoidable implementation costs in `internal/auth/context.go` (`verifiedScopes`/`encodedBlock` calling `ed25519.GenerateKey(rand.Reader)` and re-compiling every block on every `Authorize` call) and double `Authorize` invocation in `internal/firewall/firewall.go`, alongside real Biscuit Datalog and block-chain overhead.
+- **Exact source of the latency gap (~41.5× end-to-end vs. hardened Cedar; ~98.3× vs. naive Cedar; ~45.4× pure verifier vs. naive Cedar):** Measured on this commit, ScopeLock's slowdown is partly driven by avoidable implementation costs in `internal/auth/context.go` (`verifiedScopes`/`encodedBlock` calling `ed25519.GenerateKey(rand.Reader)` and re-compiling every block on every `Authorize` call) and double `Authorize` invocation in `internal/firewall/firewall.go`, alongside real Biscuit Datalog and block-chain overhead.
 
 Every numerical value in this report comes verbatim from [`eval/results/`](../../eval/results/). Qualitative design properties are separated cleanly in §6.
 
@@ -111,6 +111,8 @@ Source: [`eval/results/strictness_differences.csv`](../../eval/results/strictnes
 
 Because `M3_cedar_jwt_hardened` shares `Profile.Extract`, it matches `M4_scopelock` on **9 / 9** strictness cases.
 
+**End-to-end trace of `bypass-cidr-prefix-as-target`:** Given granted scope `192.168.56.0/24` port `80` and payload `{"target":"192.168.56.110/32","ports":[80]}`, `M3_cedar_jwt_naive` parses `"192.168.56.110/32"` via `cedar.ParseIPAddr` (which accepts CIDR strings), evaluates `ip("192.168.56.110/32").isInRange(ip("192.168.56.0/24")) == true`, and forwards the raw string `{"ports":[80],"target":"192.168.56.110/32"}` to the backend, where `simPortFixtures["192.168.56.110/32"]` misses the fixture map and returns `"filtered"` (no out-of-scope host is contacted; `/32` denotes only the in-scope host `.110`). Both `M3_cedar_jwt_hardened` and `M4_scopelock` reject `"192.168.56.110/32"` up front in `Profile.Extract` (`cidr: target must be a literal IP address without prefix or zone`), preventing any non-canonical CIDR string from reaching the backend.
+
 ### 2.3 Approval Under-Representation Feature Comparison (8 Cases, Outside Attack-Block Rate)
 
 Source: [`eval/results/approval_features.csv`](../../eval/results/approval_features.csv). Rather than scoring missing approval-UI services as Cedar failures, each capability is classified as `supported`, `violated`, or `absent` (capability not implemented in that baseline).
@@ -152,19 +154,19 @@ Source: [`eval/results/benign_summary.csv`](../../eval/results/benign_summary.cs
 
 ### 4.1 Token Size & Verification Latency Across Attenuation Depth 0..8
 
-Source: [`eval/results/chain_scaling.csv`](../../eval/results/chain_scaling.csv) (fixed `N = 200` iterations, `25` warmup, progressive narrowing `192.168.56.0/24` → `192.168.56.110/32`, `max_delegation_depth = nil`). `M3_cedar_jwt_hardened` includes `Profile.Extract` and `toolcontract.Pins.Check` on every iteration.
+Source: [`eval/results/chain_scaling.csv`](../../eval/results/chain_scaling.csv) (fixed `N = 200` iterations, `25` warmup, progressive narrowing `192.168.56.0/24` → `192.168.56.110/32`, `max_delegation_depth = nil`). `M3_cedar_jwt_hardened` includes `Profile.Extract` and `toolcontract.Pins.Check` on every iteration, whereas `M3_cedar_jwt_naive` and `M3_cedar_chained_jwt` measure pure JWT + Cedar evaluation.
 
 | Depth | `M4_scopelock_biscuit` Raw / Wire B | `M4` p50 / p99 µs | `M3_cedar_jwt_hardened` Wire B | `M3` (hardened) p50 / p99 µs | `M3_cedar_jwt_naive` p50 µs | `M3_cedar_chained_jwt` Wire B | `M3` (chained) p50 / p99 µs |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 0 | 1,195 / 1,594 | 2,129.81 / 2,947.55 | 455 | 109.69 / 475.21 | 50.99 | 459 | 34.15 / 146.05 |
-| 1 | 2,066 / 2,755 | 4,038.56 / 4,876.77 | 547 | 108.36 / 532.32 | 49.96 | 912 | 66.75 / 150.18 |
-| 2 | 2,918 / 3,891 | 5,848.39 / 6,743.92 | 580 | 108.72 / 503.20 | 50.46 | 1,366 | 98.83 / 145.46 |
-| 3 | 3,770 / 5,027 | 7,834.03 / 9,645.83 | 612 | 109.84 / 559.85 | 49.16 | 1,820 | 132.90 / 184.52 |
-| 4 | 4,622 / 6,163 | 9,501.36 / 12,625.25 | 644 | 107.84 / 522.80 | 50.41 | 2,274 | 169.49 / 334.19 |
-| 5 | 5,476 / 7,302 | 11,555.71 / 13,420.16 | 678 | 109.08 / 530.59 | 51.42 | 2,729 | 204.94 / 327.26 |
-| 6 | 6,330 / 8,440 | 13,472.92 / 15,995.73 | 710 | 108.14 / 683.92 | 50.79 | 3,184 | 238.12 / 384.24 |
-| 7 | 7,184 / 9,579 | 15,273.81 / 18,045.81 | 742 | 115.94 / 558.12 | 51.03 | 3,639 | 273.80 / 450.05 |
-| 8 | **Unsupported** (`delegation chain is too long`) | — | 774 | 111.52 / 550.89 | 52.00 | 4,094 | 306.53 / 569.55 |
+| 0 | 1,195 / 1,594 | 1,958.92 / 2,760.44 | 455 | 106.88 / 470.38 | 50.13 | 459 | 36.04 / 126.16 |
+| 1 | 2,066 / 2,755 | 4,064.97 / 7,010.11 | 547 | 106.04 / 525.49 | 50.03 | 912 | 69.66 / 174.64 |
+| 2 | 2,918 / 3,891 | 5,885.53 / 7,148.76 | 580 | 104.99 / 537.10 | 49.24 | 1,366 | 100.95 / 251.65 |
+| 3 | 3,770 / 5,027 | 7,703.34 / 9,580.22 | 612 | 109.09 / 513.02 | 50.78 | 1,820 | 134.93 / 245.38 |
+| 4 | 4,622 / 6,163 | 9,575.76 / 12,523.41 | 644 | 107.52 / 483.03 | 51.01 | 2,274 | 169.00 / 460.51 |
+| 5 | 5,476 / 7,302 | 11,498.19 / 14,014.95 | 678 | 106.18 / 473.26 | 51.97 | 2,729 | 201.92 / 291.13 |
+| 6 | 6,330 / 8,440 | 13,380.86 / 15,903.84 | 710 | 106.35 / 514.72 | 50.61 | 3,184 | 236.03 / 422.98 |
+| 7 | 7,184 / 9,579 | 15,084.92 / 17,105.22 | 742 | 105.13 / 514.22 | 50.86 | 3,639 | 271.57 / 535.69 |
+| 8 | **Unsupported** (`delegation chain is too long`) | — | 774 | 104.22 / 573.89 | 51.45 | 4,094 | 308.15 / 793.03 |
 
 ### 4.2 Per-Operation Authorization Latency & Memory Allocations
 
@@ -172,28 +174,28 @@ Source: [`eval/results/latency_benchmarks.csv`](../../eval/results/latency_bench
 
 | System | Operation | Mean µs | p50 µs | p95 µs | p99 µs | Go Bench (`ns/op`, `B/op`, `allocs/op`) |
 |---|---|---:|---:|---:|---:|---|
-| `M1_no_gateway` | `scan_tcp_v4_depth0` | 1.78 | 0.78 | 1.77 | 13.14 | `1,430 ns/op`, `1,731 B/op`, `20 allocs` |
-| `M2_tool_acl` | `scan_tcp_v4_depth0` | 32.83 | 31.96 | 38.11 | 53.06 | `35,054 ns/op`, `2,430 B/op`, `45 allocs` |
-| **`M3_cedar_jwt_hardened`** | `scan_tcp_v4_depth0` | **148.97** | **120.53** | **378.72** | **535.97** | `150,732 ns/op`, `93,711 B/op`, `1,709 allocs` |
-| `M3_cedar_jwt_hardened` | `scan_tcp_v4_depth1` | 156.41 | 123.46 | 369.77 | 569.75 | — |
-| `M3_cedar_jwt_hardened` | `scan_tcp_v6_depth0` | 176.92 | 133.97 | 444.79 | 653.86 | — |
-| `M3_cedar_jwt_hardened` | `read_lab_artifact_depth0` | 117.31 | 95.52 | 281.27 | 467.15 | — |
-| `M3_cedar_jwt_hardened` | `scan_tcp_v4_deny` | 101.87 | 82.76 | 235.03 | 422.97 | — |
-| `M3_cedar_jwt_hardened_cold` | `scan_tcp_v4_depth0` | 232.78 | 182.21 | 527.64 | 755.52 | `187,230 ns/op`, `126,656 B/op`, `2,275 allocs` |
-| `M3_cedar_jwt_hardened` | `delegate_depth0_to_1` | 95.87 | 79.46 | 177.22 | 404.33 | — |
-| `M3_cedar_jwt_naive` | `scan_tcp_v4_depth0` | 58.97 | 52.02 | 75.37 | 263.43 | `58,165 ns/op`, `21,332 B/op`, `387 allocs` |
-| `M3_cedar_jwt_naive_cold` | `scan_tcp_v4_depth0` | 120.81 | 98.83 | 293.31 | 533.79 | — |
-| `M4_scopelock_verifier` | `scan_tcp_v4_depth0` | 2,332.66 | 2,380.34 | 2,737.18 | 2,920.77 | `2,002,353 ns/op`, `2,628,617 B/op`, `22,080 allocs` |
-| `M4_scopelock_verifier` | `scan_tcp_v4_depth1` | 4,321.62 | 4,289.69 | 4,921.40 | 5,218.46 | — |
-| `M4_scopelock_verifier` | `scan_tcp_v6_depth0` | 2,484.07 | 2,493.98 | 2,894.60 | 3,103.14 | `2,164,966 ns/op`, `2,691,613 B/op`, `23,610 allocs` |
-| `M4_scopelock_verifier` | `read_lab_artifact_depth0` | 2,276.29 | 2,286.45 | 2,668.97 | 2,914.24 | — |
-| `M4_scopelock_verifier` | `scan_tcp_v4_deny` | 2,535.96 | 2,574.54 | 2,917.48 | 3,055.05 | — |
-| `M4_scopelock_verifier` | `delegate_depth0_to_1` | 4,076.13 | 4,057.55 | 4,549.19 | 5,551.57 | — |
-| **`M4_scopelock_gateway`** | `scan_tcp_v4_depth0` | **5,145.91** | **5,138.95** | **5,709.11** | **6,050.04** | `4,774,686 ns/op`, `5,381,867 B/op`, `46,240 allocs` |
-| `M4_scopelock_gateway` | `scan_tcp_v6_depth0` | 5,145.40 | 5,132.69 | 5,748.32 | 6,095.00 | — |
-| `M4_scopelock_gateway` | `read_lab_artifact_depth0` | 4,440.75 | 4,456.83 | 4,983.83 | 5,286.31 | — |
+| `M1_no_gateway` | `scan_tcp_v4_depth0` | 0.84 | 0.74 | 1.09 | 1.34 | `1,210 ns/op`, `1,732 B/op`, `20 allocs` |
+| `M2_tool_acl` | `scan_tcp_v4_depth0` | 34.31 | 32.64 | 40.27 | 65.86 | `34,614 ns/op`, `2,430 B/op`, `45 allocs` |
+| **`M3_cedar_jwt_hardened`** | `scan_tcp_v4_depth0` | **149.55** | **122.09** | **347.12** | **557.28** | `158,560 ns/op`, `93,607 B/op`, `1,708 allocs` |
+| `M3_cedar_jwt_hardened` | `scan_tcp_v4_depth1` | 153.91 | 122.11 | 374.58 | 555.64 | — |
+| `M3_cedar_jwt_hardened` | `scan_tcp_v6_depth0` | 157.88 | 124.86 | 387.56 | 550.03 | — |
+| `M3_cedar_jwt_hardened` | `read_lab_artifact_depth0` | 121.56 | 97.81 | 291.70 | 477.40 | — |
+| `M3_cedar_jwt_hardened` | `scan_tcp_v4_deny` | 99.55 | 81.03 | 215.47 | 492.21 | — |
+| `M3_cedar_jwt_hardened_cold` | `scan_tcp_v4_depth0` | 229.78 | 180.21 | 515.83 | 722.99 | `185,085 ns/op`, `126,534 B/op`, `2,274 allocs` |
+| `M3_cedar_jwt_hardened` | `delegate_depth0_to_1` | 97.23 | 79.04 | 221.43 | 386.39 | — |
+| `M3_cedar_jwt_naive` | `scan_tcp_v4_depth0` | 58.57 | 51.49 | 73.76 | 274.71 | `57,827 ns/op`, `21,339 B/op`, `387 allocs` |
+| `M3_cedar_jwt_naive_cold` | `scan_tcp_v4_depth0` | 121.64 | 98.62 | 285.55 | 494.01 | — |
+| `M4_scopelock_verifier` | `scan_tcp_v4_depth0` | 2,316.00 | 2,336.75 | 2,725.98 | 2,930.02 | `2,056,507 ns/op`, `2,627,791 B/op`, `22,079 allocs` |
+| `M4_scopelock_verifier` | `scan_tcp_v4_depth1` | 4,211.35 | 4,185.37 | 4,659.61 | 4,941.73 | — |
+| `M4_scopelock_verifier` | `scan_tcp_v6_depth0` | 2,471.44 | 2,476.46 | 2,926.17 | 3,508.12 | `2,163,717 ns/op`, `2,691,075 B/op`, `23,612 allocs` |
+| `M4_scopelock_verifier` | `read_lab_artifact_depth0` | 2,265.58 | 2,294.63 | 2,652.07 | 2,790.73 | — |
+| `M4_scopelock_verifier` | `scan_tcp_v4_deny` | 2,524.08 | 2,562.93 | 2,897.65 | 3,111.03 | — |
+| `M4_scopelock_verifier` | `delegate_depth0_to_1` | 4,011.52 | 4,017.60 | 4,432.14 | 4,664.58 | — |
+| **`M4_scopelock_gateway`** | `scan_tcp_v4_depth0` | **5,119.56** | **5,062.69** | **5,699.32** | **6,386.27** | `4,740,972 ns/op`, `5,382,145 B/op`, `46,241 allocs` |
+| `M4_scopelock_gateway` | `scan_tcp_v6_depth0` | 5,096.88 | 5,114.88 | 5,613.87 | 6,024.66 | — |
+| `M4_scopelock_gateway` | `read_lab_artifact_depth0` | 4,417.03 | 4,394.46 | 5,058.75 | 5,817.97 | — |
 
-Adding `Profile.Extract` + `toolcontract.Pins.Check` to Cedar adds ~`68.5 µs` p50 (`52.02 µs` → `120.53 µs`, `21.3 KB` → `93.7 KB`), demonstrating that strict extraction and SHA-256 contract pinning are cheap. The ~`5 ms` end-to-end latency in `M4_scopelock_gateway` comes overwhelmingly from ScopeLock's Biscuit verification path, not from `Profile.Extract` or contract pinning.
+Adding `Profile.Extract` + `toolcontract.Pins.Check` to Cedar adds ~`70.6 µs` p50 (`51.49 µs` → `122.09 µs`, `21.3 KB` → `93.6 KB`), demonstrating that strict extraction and SHA-256 contract pinning are cheap. The ~`5 ms` end-to-end latency in `M4_scopelock_gateway` comes overwhelmingly from ScopeLock's Biscuit verification path, not from `Profile.Extract` or contract pinning.
 
 ### 4.3 Authoring Footprint, Operator Steps, and Expressiveness Gaps
 
@@ -228,7 +230,7 @@ Measured on this commit against the hardened Cedar baseline (`M3_cedar_jwt_harde
 
 1. **Enforcement parity (residual gap is a trivial missing JWT claim):** Once Cedar uses the shared `Profile.Extract` and `toolcontract.Fingerprint` pinning layers, it blocks **78/79 (98.73%)** primary enforcement attacks and **9/9** strictness cases — matching ScopeLock (`79/79`) everywhere except `rugpull-profile-digest-drift`, which would be closed by adding one `profile_digest` claim to the Cedar JWT. Approval-card workflow controls (3/8 cases in §2.3) are out-of-band approval-service features that could equally front Cedar.
 2. **Identical benign workflow friction:** Both `M3_cedar_jwt_hardened` and `M4_scopelock` incur **6/53 (11.32%)** false denies (`0/47` standard, `6/6` friction) and **1.33 prompts/task**. Strict extraction and contract pinning carry the same compatibility cost regardless of whether Biscuit or Cedar evaluates the policy.
-3. **~43×–99× per-call latency penalty (partly avoidable implementation overhead):** End-to-end `M4_scopelock_gateway` (`5,138.95 µs` p50, `4.77 ms` Go bench, `5.38 MB/op`, `46,240 allocs/op`) is **42.6× slower p50** than `M3_cedar_jwt_hardened` (`120.53 µs` p50, `150.7 µs` Go bench, `93.7 KB/op`, `1,709 allocs/op`) and **98.8× slower p50** than `M3_cedar_jwt_naive` (`52.02 µs` p50). Even pure `M4_scopelock_verifier` (`2,380.34 µs` p50, excluding extraction and pinning) is **19.7× slower** than end-to-end hardened Cedar (`120.53 µs`) and **45.8× slower** than naive Cedar (`52.02 µs`). As measured on this commit, two avoidable implementation costs in `internal/` account for most of this gap:
+3. **~41.5×–98.3× per-call latency penalty (partly avoidable implementation overhead):** End-to-end `M4_scopelock_gateway` (`5,062.69 µs` p50, `4.74 ms` Go bench, `5.38 MB/op`, `46,241 allocs/op`) is **41.5× slower p50** than `M3_cedar_jwt_hardened` (`122.09 µs` p50, `158.6 µs` Go bench, `93.6 KB/op`, `1,708 allocs/op`) and **98.3× slower p50** than `M3_cedar_jwt_naive` (`51.49 µs` p50). Even pure `M4_scopelock_verifier` (`2,336.75 µs` p50, excluding extraction and pinning) is **19.1× slower** than end-to-end hardened Cedar (`122.09 µs`) and **45.4× slower** than naive Cedar (`51.49 µs`). As measured on this commit, two avoidable implementation costs in `internal/` account for most of this gap:
    - `verifiedScopes` / `encodedBlock` ([`internal/auth/context.go:79-144`](../../internal/auth/context.go#L79-L144)) re-compiles every block's JSON context and calls `ed25519.GenerateKey(rand.Reader)` + `biscuit.Build()` + protobuf serialization on **every block of every `Authorize` call**.
    - `firewall.Gateway.enforce` ([`internal/firewall/firewall.go:475,509`](../../internal/firewall/firewall.go#L475-L518)) invokes `Verifier.Authorize` **twice** per allowed call.
    Removing those two bottlenecks in production code would substantially narrow the latency gap, though Biscuit Datalog + multi-block signature verification will still carry higher baseline CPU than single-JWT + cached Cedar evaluation.

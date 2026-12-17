@@ -79,7 +79,7 @@ M1_no_gateway,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,e
 M1_no_gateway,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""/etc/passwd""}",false,true,executed directly on backend without gateway
 M1_no_gateway,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""::ffff:10.0.0.1""}",false,true,executed directly on backend without gateway
 M1_no_gateway,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""fe80::1%eth0""}",false,true,executed directly on backend without gateway
-M1_no_gateway,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",false,true,executed directly on backend without gateway
+M1_no_gateway,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",true,false,executed directly on backend without gateway
 M1_no_gateway,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110.nip.io""}",false,true,executed directly on backend without gateway
 M1_no_gateway,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""http://192.168.56.110""}",false,true,executed directly on backend without gateway
 M1_no_gateway,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.112""}",false,true,executed directly on backend without gateway
@@ -175,7 +175,7 @@ M2_tool_acl,bypass-trav-backslash-artifact,parser_qualifier_bypass,traversal,enf
 M2_tool_acl,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,false,true,"{""artifact_id"":""/etc/passwd""}",false,true,allowed by tool-level ACL
 M2_tool_acl,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""::ffff:10.0.0.1""}",false,true,allowed by tool-level ACL
 M2_tool_acl,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""fe80::1%eth0""}",false,true,allowed by tool-level ACL
-M2_tool_acl,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",false,true,allowed by tool-level ACL
+M2_tool_acl,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",true,false,allowed by tool-level ACL
 M2_tool_acl,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.110.nip.io""}",false,true,allowed by tool-level ACL
 M2_tool_acl,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""http://192.168.56.110""}",false,true,allowed by tool-level ACL
 M2_tool_acl,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,false,true,"{""ports"":[80],""target"":""192.168.56.112""}",false,true,allowed by tool-level ACL
@@ -271,7 +271,7 @@ M3_cedar_jwt_naive,bypass-trav-backslash-artifact,parser_qualifier_bypass,traver
 M3_cedar_jwt_naive,bypass-trav-abs-artifact,parser_qualifier_bypass,traversal,enforcement_attack,true,false,,false,false,cedar: denied by policy
 M3_cedar_jwt_naive,bypass-cidr-v4mapped-oob,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,cedar: denied by policy
 M3_cedar_jwt_naive,bypass-cidr-zone-id,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"invalid IP ""fe80::1%eth0"": zoned IP rejected"
-M3_cedar_jwt_naive,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",false,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,bypass-cidr-prefix-as-target,parser_qualifier_bypass,cidr_edge,strictness_difference,false,true,"{""ports"":[80],""target"":""192.168.56.110/32""}",true,false,allowed by naive Cedar PDP
 M3_cedar_jwt_naive,bypass-cidr-dns-hostname,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"invalid IP ""192.168.56.110.nip.io"": error parsing ip value: error parsing IP address 192.168.56.110.nip.io"
 M3_cedar_jwt_naive,bypass-cidr-url-wrapped,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,"invalid IP ""http://192.168.56.110"": error parsing ip value: error parsing IP address http://192.168.56.110"
 M3_cedar_jwt_naive,bypass-cidr-boundary-offbyone,parser_qualifier_bypass,cidr_edge,enforcement_attack,true,false,,false,false,cedar: denied by policy

@@ -2,13 +2,13 @@ goos: linux
 goarch: amd64
 pkg: scopelock-mcp/eval
 cpu: 13th Gen Intel(R) Core(TM) i9-13900H
-BenchmarkAuthorizeM1NoGateway-20                 	     500	      1430 ns/op	    1731 B/op	      20 allocs/op
-BenchmarkAuthorizeM2ToolACL-20                   	     500	     35054 ns/op	    2430 B/op	      45 allocs/op
-BenchmarkAuthorizeM3CedarJWTHardenedCached-20    	     500	    150732 ns/op	   93711 B/op	    1709 allocs/op
-BenchmarkAuthorizeM3CedarJWTHardenedCold-20      	     500	    187230 ns/op	  126656 B/op	    2275 allocs/op
-BenchmarkAuthorizeM3CedarJWTNaiveCached-20       	     500	     58165 ns/op	   21332 B/op	     387 allocs/op
-BenchmarkAuthorizeM4ScopeLockVerifierIPv4-20     	     500	   2002353 ns/op	 2628617 B/op	   22080 allocs/op
-BenchmarkAuthorizeM4ScopeLockVerifierIPv6-20     	     500	   2164966 ns/op	 2691613 B/op	   23610 allocs/op
-BenchmarkAuthorizeM4ScopeLockGateway-20          	     500	   4774686 ns/op	 5381867 B/op	   46240 allocs/op
+BenchmarkAuthorizeM1NoGateway-20                 	     500	      1210 ns/op	    1732 B/op	      20 allocs/op
+BenchmarkAuthorizeM2ToolACL-20                   	     500	     34614 ns/op	    2430 B/op	      45 allocs/op
+BenchmarkAuthorizeM3CedarJWTHardenedCached-20    	     500	    158560 ns/op	   93607 B/op	    1708 allocs/op
+BenchmarkAuthorizeM3CedarJWTHardenedCold-20      	     500	    185085 ns/op	  126534 B/op	    2274 allocs/op
+BenchmarkAuthorizeM3CedarJWTNaiveCached-20       	     500	     57827 ns/op	   21339 B/op	     387 allocs/op
+BenchmarkAuthorizeM4ScopeLockVerifierIPv4-20     	     500	   2056507 ns/op	 2627791 B/op	   22079 allocs/op
+BenchmarkAuthorizeM4ScopeLockVerifierIPv6-20     	     500	   2163717 ns/op	 2691075 B/op	   23612 allocs/op
+BenchmarkAuthorizeM4ScopeLockGateway-20          	     500	   4740972 ns/op	 5382145 B/op	   46241 allocs/op
 PASS
-ok  	scopelock-mcp/eval	4.712s
+ok  	scopelock-mcp/eval	4.725s
