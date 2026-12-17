@@ -237,7 +237,170 @@ func TestUnknownPrimitiveRefusesApproval(t *testing.T) {
 	if p.Diff.Mode != "invalid" {
 		t.Fatal(p.Diff)
 	}
+	if renderCard(policy.ScopeV2{}, p.ProposedScope, svc.profiles, true).Mode != "invalid" {
+		t.Fatal("forced full review bypassed unknown primitive check")
+	}
 	if _, err := svc.Decide(p.ID, DecisionInput{Approve: true, Digest: p.Digest}); !errors.Is(err, ErrScopeTampered) || len(svc.readyGrants) != 0 {
 		t.Fatal(err)
+	}
+}
+
+func TestFirstMissionEditsKeepOriginalReference(t *testing.T) {
+	_, key, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ceil := testCeiling()
+	svc, err := NewService(ServiceConfig{IssuerKey: key, Audience: ceil.Audience, Ceiling: ceil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := []string{"192.168.56.1"}
+	p, err := svc.Submit(ProposalInput{TaskSummary: "Review ports", Grants: labpolicy.Grants(host, []int{22, 80, 443}, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		ports []int
+		mode  string
+	}{
+		{[]int{80}, "diff"},
+		{[]int{80, 443}, "diff"}, // still within the original request
+		{[]int{80, 443, 8080}, "full"},
+	} {
+		edit := p.ProposedScope.Clone()
+		edit.Grants = labpolicy.Grants(host, step.ports, nil)
+		next, err := svc.Decide(p.ID, DecisionInput{Digest: p.Digest, EditedScope: &edit})
+		if err != nil || next.Diff.Mode != step.mode || next.Digest == p.Digest || next.OriginalScope != nil {
+			t.Fatalf("ports %v: %s %v", step.ports, next.Diff.Mode, err)
+		}
+		p = next
+	}
+}
+
+func TestWideningEditRequiresFullReapproval(t *testing.T) {
+	for _, scenario := range []string{"first", "first-depth", "first-expiry", "expansion", "expansion-relative-to-base"} {
+		t.Run(scenario, func(t *testing.T) {
+			pub, key, err := auth.GenerateIssuerKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ceil := testCeiling()
+			cfg := ServiceConfig{IssuerKey: key, Audience: ceil.Audience, Ceiling: ceil, StatePath: filepath.Join(t.TempDir(), "proposals.json")}
+			svc, err := NewService(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := ProposalInput{SessionID: "session", ContextID: "context", TaskSummary: "Review access", TTLSeconds: 120,
+				Grants: labpolicy.Grants([]string{"192.168.56.1"}, []int{80}, nil)}
+			if strings.HasPrefix(scenario, "expansion") {
+				first, err := svc.Submit(in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = svc.Decide(first.ID, DecisionInput{Approve: true, Digest: first.Digest}); err != nil {
+					t.Fatal(err)
+				}
+				base, _, err := svc.Consume(first.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in.BaseCapabilityID = base.CapabilityID
+				in.Grants = labpolicy.Grants([]string{"192.168.56.2"}, []int{80, 443}, nil)
+			}
+			p, err := svc.Submit(in)
+			if err != nil || p.Diff.Mode != "diff" {
+				t.Fatalf("original proposal: %s %v", p.Diff.Mode, err)
+			}
+			edit := p.ProposedScope.Clone()
+			switch scenario {
+			case "first-depth":
+				edit.MaxDelegationDepth = IntPtr(2)
+			case "first-expiry":
+				edit.NotAfter = edit.NotAfter.Add(time.Minute)
+			case "expansion-relative-to-base":
+				// Removing one port still grants a new host beyond the active mission.
+				for _, g := range edit.Grants {
+					if len(g.Constraints["ports"].Values) > 1 {
+						g.Constraints["ports"] = policy.Constraint{Primitive: "int_set", Values: []string{"443"}}
+					}
+				}
+				if !edit.SubsetOf(p.ProposedScope) || edit.SubsetOf(*p.BaseScope) {
+					t.Fatal("invalid expansion fixture")
+				}
+			default:
+				edit.Grants = append(edit.Grants, labpolicy.Grants(nil, nil, []string{"web-access-01"})...)
+			}
+			expected, err := edit.Normalize(labpolicy.Profiles())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := expected.CanonicalJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, err := expected.Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.Decide(p.ID, DecisionInput{Approve: true, Digest: p.Digest, EditedScope: &edit}); !errors.Is(err, ErrInvalidProposal) {
+				t.Fatalf("combined edit and approval: %v", err)
+			}
+			next, err := svc.Decide(p.ID, DecisionInput{Digest: p.Digest, EditedScope: &edit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next.Status != StatusPending || next.CapabilityID != "" || next.ApprovedScope != nil || next.Digest == p.Digest || next.Digest != digest || len(svc.readyGrants) != 0 {
+				t.Fatal("edit must only create a new pending review")
+			}
+			card := next.Diff
+			if card.Mode != "full" || card.Full != string(want) || len(card.Current)+len(card.Add)+len(card.Changes) != 0 {
+				t.Fatalf("incomplete full review: %+v", card)
+			}
+			// Restart before approval. A substituted diff must still fail even
+			// when the operator echoes the correct new digest.
+			svc, err = NewService(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.Decide(p.ID, DecisionInput{Approve: true, Digest: p.Digest}); !errors.Is(err, ErrScopeTampered) {
+				t.Fatalf("stale approval: %v", err)
+			}
+			stored := svc.proposals[p.ID]
+			changed := stored
+			var base policy.ScopeV2
+			if p.BaseScope != nil {
+				base = *p.BaseScope
+			}
+			changed.Diff = RenderCard(base, expected, labpolicy.Profiles())
+			svc.proposals[p.ID] = changed
+			if _, err = svc.Decide(p.ID, DecisionInput{Approve: true, Digest: next.Digest}); !errors.Is(err, ErrScopeTampered) || len(svc.readyGrants) != 0 {
+				t.Fatalf("downgraded review: %v", err)
+			}
+			svc.proposals[p.ID] = stored
+			if _, err = svc.Decide(p.ID, DecisionInput{Approve: true, Digest: next.Digest}); err != nil {
+				t.Fatal(err)
+			}
+			grant, _, err := svc.Consume(p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			token, err := auth.Decode(grant.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, err := auth.NewVerifier(pub, ceil.Audience, labpolicy.Profiles())
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := v.Inspect(token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signed, err := info.Scope.CanonicalJSON()
+			if err != nil || grant.ApprovedScopeHash != next.Digest || string(signed) != card.Full {
+				t.Fatalf("signed authority differs from displayed scope: %v", err)
+			}
+		})
 	}
 }

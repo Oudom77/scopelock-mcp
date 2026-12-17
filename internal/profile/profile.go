@@ -696,30 +696,56 @@ func ValidSHA256Digest(d string) bool {
 	return true
 }
 
-// strictjson has already bounded depth and rejected duplicate object keys.
+// Visit schema objects only. Keys inside properties are argument names, not
+// schema keywords. New constructs need an explicit review before admission.
 func checkSchemaKeywords(value any) error {
-	switch v := value.(type) {
-	case []any:
-		for _, item := range v {
-			if err := checkSchemaKeywords(item); err != nil {
-				return err
-			}
-		}
-	case map[string]any:
-		for key, item := range v {
-			switch key {
-			case "$ref", "$dynamicRef", "$recursiveRef", "oneOf", "anyOf", "allOf", "not",
-				"patternProperties", "dependencies", "dependentRequired", "dependentSchemas",
-				"unevaluatedProperties", "unevaluatedItems", "if", "then", "else":
-				return fmt.Errorf("profile: inputSchema keyword %q is forbidden", key)
-			case "additionalProperties":
-				if item != false {
-					return errors.New("profile: inputSchema additionalProperties must be absent or false")
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return errors.New("profile: expected a schema object")
+	}
+	for key, item := range obj {
+		switch key {
+		case "type":
+			if _, ok := item.(string); !ok {
+				types, ok := item.([]any)
+				if !ok || len(types) != 2 || !slices.Contains(types, any("array")) || !slices.Contains(types, any("null")) {
+					return errors.New("profile: unsupported schema type union")
 				}
 			}
-			if err := checkSchemaKeywords(item); err != nil {
-				return err
+		case "title", "description", "format":
+			if _, ok := item.(string); !ok {
+				return fmt.Errorf("profile: %s must be a string", key)
 			}
+		case "enum", "required":
+			values, ok := item.([]any)
+			if !ok || (key == "enum" && len(values) == 0) {
+				return fmt.Errorf("profile: invalid %s list", key)
+			}
+			for _, v := range values {
+				if _, ok := v.(string); !ok {
+					return fmt.Errorf("profile: %s values must be strings", key)
+				}
+			}
+		case "properties":
+			props, ok := item.(map[string]any)
+			if !ok {
+				return errors.New("profile: properties must be an object")
+			}
+			for name, prop := range props {
+				if err := checkSchemaKeywords(prop); err != nil {
+					return fmt.Errorf("property %q: %w", name, err)
+				}
+			}
+		case "items":
+			if err := checkSchemaKeywords(item); err != nil {
+				return fmt.Errorf("items: %w", err)
+			}
+		case "additionalProperties":
+			if item != false {
+				return errors.New("profile: inputSchema additionalProperties must be absent or false")
+			}
+		default:
+			return fmt.Errorf("profile: unsupported inputSchema keyword %q", key)
 		}
 	}
 	return nil

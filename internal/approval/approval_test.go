@@ -120,7 +120,7 @@ func TestApprovalHumanNarrowingAntiReplayAndVerification(t *testing.T) {
 	edited.Grants = labpolicy.Grants([]string{"192.168.56.110"}, []int{80, 443}, nil)
 	edited.NotAfter = now.Add(300 * time.Second)
 	revised, err := svc.Decide(prop.ID, DecisionInput{Digest: prop.Digest, EditedScope: &edited})
-	if err != nil || revised.Digest == prop.Digest || revised.Status != StatusPending || revised.CapabilityID != "" {
+	if err != nil || revised.Diff.Mode != "diff" || revised.Digest == prop.Digest || revised.Status != StatusPending || revised.CapabilityID != "" {
 		t.Fatalf("expected re-review: %+v %v", revised, err)
 	}
 	if _, err := svc.Decide(prop.ID, DecisionInput{Digest: prop.Digest, Approve: true}); !errors.Is(err, ErrScopeTampered) {

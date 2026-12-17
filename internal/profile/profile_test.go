@@ -220,6 +220,11 @@ func TestValidateAgainstSchemaRejectsForbiddenKeywordsAndAdditionalProperties(t 
 
 	// Reject hidden constructs even under arrays and nested schemas.
 	forbidden := map[string]any{
+		"contains":              map[string]any{"type": "string"},
+		"prefixItems":           []any{},
+		"propertyNames":         map[string]any{},
+		"$defs":                 map[string]any{},
+		"unrecognized":          true,
 		"$ref":                  "#/defs/other",
 		"$dynamicRef":           "#/defs/other",
 		"$recursiveRef":         "#",
@@ -250,7 +255,7 @@ func TestValidateAgainstSchemaRejectsForbiddenKeywordsAndAdditionalProperties(t 
 		delete(schema, kw)
 		schema["properties"] = map[string]any{
 			"target": baseProps["target"],
-			"ports":  map[string]any{"type": "array", "items": map[string]any{"prefixItems": []any{map[string]any{kw: val}}}},
+			"ports":  map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"nested": map[string]any{kw: val}}}},
 		}
 		if err := p.ValidateAgainstSchema(schema); err == nil {
 			t.Errorf("accepted nested %q", kw)

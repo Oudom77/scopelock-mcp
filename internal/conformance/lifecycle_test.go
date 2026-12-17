@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -142,13 +141,8 @@ func runApproval(t *testing.T, raw json.RawMessage) outcome {
 		t.Fatal("unknown action")
 	}
 	decided, err := review(t, svc, p, in.Decision)
-	switch {
-	case errors.Is(err, approval.ErrInvalidProposal):
-		return outcome{"deny", "invalid edit"}
-	case errors.Is(err, approval.ErrExceedsCeiling):
-		return outcome{"deny", "ceiling"}
-	case err != nil:
-		return outcome{"deny", err.Error()}
+	if err != nil {
+		return outcome{"deny", approval.DecisionDenialReason(err)}
 	}
 	if in.Action == "expire-grant" {
 		l.now = *decided.CapabilityExpiresAt

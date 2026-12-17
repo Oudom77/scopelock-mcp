@@ -2,6 +2,7 @@ package primitive_test
 
 import (
 	"crypto/ed25519"
+	cryptorand "crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -36,7 +37,7 @@ var (
 	allowAllPol  = sharedParser.Must().Policy("allow if true", nil)
 )
 
-func buildCheckToken(t *testing.T, priv ed25519.PrivateKey, p primitive.Primitive, field string, constraint []string) *biscuit.Biscuit {
+func checkBlock(t *testing.T, p primitive.Primitive, field string, constraint []string) biscuit.ParsedBlock {
 	t.Helper()
 	branches, err := p.CompileConstraint(field, "p0", constraint)
 	if err != nil {
@@ -55,6 +56,12 @@ func buildCheckToken(t *testing.T, priv ed25519.PrivateKey, p primitive.Primitiv
 	if err != nil {
 		t.Fatalf("parse block %q: %v", src, err)
 	}
+	return blk
+}
+
+func buildCheckToken(t *testing.T, priv ed25519.PrivateKey, p primitive.Primitive, field string, constraint []string) *biscuit.Biscuit {
+	t.Helper()
+	blk := checkBlock(t, p, field, constraint)
 	builder := biscuit.NewBuilder(priv)
 	if err := builder.AddBlock(blk); err != nil {
 		t.Fatalf("AddBlock: %v", err)
@@ -415,6 +422,26 @@ func TestPropertiesAllPrimitives(t *testing.T) {
 			for ti := 0; ti < tokensPerPrim; ti++ {
 				constraint := genSlice(rng, sp.genVal, 4)
 				tok := buildCheckToken(t, priv, sp.prim, field, constraint)
+				var attenuated *biscuit.Biscuit
+				var child []string
+				switch sp.prim.Name() {
+				case "hostname", "enum", "exact":
+					// Include both valid narrowing and arbitrary holder checks.
+					// The latter must never authorize anything outside the parent.
+					child = []string{constraint[rng.Intn(len(constraint))]}
+					if ti%2 == 1 {
+						child = genSlice(rng, sp.genVal, 3)
+					}
+					block := tok.CreateBlock()
+					if err := block.AddBlock(checkBlock(t, sp.prim, field, child)); err != nil {
+						t.Fatal(err)
+					}
+					var err error
+					attenuated, err = tok.Append(cryptorand.Reader, block.Build())
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
 				for ai := 0; ai < argsPerToken; ai++ {
 					argRaw := sp.genArg(rng)
 					arg, err := sp.prim.CanonicalArg(argRaw)
@@ -430,6 +457,12 @@ func TestPropertiesAllPrimitives(t *testing.T) {
 					if got != want {
 						t.Fatalf("biscuit disagreement on %s: constraint=%v arg=%+v Covers=%v Biscuit=%v",
 							sp.prim.Name(), constraint, arg, want, got)
+					}
+					if attenuated != nil {
+						allowed := evalCheckToken(t, pub, attenuated, facts)
+						if allowed != (want && sp.prim.Covers(child, arg)) {
+							t.Fatalf("attenuation mismatch: parent=%q child=%q arg=%q allowed=%v", constraint, child, arg.Canonical, allowed)
+						}
 					}
 					if want {
 						coversTrueCount++

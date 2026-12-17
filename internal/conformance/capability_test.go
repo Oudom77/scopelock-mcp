@@ -148,7 +148,7 @@ func runDelegation(t *testing.T, raw json.RawMessage) outcome {
 		return outcome{"deny", err.Error()}
 	}
 	if errors.Is(err, delegation.ErrBadRequest) {
-		return outcome{"deny", "malformed delegation"}
+		return outcome{"deny", delegation.ErrBadRequest.Error()}
 	}
 	if err != nil {
 		return authResult(t, err)

@@ -59,7 +59,7 @@ scopelock-admin tools enable demo/scan
 scopelock-admin tools list
 ```
 
-Binding validates the reviewed file and saves the review in the signed manifest. Enabling checks the file still matches. A working copy edit alone has no effect on a running service. Every argument needs an explicit binding. Keep tools with unsupported schemas or arguments quarantined. Constrained fields generally become mandatory even when the upstream treats them as optional. Worker credentials reserve `grant_id` and `capability`.
+Binding validates the reviewed file and saves the review in the signed manifest. Enabling checks the file still matches. A working copy edit alone has no effect on a running service. Every argument needs an explicit binding. Keep tools with unsupported schemas or arguments quarantined. Constrained fields generally become mandatory even when the upstream treats them as optional. The supported input schema keywords are `type`, `properties`, `required`, `additionalProperties` (false), `items`, string `enum`, `format`, `title` and `description`. Formats guide suggestions. Constraints come from the reviewed bindings. Unsupported keywords anywhere in the schema block binding. Worker credentials reserve `grant_id` and `capability`.
 
 | Input | Binding guidance |
 | --- | --- |
@@ -70,11 +70,15 @@ Binding validates the reviewed file and saves the review in the signed manifest.
 | DNS host | Use `hostname`. Names normalize to lowercase IDNA ASCII, up to 32 labels. IPs and wildcard call arguments are rejected. A grant for `*.example.org` covers descendants and excludes the apex. |
 | Literal flags or a free-form string | Use `exact` for byte equality of the decoded UTF-8 string. Case, whitespace and Unicode composition matter. Review the entire full-mode card. |
 
-**Known limitation and disadvantage.** ScopeLock cannot interpret shell syntax, flag combinations or the downstream effects of a command. A free-form command or shell argument receives no binding suggestion and requires an explicit `exact` binding. Name and description heuristics cannot identify every such argument. Review the actual semantics yourself. Even one approved literal can have dangerous effects. Leave the tool quarantined if you cannot safely approve an entire value. The fixture's `run_command` only echoes JSON and never runs the supplied text.
+**Known limitation and disadvantage.** ScopeLock cannot interpret shell syntax, flag combinations or the downstream effects of a command. The scaffolder suggests `exact` for free-form strings, including flags and commands. A free-form command or shell argument requires an explicit `exact` binding. A separate mode with a fixed set of choices still uses `enum`. Name and description heuristics cannot identify every such argument. Review the actual semantics yourself. Even one approved literal can have dangerous effects. Leave the tool quarantined if you cannot safely approve an entire value. The fixture's `run_command` only echoes JSON and never runs the supplied text.
 
 ## Grant access
 
+The launcher starts the bundled mock only for the local `lab` endpoint configured with `backend.secret`. Run external HTTP servers separately. The gateway starts stdio programs itself.
+
 Enabling exposes the tool for requests. Each call still requires a covering Biscuit grant. The OpenCode adapter creates proposals from validated canonical arguments. Review each upstream, operation, constraint, expiry and delegation limit. Unknown primitives block approval. A full card shows the complete scope and disables partial edits.
+
+Submitting an edit does not issue a grant. Review the updated card and approve its new digest separately. The issuer requires full review when an edit exceeds the active mission, or the agent's original request for a first mission. Expanding a mission preserves its existing grants. The administrator ceiling applies throughout.
 
 For the normal launcher, update the maximum policy in `configs/root-policy.json` before starting `scopelock opencode`. Use `tools list` to obtain the operation, status, public name, profile digest and contract hash in that order. Replace the two placeholders below. With a custom registry, omit the old lab selections unless the corresponding reviewed lab profiles are enabled.
 
@@ -95,7 +99,7 @@ For the normal launcher, update the maximum policy in `configs/root-policy.json`
 }
 ```
 
-For static access, `scopelock-admin issue --policy configs/root-policy.json --out state/task.cap` signs the specified grants. The MCP management calls accept the same independent grants array. For a dynamic rehearsal request `demo__scan` with `{"target":"192.0.2.1","ports":[443],"flags":"-demo"}`. Changing the flags, host or port outside this ceiling must leave the echo log unchanged. Repeat discovery and review for `lookup` and `mode`. Add each permitted operation separately to the policy.
+For static access, `scopelock-admin issue --policy configs/root-policy.json --out state/task.cap` signs the specified grants. The MCP management calls accept the same independent grants array. For a dynamic rehearsal request `demo__scan` with `{"target":"192.0.2.1","ports":[443],"flags":"-demo"}`. Changing the flags, host or port outside this ceiling must leave the echo log unchanged. Review, bind and enable `lookup` and `mode` separately. Their suggested primitives are `hostname` and `enum`. Leave `run_command` quarantined unless you have reviewed and confirmed `exact` for `command`. Add each permitted operation separately to the policy.
 
 ## Drift, retirement and trust
 

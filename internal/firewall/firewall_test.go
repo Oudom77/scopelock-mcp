@@ -438,3 +438,21 @@ func TestDescribeScopeDenialPure(t *testing.T) {
 		})
 	}
 }
+
+func TestRegistryDenialKeepsLiteralOutOfAudit(t *testing.T) {
+	req := testcap.Request(policy.OpScanTCP, map[string]any{"target": "192.0.2.1", "ports": []int{80}}, time.Now())
+	const literal = "private value"
+	arg := req.Args.Constrained["target"]
+	arg.Primitive, arg.Canonical = "exact", literal
+	req.Args.Constrained["target"] = arg
+	rejection := &auth.Error{Kind: auth.KindScope, Detail: "failed check containing " + literal}
+	for _, id := range []string{"custom", "lab"} {
+		req.Tool.Upstream = id
+		ev := audit.Event{Reason: rejection.Error()}
+		enrichScopeDenial(&ev, req, policy.ScopeV2{}, false, rejection)
+		raw, err := json.Marshal(ev)
+		if err != nil || ev.Reason != auth.DenialReason(rejection) || strings.Contains(string(raw), literal) {
+			t.Fatal(string(raw), err)
+		}
+	}
+}

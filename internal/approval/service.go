@@ -299,12 +299,9 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		return Proposal{}, ErrScopeTampered
 	}
 	if dec.Approve || dec.EditedScope != nil {
-		var base policy.ScopeV2
-		if prop.BaseScope != nil {
-			base = *prop.BaseScope
-		}
-		card := RenderCard(base, prop.ProposedScope, s.profiles)
-		if card.Mode == "invalid" || !reflect.DeepEqual(card, prop.Diff) {
+		digest, err := prop.ProposedScope.Digest()
+		card := prop.reviewCard(s.profiles)
+		if err != nil || digest != dec.Digest || card.Mode == "invalid" || !reflect.DeepEqual(card, prop.Diff) {
 			return Proposal{}, ErrScopeTampered
 		}
 	}
@@ -324,13 +321,8 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		if edited.ContextID != prop.ProposedScope.ContextID || edited.Audience != s.audience {
 			return Proposal{}, ErrInvalidProposal
 		}
-		var old policy.ScopeV2
 		if prop.BaseScope != nil {
-			old = *prop.BaseScope
-			if !edited.SubsetOf(prop.ProposedScope) {
-				return Proposal{}, ErrInvalidProposal
-			}
-			for _, g := range old.Grants {
+			for _, g := range prop.BaseScope.Grants {
 				if !slices.ContainsFunc(edited.Grants, func(candidate policy.Grant) bool { return reflect.DeepEqual(g, candidate) }) {
 					return Proposal{}, ErrInvalidProposal
 				}
@@ -340,9 +332,19 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		if err != nil {
 			return Proposal{}, err
 		}
+		if digest == prop.Digest {
+			return prop.snapshot(), nil
+		}
+		if prop.OriginalScope == nil {
+			original := prop.ProposedScope.Clone()
+			prop.OriginalScope = &original
+		}
 		prop.ProposedScope = edited
 		prop.Digest = digest
-		prop.Diff = RenderCard(old, edited, s.profiles)
+		prop.Diff = prop.reviewCard(s.profiles)
+		if prop.Diff.Mode == "invalid" {
+			return Proposal{}, ErrInvalidProposal
+		}
 		previous := s.proposals[proposalID]
 		s.proposals[proposalID] = prop
 		if err := s.saveLocked(); err != nil {

@@ -199,7 +199,7 @@ func simplifyReason(ev audit.Event) string {
 	case audit.CapabilityRevoked:
 		return "Mission/capability was revoked by the operator (cascades root -> child). Approve a fresh mission in Mission Control or run: scopelock mission --targets <cidr> --ports <ports>"
 	case audit.ToolContractMismatch:
-		return "Upstream tool definition changed (SHA-256 rug pull blocked). If the upstream change is expected, re-pin with: scopelock-admin pin --tool <reviewed-tool> --upstream <url> --backend-secret-file secrets/backend.secret --out state/contracts.pinned.json"
+		return "Upstream tool definition changed. Stop the services and run scopelock-admin tools disable <upstream/tool>, then discover and review the new definition before binding and enabling it again."
 	case audit.ApprovalDenied:
 		if ev.Reason != "" {
 			return "Human denied: " + ev.Reason

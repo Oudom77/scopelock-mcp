@@ -233,6 +233,38 @@ func TestScaffoldAndScalarPort(t *testing.T) {
 	}
 }
 
+func TestFixedModeAndFreeFormCommand(t *testing.T) {
+	m := registry.New()
+	must(t, m.AddSource("local", registry.Source{Command: []string{"standin"}}))
+	tool := &mcp.Tool{Name: "run_command", InputSchema: json.RawMessage(`{
+		"type":"object","properties":{
+			"command":{"type":"string"},
+			"mode":{"type":"string","enum":["preview","check"]}
+		}}`)}
+	must(t, m.Discover("local", tool))
+	var buf bytes.Buffer
+	must(t, registry.Preview(&buf, "local", tool))
+	var review struct{ Scaffold profile.Profile }
+	must(t, json.Unmarshal(buf.Bytes(), &review))
+	p := review.Scaffold
+	for field, primitive := range map[string]string{"command": "exact", "mode": "enum"} {
+		spec := p.Arguments[field]
+		if spec.Bind != "UNREVIEWED" || spec.Primitive != primitive {
+			t.Fatalf("%s: %+v", field, spec)
+		}
+		spec.Bind = "constrained"
+		p.Arguments[field] = spec
+	}
+	bad := p.Clone()
+	mode := bad.Arguments["mode"]
+	mode.Enum = []string{"other"}
+	bad.Arguments["mode"] = mode
+	if m.Review("local/run_command", encoded(t, bad)) == nil {
+		t.Fatal("accepted undeclared mode")
+	}
+	must(t, m.Review("local/run_command", encoded(t, p)))
+}
+
 func TestNoInlineCredentials(t *testing.T) {
 	for _, src := range []registry.Source{
 		{URL: "https://user:pass@example.invalid/mcp"},

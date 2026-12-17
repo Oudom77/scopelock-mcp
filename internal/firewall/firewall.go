@@ -491,7 +491,7 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		}
 		denyAuth(&ev, err, audit.CapabilityScopeDenied)
 		if ev.Category == audit.CapabilityScopeDenied {
-			enrichScopeDenial(&ev, req, trustedScope, scopeTrusted)
+			enrichScopeDenial(&ev, req, trustedScope, scopeTrusted, err)
 		}
 		return g.record(ev, nil)
 	}
@@ -806,7 +806,7 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 			case auth.KindOf(err) != 0:
 				denyAuth(&ev, err, audit.DelegationScopeViolation)
 			default:
-				deny(&ev, audit.ToolArgumentDenied, "malformed delegation request")
+				deny(&ev, audit.ToolArgumentDenied, delegation.ErrBadRequest.Error())
 			}
 			return g.finish(ev, nil)
 		}
@@ -874,7 +874,7 @@ func (g *Gateway) DelegateCapability(ctx context.Context, endpoint string, raw j
 	setCapability(&ev, res.Parent)
 	if err != nil {
 		if errors.Is(err, delegation.ErrBadRequest) {
-			deny(&ev, audit.ToolArgumentDenied, "malformed delegation request")
+			deny(&ev, audit.ToolArgumentDenied, delegation.ErrBadRequest.Error())
 		} else {
 			if auth.KindOf(err) == auth.KindInvalid {
 				g.cfg.Limiter.RecordInvalid(callerRateKey(ctx, endpoint))

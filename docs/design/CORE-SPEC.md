@@ -165,6 +165,12 @@ Tokens without `semantics("scopelock-v2")` are rejected by the v2 gateway (missi
   The card displays it (short form). `Decide` must echo the digest; issuance re-normalizes
   and refuses on mismatch. Narrowing edits produce a new scope and a new digest, which must be
   re-displayed and re-approved.
+* **Widening edits require full re-approval.** The narrowing-only rule was dropped because
+  it would deny legitimate human-approved widening. The issuer compares the edited scope
+  with the active base scope, or with the agent's original proposal on a first mission.
+  Any increase within the ceiling requires a full card showing the complete resulting
+  scope and a fresh approval of its new digest. The issuer rechecks the card and digest
+  before signing. Unknown primitives block approval in either mode.
 * Cards are rendered from typed data (`{op, verb, fields:[{field, primitive, display[]}]}`),
   not from tool-specific code. A static test asserts no lab tool names in
   `integrations/opencode/src` and `internal/approval` UI code.

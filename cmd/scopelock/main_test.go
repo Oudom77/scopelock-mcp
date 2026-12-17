@@ -16,6 +16,8 @@ import (
 
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
+	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/registry"
 )
 
 func TestFilteredEnvForOpenCodeStripsSensitiveSecrets(t *testing.T) {
@@ -393,7 +395,7 @@ func TestMissionsCommandAndFiltering(t *testing.T) {
 			"ACTIVE (mission)",
 			"cap_active_mission_01",
 			"ctx_mission_01",
-			"192.168.56.0/24 ports 80, 443", "Read lab artifact artifact_id web-access-01",
+			"192.168.56.0/24 ports 80, 443", "Read lab artifact (lab/read_lab_artifact) artifact_id web-access-01",
 			"in 12m",
 			"Web Triage (30m)",
 			"APPROVED",
@@ -849,4 +851,28 @@ func TestHostFlags(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLocalLabRequiresSignedSource(t *testing.T) {
+	root := t.TempDir()
+	pub, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = auth.WriteKeyPair(filepath.Join(root, "secrets"), pub, priv); err != nil {
+		t.Fatal(err)
+	}
+	a := addresses{backend: "127.0.0.1:9421"}
+	check := func(want bool, args ...string) {
+		t.Helper()
+		if err := registry.Command(root, &bytes.Buffer{}, args); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := a.usesLocalLab(root); err != nil || got != want {
+			t.Fatalf("usesLocalLab = %v, %v, want %v", got, err, want)
+		}
+	}
+	check(false, "upstream", "add", "custom", "--stdio", "echo-only")
+	check(true, "upstream", "add", "lab", "--url", "http://"+a.backend+"/mcp", "--credential", "backend.secret", "--lab-profiles")
+	check(false, "upstream", "remove", "lab")
 }

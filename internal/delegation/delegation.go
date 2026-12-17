@@ -168,7 +168,7 @@ type Result struct {
 
 // ErrBadRequest marks a delegation request that is malformed (as opposed to
 // one that is well-formed but exceeds the parent's scope).
-var ErrBadRequest = errors.New("malformed delegation request")
+var ErrBadRequest = errors.New("malformed delegation")
 
 // Service performs delegation. It holds the issuer's PUBLIC key only (via
 // the verifier): children are produced by Biscuit offline attenuation.

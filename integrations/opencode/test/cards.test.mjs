@@ -106,3 +106,19 @@ test("summaries distinguish identical verbs from two upstreams", () => {
   assert.match(text, /example\/query/)
   assert.match(text, /other\/query/)
 })
+
+test("full review accepts Go canonical key order but rejects altered values and grant order", () => {
+  const p = structuredClone(proposal)
+  p.proposed_scope.grants[1].constraints.address = { primitive: "exact", values: ["one  two\n"] }
+  const canonical = (scope) => JSON.stringify(scope, (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value)
+  p.diff = { mode: "full", full: canonical(p.proposed_scope) }
+  assert.equal(decision(p, true).digest, p.digest)
+  p.proposed_scope.grants.reverse()
+  assert.throws(() => decision(p, true), /match/)
+  p.proposed_scope.grants.reverse()
+  p.proposed_scope.grants[1].constraints.address.values[0] = "one two\n"
+  assert.throws(() => decision(p, true), /match/)
+})

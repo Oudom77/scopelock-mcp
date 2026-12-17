@@ -754,13 +754,13 @@ func (s *HTTPServer) handleOperatorDecide(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrNotFound):
-			writeJSONError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+			writeJSONError(w, http.StatusNotFound, "NOT_FOUND", DecisionDenialReason(err))
 		case errors.Is(err, ErrExceedsCeiling):
-			writeJSONError(w, http.StatusForbidden, "APPROVAL_CEILING_EXCEEDED", err.Error())
+			writeJSONError(w, http.StatusForbidden, "APPROVAL_CEILING_EXCEEDED", DecisionDenialReason(err))
 		case errors.Is(err, ErrExpired), errors.Is(err, ErrNotPending):
-			writeJSONError(w, http.StatusConflict, "PROPOSAL_NOT_PENDING", err.Error())
+			writeJSONError(w, http.StatusConflict, "PROPOSAL_NOT_PENDING", DecisionDenialReason(err))
 		default:
-			writeJSONError(w, http.StatusBadRequest, "INVALID_DECISION", err.Error())
+			writeJSONError(w, http.StatusBadRequest, "INVALID_DECISION", DecisionDenialReason(err))
 		}
 		return
 	}

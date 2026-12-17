@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/ed25519"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,6 +40,16 @@ func TestStartupRequiresSignedCurrentRegistry(t *testing.T) {
 			t.Fatal("gateway accepted bad manifest")
 		}
 	}
+	wrong, _, err := ed25519.GenerateKey(nil)
+	must(err)
+	pubPath := filepath.Join(keys, "issuer.pub")
+	for _, untrusted := range []ed25519.PublicKey{wrong, pub} {
+		must(os.WriteFile(pubPath, []byte(hex.EncodeToString(untrusted)), 0600))
+		bad()
+	}
+	must(os.WriteFile(pubPath, []byte(hex.EncodeToString(admin)), 0600))
+	_, err = startRegistry(dir, pub)
+	must(err)
 	first, err := os.ReadFile(path)
 	must(err)
 	var doc map[string]any

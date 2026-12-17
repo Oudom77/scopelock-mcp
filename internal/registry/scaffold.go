@@ -55,9 +55,11 @@ func scaffold(id string, t *mcp.Tool, fp string) (profile.Profile, error) {
 	for field, prop := range props {
 		spec := profile.ArgSpec{Bind: "UNREVIEWED", Required: true}
 		name := strings.ToLower(field)
-		switch {
-		case commandField(t.Name, name, prop):
+		command := commandField(t.Name, name, prop)
+		if command {
 			p.Effect = "write"
+		}
+		switch {
 		case prop.Type == "string" && len(prop.Enum) > 0:
 			spec.Primitive = "enum"
 			for _, v := range prop.Enum {
@@ -68,6 +70,10 @@ func scaffold(id string, t *mcp.Tool, fp string) (profile.Profile, error) {
 					break
 				}
 				spec.Enum = append(spec.Enum, s)
+			}
+		case command:
+			if prop.Type == "string" {
+				spec.Primitive = "exact"
 			}
 		case prop.Type == "string" && (prop.Format == "hostname" || name == "hostname"):
 			spec.Primitive = "hostname"
@@ -80,6 +86,8 @@ func scaffold(id string, t *mcp.Tool, fp string) (profile.Profile, error) {
 			if prop.Type == "integer" {
 				spec.Type = "int"
 			}
+		case prop.Type == "string":
+			spec.Primitive = "exact"
 		}
 		p.Arguments[field] = spec
 		p.Card.Fields = append(p.Card.Fields, field)
@@ -95,8 +103,11 @@ func checkBindings(p *profile.Profile, t *mcp.Tool) error {
 	}
 	for name, prop := range props {
 		spec, direct := p.Arguments[name]
-		if commandField(t.Name, name, prop) && (spec.Bind != "constrained" || spec.Primitive != "exact") {
+		if len(prop.Enum) == 0 && commandField(t.Name, name, prop) && (spec.Bind != "constrained" || spec.Primitive != "exact") {
 			return fmt.Errorf("registry: %q requires exact", name)
+		}
+		if len(prop.Enum) != 0 && spec.Primitive != "enum" {
+			return fmt.Errorf("registry: %q requires a reviewed enum allowlist", name)
 		}
 		if !direct {
 			if prop.Type != "string" {

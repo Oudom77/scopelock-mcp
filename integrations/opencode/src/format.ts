@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import type { AllowedSummary, ContextState, GrantView, ProposalView, ScopeDiff, GrantDisplay, DecisionPayload, ScopeV2 } from "./types.ts"
 
 const ID_PATTERN = /\b(?:ctx|cap|grant|slsess|prop|sess)_[a-zA-Z0-9_-]+\b/g
@@ -113,7 +114,8 @@ export function decision(p: ProposalView, approve: boolean, edited?: ScopeV2): D
     checkScope(p.proposed_scope, full)
     if (p.base_scope) checkScope(p.base_scope, full)
     if (edited) checkScope(edited, false)
-    if (full && JSON.stringify(JSON.parse(p.diff.full!)) !== JSON.stringify(p.proposed_scope)) {
+    // Go sorts object keys in canonical JSON but emits the proposal in struct order.
+    if (full && !isDeepStrictEqual(JSON.parse(p.diff.full!), p.proposed_scope)) {
       throw new Error("Full card does not match proposal")
     }
   }

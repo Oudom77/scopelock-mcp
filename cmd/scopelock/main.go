@@ -44,6 +44,7 @@ import (
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/registry"
 )
 
 type addresses struct {
@@ -532,12 +533,34 @@ func hostFlags(home string) (gateway, approval []string) {
 	return []string{"--host-adapter"}, []string{"--host-ui-secret", filepath.Join(home, "host-ui.secret")}
 }
 
+// Only reserve ports and launch the bundled mock for its signed local source.
+// A custom server may already own either of the default lab ports.
+func (a addresses) usesLocalLab(root string) (bool, error) {
+	issuer, err := auth.LoadPublicKey(filepath.Join(root, "secrets", "issuer.pub"))
+	if err != nil {
+		return false, err
+	}
+	manifest, err := registry.Load(root, issuer)
+	if err != nil {
+		return false, err
+	}
+	lab := manifest.Upstreams["lab"]
+	return lab.URL == "http://"+a.backend+"/mcp" && lab.Credential == "backend.secret", nil
+}
+
 func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh bool, hostHome string) (*stack, error) {
 	if err := ensureBootstrapped(root, false); err != nil {
 		return nil, err
 	}
 
-	ports := []string{a.backend, a.control, a.gateway}
+	localLab, err := a.usesLocalLab(root)
+	if err != nil {
+		return nil, err
+	}
+	ports := []string{a.gateway}
+	if localLab {
+		ports = append(ports, a.backend, a.control)
+	}
 	if !staticMode {
 		ports = append(ports, a.approval)
 	}
@@ -557,10 +580,6 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 		}
 	}
 
-	mockBin, err := resolveSibling("mock-tool-server")
-	if err != nil {
-		return nil, err
-	}
 	appBin, err := resolveSibling("scopelock-approval")
 	if err != nil {
 		return nil, err
@@ -609,25 +628,30 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 		return mp, nil
 	}
 
-	// 1. Start mock-tool-server with independent correlated execution log.
-	mockLog, mockLogPath, err := openLog("mock-tool-server.log")
-	if err != nil {
-		return fail(err)
-	}
-	mockCmd := exec.Command(mockBin,
-		"--listen", a.backend,
-		"--control-listen", a.control,
-		"--secret-file", filepath.Join(root, "secrets", "backend.secret"),
-		"--exec-log", filepath.Join(root, "state", "backend-exec.jsonl"),
-	)
-	mockCmd.Stdout = mockLog
-	mockCmd.Stderr = mockLog
-	mockProc, err := startProc("mock-tool-server", mockCmd, mockLogPath)
-	if err != nil {
-		return fail(err)
-	}
-	if err := waitWithProc(mockProc, func() bool { return isBackendReady("http://" + a.backend + "/mcp") }, 6*time.Second); err != nil {
-		return fail(err)
+	if localLab {
+		mockBin, err := resolveSibling("mock-tool-server")
+		if err != nil {
+			return fail(err)
+		}
+		mockLog, mockLogPath, err := openLog("mock-tool-server.log")
+		if err != nil {
+			return fail(err)
+		}
+		mockCmd := exec.Command(mockBin,
+			"--listen", a.backend,
+			"--control-listen", a.control,
+			"--secret-file", filepath.Join(root, "secrets", "backend.secret"),
+			"--exec-log", filepath.Join(root, "state", "backend-exec.jsonl"),
+		)
+		mockCmd.Stdout = mockLog
+		mockCmd.Stderr = mockLog
+		mockProc, err := startProc("mock-tool-server", mockCmd, mockLogPath)
+		if err != nil {
+			return fail(err)
+		}
+		if err := waitWithProc(mockProc, func() bool { return isBackendReady("http://" + a.backend + "/mcp") }, 6*time.Second); err != nil {
+			return fail(err)
+		}
 	}
 
 	// 2. Start scopelock-approval (dynamic mode) OR issue static task.cap.
@@ -921,7 +945,7 @@ func (a addresses) runOpenCode(args []string, out io.Writer) error {
 	}
 	var managed *stack
 	if !isHealthy("http://" + a.gateway + "/healthz") {
-		fmt.Fprintf(out, "[scopelock] Starting backend (%s), Mission Control (%s), and gateway (%s)...\n", a.backend, a.approval, a.gateway)
+		fmt.Fprintf(out, "[scopelock] Starting Mission Control (%s) and gateway (%s)...\n", a.approval, a.gateway)
 		st, err := a.startStack(root, false, true, true, false, home)
 		if err != nil {
 			return err
@@ -1031,11 +1055,20 @@ func (a addresses) cmdStatus() error {
 	fmt.Println("ScopeLock MCP service status:")
 	check("MCP Gateway", "http://"+a.gateway+"/healthz")
 	check("Mission Control", "http://"+a.approval+"/healthz")
-	if isBackendReady("http://" + a.backend + "/mcp") {
-		fmt.Printf("  %-22s UP   (http://%s/mcp, auth-protected)\n", "Protected Backend", a.backend)
-	} else {
-		allUp = false
-		fmt.Printf("  %-22s DOWN (http://%s/mcp)\n", "Protected Backend", a.backend)
+	localLab := true
+	if root, err := resolveWorkspaceRoot(); err == nil {
+		localLab, err = a.usesLocalLab(root)
+		if err != nil {
+			return err
+		}
+	}
+	if localLab {
+		if isBackendReady("http://" + a.backend + "/mcp") {
+			fmt.Printf("  %-22s UP   (http://%s/mcp, auth-protected)\n", "Protected Backend", a.backend)
+		} else {
+			allUp = false
+			fmt.Printf("  %-22s DOWN (http://%s/mcp)\n", "Protected Backend", a.backend)
+		}
 	}
 	if !allUp {
 		return errors.New("one or more ScopeLock services are down")

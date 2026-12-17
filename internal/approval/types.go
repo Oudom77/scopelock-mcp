@@ -105,11 +105,14 @@ type Proposal struct {
 	Digest               string          `json:"digest"`
 	Diff                 Card            `json:"diff"`
 	BaseScope            *policy.ScopeV2 `json:"base_scope,omitempty"`
-	ProposedScope        policy.ScopeV2  `json:"proposed_scope"`
-	ApprovedScope        *policy.ScopeV2 `json:"approved_scope,omitempty"`
-	ApprovedScopeHash    string          `json:"approved_scope_hash,omitempty"`
-	CapabilityID         string          `json:"capability_id,omitempty"`
-	CapabilityExpiresAt  *time.Time      `json:"capability_expires_at,omitempty"`
+	// OriginalScope is kept on edited records for server-side review checks.
+	// It is never supplied by clients or returned in a proposal snapshot.
+	OriginalScope       *policy.ScopeV2 `json:"original_scope,omitempty"`
+	ProposedScope       policy.ScopeV2  `json:"proposed_scope"`
+	ApprovedScope       *policy.ScopeV2 `json:"approved_scope,omitempty"`
+	ApprovedScopeHash   string          `json:"approved_scope_hash,omitempty"`
+	CapabilityID        string          `json:"capability_id,omitempty"`
+	CapabilityExpiresAt *time.Time      `json:"capability_expires_at,omitempty"`
 }
 
 // IssuedGrant is returned exactly once to the authenticated gateway when

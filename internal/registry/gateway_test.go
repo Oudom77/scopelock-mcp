@@ -1,6 +1,7 @@
 package registry_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -15,16 +16,20 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"scopelock-mcp/internal/adapter"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/delegation"
 	"scopelock-mcp/internal/firewall"
 	"scopelock-mcp/internal/mocktool"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/profile"
 	"scopelock-mcp/internal/registry"
+	"scopelock-mcp/internal/revocation"
+	"scopelock-mcp/internal/session"
 )
 
 func worker(t *testing.T, rt *registry.Runtime, pub ed25519.PublicKey) *mcp.ClientSession {
@@ -185,15 +190,12 @@ func TestOperatorFlow(t *testing.T) {
 			t.Fatal("scaffold accepted")
 		}
 		for field, spec := range p.Arguments {
-			want := map[string]string{"target": "cidr", "ports": "int_set", "hostname": "hostname", "mode": "enum"}[field]
+			want := map[string]string{"target": "cidr", "ports": "int_set", "hostname": "hostname", "mode": "enum", "flags": "exact", "command": "exact"}[field]
 			if spec.Bind != "UNREVIEWED" || spec.Primitive != want {
 				t.Fatalf("%s: %+v", field, spec)
 			}
 			spec.Bind = "constrained"
 			spec.Required = true
-			if want == "" {
-				spec.Primitive = "exact"
-			}
 			p.Arguments[field] = spec
 		}
 		if name == "run_command" {
@@ -209,6 +211,15 @@ func TestOperatorFlow(t *testing.T) {
 		}
 		must(t, os.WriteFile(path, encoded(t, p), 0600))
 		must(t, run("tools", "bind", op))
+		if name == "scan" {
+			changed := p.Clone()
+			changed.Card.Verb = "Different wording"
+			must(t, os.WriteFile(path, encoded(t, changed), 0600))
+			if run("tools", "enable", op) == nil {
+				t.Fatal("enabled changed working file")
+			}
+			must(t, os.WriteFile(path, encoded(t, p), 0600))
+		}
 		must(t, run("tools", "enable", op))
 	}
 	rt, cs := start()
@@ -250,9 +261,10 @@ func TestOperatorFlow(t *testing.T) {
 			t.Fatalf("dispatch mismatch %s", log)
 		}
 	}
-	if !strings.Contains(names(t, cs), "demo__lookup") {
-		t.Fatal("sibling unavailable")
+	if list := names(t, cs); !strings.Contains(list, "demo__lookup") || strings.Contains(list, "demo__scan") {
+		t.Fatal("unexpected catalog after drift", list)
 	}
+	exerciseAdapter(t, rt, key, logPath)
 	must(t, run("tools", "disable", "demo/lookup"))
 	must(t, run("tools", "remove", "demo/lookup"))
 	must(t, run("upstream", "remove", "demo"))
@@ -315,4 +327,79 @@ func TestListChangedNotification(t *testing.T) {
 
 func neverInvoke(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	panic("unexpected backend call")
+}
+
+// Drive the host plugin's API on the same signed registry after scan drift.
+// Exercise both a first mission and a full-mode expansion through the broker.
+func exerciseAdapter(t *testing.T, rt *registry.Runtime, key ed25519.PrivateKey, logPath string) {
+	t.Helper()
+	v, err := auth.NewVerifier(key.Public().(ed25519.PublicKey), "test", rt.Profiles())
+	must(t, err)
+	sessions, err := session.NewRegistry("", nil)
+	must(t, err)
+	rev, err := revocation.New("", nil)
+	must(t, err)
+	br, err := broker.New(v, sessions, rev, time.Minute, nil)
+	must(t, err)
+	svc, err := approval.NewService(approval.ServiceConfig{IssuerKey: key, Audience: "test", Profiles: rt.Profiles(), Revocation: rev})
+	must(t, err)
+	app, err := approval.NewHTTPServer(approval.ServerConfig{Service: svc, GatewaySecret: "gateway", OperatorSecret: "operator"})
+	must(t, err)
+	client, err := approval.NewClient("http://127.0.0.1", "gateway")
+	must(t, err)
+	client.HTTPClient = httptest.NewTestServer(t, app.Handler()).Client()
+	gw, err := firewall.New(firewall.Config{Registry: rt, Verifier: v, Broker: br, Revocation: rev, ApprovalClient: client, Audit: &audit.Recorder{}, OrchestratorToken: "orch", Delegation: &delegation.Service{Verifier: v, Store: delegation.NewStore(0, nil)}})
+	must(t, err)
+	h, err := adapter.New(t.Context(), gw, "adapter")
+	must(t, err)
+	var who struct {
+		Token string `json:"session_token"`
+	}
+	post := func(path string, in, out any) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), "POST", "/adapter/v1/"+path, bytes.NewReader(encoded(t, in)))
+		req.Header.Set("Authorization", "Bearer adapter")
+		req.Header.Set(firewall.HeaderSessionToken, who.Token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		must(t, json.Unmarshal(w.Body.Bytes(), out))
+	}
+	post("sessions", map[string]string{"host": "opencode", "host_session_id": "first"}, &who)
+	for i, tc := range []struct{ name, field, value, kind, mode string }{
+		{"lookup", "hostname", "BÜCHER.Example.org", "mission", "diff"},
+		{"run_command", "command", "  echo  only  ", "expand", "full"},
+	} {
+		in := map[string]any{"tool": "demo__" + tc.name, "args": map[string]string{tc.field: tc.value}}
+		var res struct {
+			Status, Kind, Digest string
+			ID                   string `json:"proposal_id"`
+			Diff                 approval.Card
+		}
+		post("call", in, &res)
+		if res.Status != "needs_approval" || res.Kind != tc.kind || res.Diff.Mode != tc.mode {
+			t.Fatal(res)
+		}
+		p, ok := svc.Get(res.ID)
+		if !ok || p.Digest != res.Digest || len(p.ProposedScope.Grants) != i+1 {
+			t.Fatal("wrong proposal")
+		}
+		if i == 1 && !strings.Contains(res.Diff.Full, tc.value) {
+			t.Fatal("missing literal")
+		}
+		_, err = svc.Decide(res.ID, approval.DecisionInput{Digest: res.Digest, Approve: true})
+		must(t, err)
+		in["proposal_id"], in["wait_s"] = res.ID, 3
+		post("call", in, &res)
+		if res.Status != "ok" {
+			t.Fatal(res)
+		}
+	}
+	log, err := os.ReadFile(logPath)
+	must(t, err)
+	if bytes.Count(log, []byte("\n")) != 6 {
+		t.Fatal("unexpected dispatch count", string(log))
+	}
 }

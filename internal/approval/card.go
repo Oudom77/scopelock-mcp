@@ -83,9 +83,30 @@ func (v GrantView) Summary() string {
 // RenderCard receives normalized scopes. When an exact description is
 // unavailable, the entire canonical proposal replaces the difference.
 func RenderCard(old, next policy.ScopeV2, profiles *policy.ProfileMap) Card {
+	return renderCard(old, next, profiles, false)
+}
+
+// Unedited expansions use a diff. Once edited, compare the resulting
+// authority to the active mission, or to the original request if none exists.
+// Derive the mode again before signing, independently of the stored card.
+func (p Proposal) reviewCard(profiles *policy.ProfileMap) Card {
+	var base policy.ScopeV2
+	reference := p.OriginalScope
+	if p.BaseScope != nil {
+		base = *p.BaseScope
+		reference = p.BaseScope
+	}
+	widened := p.OriginalScope != nil && !p.ProposedScope.SubsetOf(*reference)
+	return renderCard(base, p.ProposedScope, profiles, widened)
+}
+
+func renderCard(old, next policy.ScopeV2, profiles *policy.ProfileMap, forceFull bool) Card {
 	card := Card{Mode: "diff", Current: []GrantView{}, Add: []GrantView{}, Changes: []Change{}}
 	full := func() Card {
-		raw, _ := next.CanonicalJSON()
+		raw, err := next.CanonicalJSON()
+		if err != nil {
+			return Card{Mode: "invalid"}
+		}
 		return Card{Mode: "full", Full: string(raw), Current: []GrantView{}, Add: []GrantView{}, Changes: []Change{}}
 	}
 	for _, sc := range []policy.ScopeV2{old, next} {
@@ -96,6 +117,9 @@ func RenderCard(old, next policy.ScopeV2, profiles *policy.ProfileMap) Card {
 				}
 			}
 		}
+	}
+	if forceFull {
+		return full()
 	}
 	for _, g := range old.Grants {
 		v, ok := Describe(g, profiles)
@@ -154,6 +178,7 @@ func cloneViews(views []GrantView) []GrantView {
 
 func (p Proposal) snapshot() Proposal {
 	// No slice, map or pointer in the pending record may escape the lock.
+	p.OriginalScope = nil
 	p.ExplicitRequirements = slices.Clone(p.ExplicitRequirements)
 	p.InferredPermissions = slices.Clone(p.InferredPermissions)
 	p.AmbiguousOrMissing = slices.Clone(p.AmbiguousOrMissing)

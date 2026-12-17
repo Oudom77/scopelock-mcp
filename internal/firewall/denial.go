@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/primitive"
 )
@@ -130,7 +132,24 @@ func hasScope(s policy.ScopeV2) bool {
 // concise, non-secret reason. It runs only after the authorization decision
 // has been made and never changes it. Tokens, cap_ handles, and slsess_
 // session tokens are never written.
-func enrichScopeDenial(ev *audit.Event, req policy.Request, granted policy.ScopeV2, trusted bool) {
+func enrichScopeDenial(ev *audit.Event, req policy.Request, granted policy.ScopeV2, trusted bool, rejection error) {
+	// Field names alone cannot select legacy diagnostics. For other contracts
+	// and bindings even a field named "target" could contain a command.
+	ev.Reason = auth.DenialReason(rejection)
+	p, ok := labpolicy.Profiles().Lookup(req.Tool)
+	if !ok || p.Contract != req.Contract {
+		return
+	}
+	fields := p.ConstrainedFields()
+	if len(fields) != len(req.Args.Constrained) {
+		return
+	}
+	for name, arg := range req.Args.Constrained {
+		if fields[name] != arg.Primitive {
+			return
+		}
+	}
+	ev.Reason = rejection.Error()
 	d := describeScopeDenial(req, granted, trusted)
 	if ev.Params == nil {
 		ev.Params = map[string]any{}

@@ -18,6 +18,19 @@ var (
 	ErrExceedsCeiling  = errors.New("approval: requested scope exceeds administrator ceiling")
 )
 
+// DecisionDenialReason gives the operator a stable reason without echoing
+// untrusted argument values from a rejected scope edit.
+func DecisionDenialReason(err error) string {
+	switch {
+	case errors.Is(err, ErrInvalidProposal):
+		return "invalid edit"
+	case errors.Is(err, ErrExceedsCeiling):
+		return "ceiling"
+	default:
+		return err.Error()
+	}
+}
+
 // LoadCeiling reads an administrator maximum-policy JSON file (compatible with
 // configs/root-policy.json).
 func LoadCeiling(path string) (*Ceiling, error) { return LoadCeilingFor(path, labpolicy.Profiles()) }
