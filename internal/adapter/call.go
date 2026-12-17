@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/internal/audit"
+	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/firewall"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/session"
@@ -48,7 +49,7 @@ func message(reason string) string {
 	case "audit_unavailable":
 		return "The decision could not be logged. Check execution before retrying."
 	case "tool_contract_mismatch":
-		return "The protected tool definition changed."
+		return auth.ErrPolicyChanged.Error() + "."
 	case "needs_approval":
 		return "Waiting for human approval."
 	default:
@@ -124,8 +125,12 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 	} else {
 		reason = "cancelled"
 	}
-	s.events.add(caller.ContextID, caller.ID, "denied", "Could not "+summary+". "+message(reason), detail)
-	respond(w, 200, object{"status": "denied", "reason": reason, "message": message(reason), "allowed": allowed})
+	text := message(reason)
+	if reason == "outside_scope" && resp.Reason == auth.ErrPolicyChanged.Error() {
+		text = resp.Reason + "."
+	}
+	s.events.add(caller.ContextID, caller.ID, "denied", "Could not "+summary+". "+text, detail)
+	respond(w, 200, object{"status": "denied", "reason": reason, "message": text, "allowed": allowed})
 }
 
 func (s *server) checkLocked(tree *mission, caller session.Session) string {

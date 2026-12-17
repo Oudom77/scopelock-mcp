@@ -103,14 +103,16 @@ For static access, `scopelock-admin issue --policy configs/root-policy.json --ou
 
 ## GitHub example
 
-Use a fresh workspace with the built binaries in `bin/`, the issuer keys from first setup and the bundled `configs/tools/github/` directory. The stdio fixture reads only in-memory files. Generate a disposable token locally and keep it out of the shell environment.
+Use a fresh workspace with the built binaries in `bin/` and the issuer keys from first setup. Set `fixture` to the bundled GitHub directory in your source checkout. Compare the review preview and contract hash with the bundled profile before replacing the generated scaffold. The stdio fixture reads only in-memory files. Generate a disposable token locally and keep it out of the shell environment.
 
 ```sh
+fixture=/absolute/path/to/scopelock-mcp/configs/tools/github
 (umask 077 && set -C && openssl rand -hex 32 > secrets/github.secret)
 scopelock-admin upstream add github --stdio './bin/mock-github-server --log state/github-calls.jsonl' --credential github.secret
 scopelock-admin tools discover github
 scopelock-admin tools review github/get_file_contents
-# Compare the preview and pin with configs/tools/github/get_file_contents.json.
+# After comparing the preview and pin with "$fixture/get_file_contents.json"
+cp "$fixture/get_file_contents.json" "$fixture/policy.json" configs/tools/github/
 scopelock-admin tools bind github/get_file_contents
 scopelock-admin tools enable github/get_file_contents
 scopelock-admin tools list
@@ -120,6 +122,8 @@ scopelock-admin issue --policy configs/tools/github/policy.json --out state/task
 Discovery quarantines all four tools. Enable only the read. Leave both writes and `search_code` quarantined. The fixture's search pagination schema uses an unsupported `maximum` keyword. Repository-scoped search would also need a dedicated query qualifier validator.
 
 Try `github__get_file_contents` with `{"owner":"acme","repo":"site","path":"docs/README.md","ref":"refs/heads/main"}`. The `repo` composite lowercases owner and name. The `path_prefix` grant covers `docs` and its descendants, case-sensitively. The fixture defaults an omitted ref to `refs/heads/main`, but the reviewed profile **requires an explicit ref**. Missing refs and bare names are denied. The `git_ref` grant allows only that branch, `refs/tags/v1` and the full SHA in `policy.json`. A denial adds no line to `state/github-calls.jsonl`.
+
+**Real GitHub repositories.** ScopeLock checks the requested path against the allowed prefix. If the server follows a symlink under `docs/`, it can return a file outside that directory. Verify the server’s symlink handling before relying on this grant for isolation.
 
 `manifest.json` is a review snapshot including the upstream command and credential filename. Always generate the signed registry locally. Run `GOPROXY=off go test -count=1 ./tests/github` with cached dependencies to replay the example offline. For the integration branch, run `tests/github/config_only_test.sh generic` to check changed paths.
 

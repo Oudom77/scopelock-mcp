@@ -335,7 +335,7 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 	op, _ := key.OperationID()
 	if g.cfg.Registry.State(op) == registry.Disabled {
 		ev.Contract.Status = "disabled"
-		deny(&ev, audit.ToolContractMismatch, "disabled pending review")
+		deny(&ev, audit.ToolContractMismatch, auth.ErrPolicyChanged.Error()+" (disabled pending review)")
 		return g.record(ev, nil)
 	}
 	if !ok {
@@ -481,7 +481,7 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		}
 	}
 
-	inf, err := g.cfg.Verifier.Authorize(token, req)
+	inf, recheck, err := g.cfg.Verifier.AuthorizeForDispatch(token, req)
 	setCapability(&ev, inf)
 	if err != nil {
 		if auth.KindOf(err) == auth.KindInvalid {
@@ -513,9 +513,7 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		// Bind the ambient contract to this connection's live definition.
 		// Repeat authorization at dispatch so time and revocation cannot
 		// become stale while the upstream catalog is read.
-		req.Contract = contract.Actual
-		req.Now = g.cfg.Now()
-		if _, err := g.cfg.Verifier.Authorize(token, req); err != nil {
+		if err := recheck(g.cfg.Now(), contract.Actual); err != nil {
 			denyAuth(&ev, err, audit.CapabilityScopeDenied)
 			return err
 		}
@@ -535,7 +533,7 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	switch {
 	case errors.Is(err, backend.ErrContract) || err == nil && !checked:
 		deny(&ev, audit.ToolContractMismatch,
-			"the upstream tool definition does not match the administrator-approved contract ("+ev.Contract.Status+"); the tool was not called")
+			auth.ErrPolicyChanged.Error()+" (upstream contract "+ev.Contract.Status+")")
 		return g.record(ev, nil)
 	case err != nil:
 		deny(&ev, audit.UpstreamUnavailable, "the protected tool server could not be reached or verified; failing closed")

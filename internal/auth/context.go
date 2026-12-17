@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"sync"
 	"time"
 
 	"github.com/eclipse-biscuit/biscuit-go/v2"
@@ -74,10 +75,15 @@ func buildBlock(key ed25519.PrivateKey, symbols *datalog.SymbolTable, parsed bis
 }
 
 // biscuit-go exposes the block encoder only through a token builder.
-// Use a disposable key solely to encode the expected protobuf. Only the
-// embedded block bytes are compared, never this temporary token's signature.
-func encodedBlock(symbols *datalog.SymbolTable, parsed biscuit.ParsedBlock, ctx string) ([]byte, error) {
+// This process-local key is only for encoding expected blocks. Its signatures
+// are discarded and it is never used for issuance or verification.
+var encodingKey = sync.OnceValues(func() (ed25519.PrivateKey, error) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
+	return key, err
+})
+
+func encodedBlock(symbols *datalog.SymbolTable, parsed biscuit.ParsedBlock, ctx string) ([]byte, error) {
+	key, err := encodingKey()
 	if err != nil {
 		return nil, err
 	}
@@ -99,57 +105,57 @@ func encodedBlock(symbols *datalog.SymbolTable, parsed biscuit.ParsedBlock, ctx 
 // verifiedScopes checks the entire signed syntax, including the symbol
 // table, rights and semantics check. A matching predicate number alone
 // would not bind its meaning. The caller verifies signatures separately.
-func verifiedScopes(token []byte, profiles *policy.ProfileMap, preflight bool) (policy.ScopeV2, error) {
+func verifiedScopes(token []byte, profiles *policy.ProfileMap, preflight bool) ([]policy.ScopeV2, error) {
 	var wire pb.Biscuit
 	if err := proto.Unmarshal(token, &wire); err != nil {
-		return policy.ScopeV2{}, err
+		return nil, err
 	}
 	var symbols datalog.SymbolTable
-	var parent policy.ScopeV2
+	scopes := make([]policy.ScopeV2, 0, len(wire.Blocks)+1)
 	invalid := &Error{KindInvalid, "missing or inconsistent v2 block context or checks"}
 	for i, signed := range append([]*pb.SignedBlock{wire.Authority}, wire.Blocks...) {
 		var block pb.Block
 		var sc policy.ScopeV2
 		if proto.Unmarshal(signed.Block, &block) != nil || strictjson.Decode([]byte(block.GetContext()), &sc) != nil {
-			return policy.ScopeV2{}, invalid
+			return nil, invalid
 		}
 		norm, err := sc.NormalizeSignedBlock(profiles)
 		if err != nil {
-			return policy.ScopeV2{}, invalid
+			return nil, invalid
 		}
 		audience := norm.Audience
 		if i > 0 {
-			audience = parent.Audience
+			audience = scopes[i-1].Audience
 		}
 		compiled, err := compile.Reconstruct(norm, audience, profiles, i == 0)
 		if err != nil {
-			return policy.ScopeV2{}, invalid
+			return nil, invalid
 		}
 		parsed, err := compiled.ToBiscuit()
 		if err != nil {
-			return policy.ScopeV2{}, invalid
+			return nil, invalid
 		}
 		raw, err := norm.CanonicalJSON()
 		ctx := string(raw)
 		if err != nil || ctx != block.GetContext() {
-			return policy.ScopeV2{}, invalid
+			return nil, invalid
 		}
 		expected, err := encodedBlock(&symbols, parsed, ctx)
 		if err != nil {
-			return policy.ScopeV2{}, invalid
+			return nil, invalid
 		}
 		if !bytes.Equal(expected, signed.Block) {
 			if i == 0 || !onlyInertFacts(&symbols, &block, signed.Block, expected) {
-				return policy.ScopeV2{}, invalid
+				return nil, invalid
 			}
 		}
-		if preflight && i > 0 && !norm.SubsetOf(parent) {
-			return policy.ScopeV2{}, &Error{KindScope, "delegation block exceeds its parent"}
+		if preflight && i > 0 && !norm.SubsetOf(scopes[i-1]) {
+			return nil, &Error{KindScope, "delegation block exceeds its parent"}
 		}
 		symbols = append(symbols, block.Symbols...)
-		parent = norm
+		scopes = append(scopes, norm)
 	}
-	return parent, nil
+	return scopes, nil
 }
 
 // A holder may append local facts. Accept only fresh predicate symbols

@@ -165,11 +165,15 @@ func safeAuthorizer(b *biscuit.Biscuit, pub ed25519.PublicKey) (a biscuit.Author
 			err = errors.New("capability signature verification panic")
 		}
 	}()
-	return b.Authorizer(pub, biscuit.WithWorldOptions(
+	return b.Authorizer(pub, worldLimits())
+}
+
+func worldLimits() biscuit.AuthorizerOption {
+	return biscuit.WithWorldOptions(
 		datalog.WithMaxDuration(maxDatalogDuration),
 		datalog.WithMaxFacts(maxDatalogFacts),
 		datalog.WithMaxIterations(maxDatalogIterations),
-	))
+	)
 }
 
 func safeAuthorize(a biscuit.Authorizer) (err error) {
@@ -251,12 +255,12 @@ func (v *Verifier) Inspect(token []byte) (Info, error) {
 	if _, err := safeAuthorizer(b, v.pub); err != nil {
 		return Info{}, &Error{Kind: KindInvalid, Detail: "capability signature verification failed"}
 	}
-	sc, err := verifiedScopes(token, v.profiles, true)
+	scopes, err := verifiedScopes(token, v.profiles, true)
 	if err != nil {
 		return Info{}, err
 	}
 	inf := info(b)
-	inf.Scope = sc
+	inf.Scope = scopes[len(scopes)-1]
 	return inf, nil
 }
 
@@ -288,36 +292,100 @@ func shortID(b []byte) string {
 // checks plus the deny-by-default policy against req. A nil error is the only
 // outcome that permits the operation.
 func (v *Verifier) Authorize(token []byte, req policy.Request) (Info, error) {
+	inf, _, err := v.AuthorizeForDispatch(token, req)
+	return inf, err
+}
+
+// AuthorizeForDispatch returns a call-local recheck only after both signature
+// and syntax verification and a successful authorization. The caller must
+// still check revocation and the live tool definition before dispatch.
+func (v *Verifier) AuthorizeForDispatch(token []byte, req policy.Request) (Info, func(time.Time, string) error, error) {
 	if req.Now.IsZero() || req.Now.Unix() <= 0 {
-		return Info{}, &Error{Kind: KindInvalid, Detail: "request timestamp is required"}
+		return Info{}, nil, &Error{Kind: KindInvalid, Detail: "request timestamp is required"}
 	}
 	b, err := unmarshal(token)
 	if err != nil {
-		return Info{}, err
+		return Info{}, nil, err
 	}
 	a, err := safeAuthorizer(b, v.pub)
 	if err != nil {
-		return Info{}, &Error{KindInvalid, "capability signature verification failed"}
+		return Info{}, nil, &Error{KindInvalid, "capability signature verification failed"}
 	}
-	if _, err = verifiedScopes(token, v.profiles, false); err != nil {
-		return Info{}, err
+	scopes, err := verifiedScopes(token, v.profiles, false)
+	if err != nil {
+		return Info{}, nil, err
 	}
 	inf := info(b)
-	err = v.evaluate(a, inf.Depth, req)
-	if err == nil {
-		return inf, nil
+	if err := v.evaluateRequest(b, a, req); err != nil {
+		if KindOf(err) == KindScope && policyChanged(scopes, req) {
+			err = ErrPolicyChanged
+		}
+		return inf, nil, err
 	}
+
+	// biscuit.NewVerifier skips signature verification. Use it only on the
+	// exact parsed token verified above. Reset would retain old ambient facts.
+	recheck := func(now time.Time, contract string) (err error) {
+		defer func() {
+			if recover() != nil {
+				err = &Error{KindInvalid, "capability dispatch verification failed"}
+			}
+		}()
+		if now.IsZero() || now.Unix() <= 0 {
+			return &Error{KindInvalid, "request timestamp is required"}
+		}
+		fresh, err := biscuit.NewVerifier(b, worldLimits())
+		if err != nil {
+			return &Error{KindInvalid, "capability dispatch verification failed"}
+		}
+		current := req
+		current.Now, current.Contract = now, contract
+		return v.evaluateRequest(b, fresh, current)
+	}
+	return inf, recheck, nil
+}
+
+func (v *Verifier) evaluateRequest(b *biscuit.Biscuit, a biscuit.Authorizer, req policy.Request) error {
+	err := v.evaluate(a, b.BlockCount(), req)
 	if KindOf(err) == KindScope {
 		// Diagnose expiry using the real verifier: every time check ScopeLock
 		// writes is an upper bound, so a token that passes at the epoch but
 		// not now failed only because it expired.
 		past := req
 		past.Now = time.Unix(1, 0)
-		if retry, e := safeAuthorizer(b, v.pub); e == nil && v.evaluate(retry, inf.Depth, past) == nil {
-			return inf, &Error{Kind: KindExpired, Detail: "capability has expired"}
+		if retry, e := safeAuthorizer(b, v.pub); e == nil && v.evaluate(retry, b.BlockCount(), past) == nil {
+			return &Error{Kind: KindExpired, Detail: "capability has expired"}
 		}
 	}
-	return inf, err
+	return err
+}
+
+// ErrPolicyChanged is a scope denial with a non-secret diagnostic.
+var ErrPolicyChanged = &Error{KindScope, "The tool's policy changed and needs re-approval"}
+
+// Each block must independently grant the operation. Diagnose drift only
+// after denial, when a block names the tool but has no current alternative.
+func policyChanged(scopes []policy.ScopeV2, req policy.Request) bool {
+	if req.Args == nil {
+		return false
+	}
+	for _, sc := range scopes {
+		stale := false
+		for _, g := range sc.Grants {
+			if g.Tool != req.Tool {
+				continue
+			}
+			if g.Contract == req.Contract && g.Profile == req.Args.ProfileDigest {
+				stale = false
+				break
+			}
+			stale = true
+		}
+		if stale {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *Verifier) evaluate(a biscuit.Authorizer, depth int, req policy.Request) error {

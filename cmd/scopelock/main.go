@@ -43,6 +43,7 @@ import (
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/launcher"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/registry"
 )
@@ -616,7 +617,7 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 
 	startProc := func(name string, cmd *exec.Cmd, logPath string) (*managedProc, error) {
 		cmd.Dir = root
-		cmd.Env = strippedScopeLockEnv(os.Environ())
+		cmd.Env = launcher.StripEnv(os.Environ())
 		if name == "scopelock-gateway" && hostHome != "" {
 			cmd.Env = append(cmd.Env, "SCOPELOCK_HOME="+hostHome)
 		}
@@ -674,7 +675,7 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 			"--out", filepath.Join(root, "state", "task.cap"),
 		)
 		issueCmd.Dir = root
-		issueCmd.Env = strippedScopeLockEnv(os.Environ())
+		issueCmd.Env = launcher.StripEnv(os.Environ())
 		if out, err := issueCmd.CombinedOutput(); err != nil {
 			return fail(fmt.Errorf("issue static capability: %w\n%s", err, string(out)))
 		}
@@ -961,8 +962,8 @@ func (a addresses) runOpenCode(args []string, out io.Writer) error {
 		return err
 	}
 
-	ocArgs := buildOpenCodeArgs(args)
-	env := filteredEnvForOpenCode(os.Environ(), home, a)
+	ocArgs := launcher.OpenCodeArgs(args)
+	env := launcher.OpenCodeEnv(os.Environ(), home, a.gateway, a.approval)
 
 	c := exec.Command(ocBin, ocArgs...)
 	c.Dir = root
@@ -991,55 +992,6 @@ func (a addresses) runOpenCode(args []string, out io.Writer) error {
 		<-waitCh
 		return nil
 	}
-}
-
-func buildOpenCodeArgs(args []string) []string {
-	// Strip a leading "--" separator if passed (e.g. `scopelock opencode -- --model ...`).
-	if len(args) > 0 && args[0] == "--" {
-		args = args[1:]
-	}
-	for _, a := range args {
-		if a == "--standalone" || a == "--server" || strings.HasPrefix(a, "--server=") ||
-			a == "--help" || a == "-h" || a == "--version" || a == "-v" {
-			return args
-		}
-	}
-	return append([]string{"--standalone"}, args...)
-}
-
-// strippedScopeLockEnv removes all SCOPELOCK_* environment variables so child
-// processes never accidentally inherit unrelated secrets from the caller shell.
-func strippedScopeLockEnv(base []string) []string {
-	out := make([]string, 0, len(base))
-	for _, kv := range base {
-		k, _, ok := strings.Cut(kv, "=")
-		if ok && strings.HasPrefix(k, "SCOPELOCK_") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
-}
-
-// filteredEnvForOpenCode strips every SCOPELOCK_* variable from the caller's
-// environment and injects only non-secret Flow configuration derived from the
-// launcher's own loopback addresses (SCOPELOCK_HOME, SCOPELOCK_ADAPTER_URL,
-// SCOPELOCK_APPROVAL_URL). Caller-supplied SCOPELOCK_* URL overrides are
-// ignored so an untrusted environment cannot redirect plugin credentials off
-// loopback. No ScopeLock secret or bearer token is ever placed in OpenCode's
-// environment.
-func filteredEnvForOpenCode(base []string, home string, a addresses) []string {
-	out := strippedScopeLockEnv(base)
-	if home != "" {
-		out = append(out, "SCOPELOCK_HOME="+home)
-	}
-	if a.gateway != "" {
-		out = append(out, "SCOPELOCK_ADAPTER_URL=http://"+a.gateway)
-	}
-	if a.approval != "" {
-		out = append(out, "SCOPELOCK_APPROVAL_URL=http://"+a.approval)
-	}
-	return out
 }
 
 func (a addresses) cmdStatus() error {

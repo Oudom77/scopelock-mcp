@@ -1,6 +1,5 @@
 // Test the real admin CLI, signed registry, worker MCP server and host adapter.
-// The only subprocess transport is stdio. Like internal/conformance, we link
-// the non-importable launcher as a test file to exercise its actual env builder.
+// The only subprocess transport is stdio.
 package main
 
 import (
@@ -191,10 +190,6 @@ func TestGitHub(t *testing.T) {
 	t.Run("approval", func(t *testing.T) { exerciseHost(t, gw, svc, secret, m.Tools[op].Profile) })
 	t.Run("searchCannotBind", func(t *testing.T) { rejectSearch(t, discovered) })
 	t.Run("credentialIsolation", func(t *testing.T) {
-		addrs, err := resolveAddresses(".")
-		check(t, err)
-		secret.grep(t, "agent environment", encode(t, filteredEnvForOpenCode(os.Environ(), root, addrs)))
-		secret.grep(t, "agent argv", encode(t, buildOpenCodeArgs(nil)))
 		secret.grep(t, "registry and upstream argv", read(t, "state/registry.json"))
 		secret.grep(t, "gateway audit log", events.Bytes())
 		secret.grep(t, "upstream calls", read(t, callLog))

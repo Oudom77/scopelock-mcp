@@ -164,17 +164,18 @@ func TestExpansionCannotEditPriorGrant(t *testing.T) {
 	}
 }
 
-func labWording(src string) bool {
-	compact := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' {
-			return r
-		}
-		if r == ' ' || r == '_' || r == '-' || r == '\t' {
-			return -1
-		}
-		return r
-	}, strings.ToLower(src))
-	for _, term := range []string{"scantcp", "readlabartifact", "tcpport", "labartifact", "runcommand"} {
+func toolWording(src string) bool {
+	compact := strings.NewReplacer(" ", "", "_", "", "-", "", "\t", "").Replace(strings.ToLower(src))
+	// Check legacy labels before removing path separators so a shell example
+	// such as /dev/tcp/.../PORT doesn't look like a card label.
+	if strings.Contains(compact, "tcpport") || strings.Contains(compact, "labartifact") {
+		return true
+	}
+	compact = strings.NewReplacer(".", "", "/", "").Replace(compact)
+	for _, term := range []string{
+		"scantcp", "readlabartifact", "runcommand",
+		"getfilecontents", "searchcode", "createorupdatefile", "pushfiles",
+	} {
 		if strings.Contains(compact, term) {
 			return true
 		}
@@ -182,16 +183,20 @@ func labWording(src string) bool {
 	return false
 }
 
-func TestLabWordingVariants(t *testing.T) {
-	for _, term := range []string{"scanTcp", "ScanTCP", "scan-tcp", "scan_tcp", "TCP Ports", "Lab Artifacts", "ReadLabArtifact", "read-lab-artifact", "run_command"} {
-		if !labWording(term) {
+func TestToolWordingVariants(t *testing.T) {
+	for _, term := range []string{
+		"scanTcp", "ScanTCP", "scan-tcp", "scan_tcp", "TCP Ports", "Lab Artifacts", "ReadLabArtifact", "read-lab-artifact", "run_command",
+		"lab.scan_tcp", "lab/scan.tcp", "github/get_file_contents", "github__get_file_contents", "get/file/contents",
+		"github.search_code", "create_or_update_file", "push_files",
+	} {
+		if !toolWording(term) {
 			t.Errorf("missed %q", term)
 		}
 	}
 }
 
-func TestApprovalUIsHaveNoLabToolNames(t *testing.T) {
-	for _, root := range []string{".", "../../integrations/opencode/src"} {
+func TestApprovalUIsHaveNoToolNames(t *testing.T) {
+	for _, root := range []string{".", "../adapter", "../launcher", "../firewall/host.go", "../../integrations/opencode/src"} {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -203,7 +208,7 @@ func TestApprovalUIsHaveNoLabToolNames(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if labWording(string(data)) {
+			if toolWording(string(data)) {
 				t.Errorf("%s contains hard-coded tool wording", path)
 			}
 			return nil

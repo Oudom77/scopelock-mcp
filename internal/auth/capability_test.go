@@ -884,3 +884,34 @@ func TestPreflightRejectsScalarWideningAtAnyBlock(t *testing.T) {
 		})
 	}
 }
+
+func TestDispatchRequiresVerifiedToken(t *testing.T) {
+	f := newFixture(t)
+	req := scan("192.168.56.110", f.now, 80)
+	_, recheck, err := f.v.AuthorizeForDispatch(f.root, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recheck(f.now, strings.Repeat("0", 64)); KindOf(err) != KindScope {
+		t.Fatalf("changed live contract: %v", err)
+	}
+	if err := recheck(time.Time{}, req.Contract); KindOf(err) != KindInvalid {
+		t.Fatalf("missing timestamp: %v", err)
+	}
+	// A valid Biscuit signature alone cannot authorize unexpected syntax.
+	extra := appendRaw(t, f.root, "check if true;")
+	var wire pb.Biscuit
+	if err := proto.Unmarshal(f.root, &wire); err != nil {
+		t.Fatal(err)
+	}
+	wire.Authority.Signature[0] ^= 1
+	forged, err := proto.Marshal(&wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range [][]byte{extra, forged} {
+		if _, check, err := f.v.AuthorizeForDispatch(tok, req); check != nil || KindOf(err) != KindInvalid {
+			t.Fatalf("expected invalid token without dispatch callback, got %v", err)
+		}
+	}
+}

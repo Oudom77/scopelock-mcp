@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -133,6 +134,10 @@ func hasScope(s policy.ScopeV2) bool {
 // has been made and never changes it. Tokens, cap_ handles, and slsess_
 // session tokens are never written.
 func enrichScopeDenial(ev *audit.Event, req policy.Request, granted policy.ScopeV2, trusted bool, rejection error) {
+	if errors.Is(rejection, auth.ErrPolicyChanged) {
+		ev.Reason = auth.ErrPolicyChanged.Error()
+		return
+	}
 	// Field names alone cannot select legacy diagnostics. For other contracts
 	// and bindings even a field named "target" could contain a command.
 	ev.Reason = auth.DenialReason(rejection)

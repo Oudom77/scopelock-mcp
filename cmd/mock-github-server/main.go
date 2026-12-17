@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/strictjson"
 )
 
 type file struct{ Owner, Repo, Path, Ref string }
@@ -69,7 +70,7 @@ func definitions() []*mcp.Tool {
 func call(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	if req.Params.Name == "get_file_contents" {
 		f := file{Ref: mainRef}
-		if json.Unmarshal(req.Params.Arguments, &f) == nil {
+		if strictjson.Decode(req.Params.Arguments, &f) == nil {
 			if body, ok := files[f]; ok {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: body}}}, nil
 			}

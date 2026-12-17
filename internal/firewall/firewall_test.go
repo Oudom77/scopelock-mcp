@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +24,9 @@ import (
 	"scopelock-mcp/internal/backend"
 	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/delegation"
+	"scopelock-mcp/internal/mocktool"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/profile"
 	"scopelock-mcp/internal/revocation"
 	"scopelock-mcp/internal/session"
 	"scopelock-mcp/internal/testcap"
@@ -454,5 +460,103 @@ func TestRegistryDenialKeepsLiteralOutOfAudit(t *testing.T) {
 		if err != nil || ev.Reason != auth.DenialReason(rejection) || strings.Contains(string(raw), literal) {
 			t.Fatal(string(raw), err)
 		}
+	}
+}
+
+func TestStaleGrantNeedsReapproval(t *testing.T) {
+	for _, change := range []string{"profile", "contract"} {
+		t.Run(change, func(t *testing.T) {
+			l := newLab(t)
+			sc := labpolicy.ScopeV2(l.v.Audience(), l.now.Add(time.Hour), []string{"192.168.56.0/24"}, []int{80}, nil)
+			g := &sc.Grants[0]
+			p, _ := labpolicy.Profiles().Lookup(g.Tool)
+			tool := labpolicy.Definitions()[g.Tool.Tool]
+			if change == "profile" {
+				p.Output.MaxBytes--
+			} else {
+				tool.Title = "Earlier definition"
+				p.Contract, _ = toolcontract.Fingerprint(tool)
+			}
+			raw, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, err := profile.LoadForTool("lab", raw, tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pm, err := policy.NewProfileMap(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.Contract = old.Contract
+			g.Profile, err = old.Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tok, err := auth.Issue(l.priv, l.v.Audience(), sc, pm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, body := l.scan(t.Context(), auth.Encode(tok), "192.168.56.110", 80)
+			if ev.Category != audit.CapabilityScopeDenied || ev.BackendAttempted ||
+				!strings.Contains(ev.Reason, "policy changed") || !strings.Contains(ev.Reason, "re-approval") || !strings.Contains(body, ev.Reason) {
+				t.Fatalf("stale %s: %s", change, body)
+			}
+		})
+	}
+}
+
+func TestDispatchRechecksAuthorization(t *testing.T) {
+	for _, want := range []string{audit.CapabilityExpired, audit.CapabilityRevoked, audit.ToolContractMismatch} {
+		t.Run(want, func(t *testing.T) {
+			l := newLab(t)
+			handle, tok := l.child(t, []int64{80}, nil)
+			info, err := l.v.Inspect(tok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rev, err := revocation.New("", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.gw.cfg.Revocation = rev
+			var contacted atomic.Bool
+			l.gw.cfg.Now = func() time.Time {
+				if contacted.Load() && want == audit.CapabilityExpired {
+					return l.now.Add(2 * time.Minute) // child expired, root still valid
+				}
+				return l.now
+			}
+			mock := mocktool.New()
+			handler := mock.MCPHandler("secret")
+			// The upstream is first contacted after the initial authorization and revocation check.
+			var once sync.Once
+			srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				once.Do(func() {
+					contacted.Store(true)
+					var err error
+					switch want {
+					case audit.CapabilityRevoked:
+						err = rev.RevokeCapability(info.RevocationIDs[0], "root revoked")
+					case audit.ToolContractMismatch:
+						err = mock.SetVariant(mocktool.VariantDescriptionChanged)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+				})
+				handler.ServeHTTP(w, r)
+			}))
+			transport := srv.Client().Transport.(*http.Transport)
+			*l.gw.cfg.Upstream = *backend.NewWithTransport("http://lab/mcp", "secret", 5*time.Second, transport)
+			ev, body := l.scan(t.Context(), handle, "192.168.56.110", 80)
+			if !contacted.Load() || ev.Category != want || ev.BackendAttempted || mock.TotalExecutions() != 0 {
+				t.Fatalf("want %s at dispatch, got %s", want, body)
+			}
+			if want == audit.ToolContractMismatch && !strings.Contains(ev.Reason, "re-approval") {
+				t.Fatal(ev.Reason)
+			}
+		})
 	}
 }

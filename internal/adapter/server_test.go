@@ -113,12 +113,12 @@ type identity struct {
 }
 
 type result struct {
-	Status, Kind, Reason string
-	ID                   string `json:"proposal_id"`
-	Digest               string
-	Diff                 approval.Card
-	Allowed              scope
-	Result               json.RawMessage
+	Status, Kind, Reason, Message string
+	ID                            string `json:"proposal_id"`
+	Digest                        string
+	Diff                          approval.Card
+	Allowed                       scope
+	Result                        json.RawMessage
 }
 
 func send(c *http.Client, url, bearer, token string, body any) (int, []byte, error) {
@@ -551,7 +551,7 @@ func TestPinAndTimeline(t *testing.T) {
 		if code != 200 || len(tools.Tools) != 1 || tools.Tools[0].Name != "read_lab_artifact" {
 			t.Fatalf("unexpected discovery after drift: %d %s", code, body)
 		}
-		if got := l.call(t, who, scan(a, 22), "denied"); got.Reason != "tool_contract_mismatch" || l.mock.TotalExecutions() != 1 {
+		if got := l.call(t, who, scan(a, 22), "denied"); got.Reason != "tool_contract_mismatch" || !strings.Contains(got.Message, "re-approval") || l.mock.TotalExecutions() != 1 {
 			t.Fatal("tool contract not enforced")
 		}
 	}

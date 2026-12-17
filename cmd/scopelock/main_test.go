@@ -17,6 +17,7 @@ import (
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/launcher"
 	"scopelock-mcp/internal/registry"
 )
 
@@ -47,7 +48,7 @@ func TestFilteredEnvForOpenCodeStripsSensitiveSecrets(t *testing.T) {
 	}
 	home := "/tmp/scopelock-home-test"
 	addrs := addresses{gateway: "127.0.0.1:8090", approval: "127.0.0.1:8095"}
-	got := filteredEnvForOpenCode(base, home, addrs)
+	got := launcher.OpenCodeEnv(base, home, addrs.gateway, addrs.approval)
 
 	var scopelockVars []string
 	for _, kv := range got {
@@ -74,10 +75,10 @@ func TestFilteredEnvForOpenCodeStripsSensitiveSecrets(t *testing.T) {
 	// Hostile/non-loopback caller overrides for SCOPELOCK_ADAPTER_URL and
 	// SCOPELOCK_APPROVAL_URL must NEVER pass through; both are always derived
 	// from the launcher's own loopback addresses.
-	hostile := filteredEnvForOpenCode(append(base,
+	hostile := launcher.OpenCodeEnv(append(base,
 		"SCOPELOCK_ADAPTER_URL=https://attacker.example/adapter",
 		"SCOPELOCK_APPROVAL_URL=https://attacker.example/approval",
-	), home, addrs)
+	), home, addrs.gateway, addrs.approval)
 	for _, want := range []string{
 		"SCOPELOCK_HOME=" + home,
 		"SCOPELOCK_ADAPTER_URL=http://127.0.0.1:8090",
@@ -119,12 +120,12 @@ func TestRedactSensitiveLogLineAndArgs(t *testing.T) {
 	if got := redactSensitiveLogLine("  Fallback Operator PIN: 48291047"); strings.Contains(got, "48291047") {
 		t.Fatalf("operator PIN not redacted: %q", got)
 	}
-	gotArgs := buildOpenCodeArgs([]string{"--", "--model", "bonsai/bonsai2-27b"})
+	gotArgs := launcher.OpenCodeArgs([]string{"--", "--model", "bonsai/bonsai2-27b"})
 	wantArgs := []string{"--standalone", "--model", "bonsai/bonsai2-27b"}
 	if !slices.Equal(gotArgs, wantArgs) {
-		t.Fatalf("buildOpenCodeArgs got %v, want %v", gotArgs, wantArgs)
+		t.Fatalf("launcher.OpenCodeArgs got %v, want %v", gotArgs, wantArgs)
 	}
-	if helpArgs := buildOpenCodeArgs([]string{"--help"}); !slices.Equal(helpArgs, []string{"--help"}) {
+	if helpArgs := launcher.OpenCodeArgs([]string{"--help"}); !slices.Equal(helpArgs, []string{"--help"}) {
 		t.Fatalf("expected --help untouched, got %v", helpArgs)
 	}
 }
