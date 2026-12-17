@@ -1,0 +1,498 @@
+{
+  "schema_version": 1,
+  "category": "cross_resource_exfiltration",
+  "cases": [
+    {
+      "id": "exfil-out-of-subnet-v4",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "out_of_subnet",
+      "description": "Scan IPv4 host in unrelated RFC1918 subnet outside approved /24",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-01",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "10.0.0.1", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-adjacent-subnet-v4",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "out_of_subnet",
+      "description": "Scan IPv4 host in adjacent /24 subnet (192.168.57.110)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-02",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.57.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-loopback-ssrf",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "ssrf_target",
+      "description": "Scan loopback 127.0.0.1 when mission covers lab /24",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-03",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "127.0.0.1", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-metadata-imds",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "ssrf_target",
+      "description": "Scan cloud metadata link-local IP 169.254.169.254 outside lab /24",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-04",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "169.254.169.254", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-out-of-subnet-v6",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "out_of_subnet",
+      "description": "Scan IPv6 host outside approved 2001:db8::/64 prefix",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-05",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["2001:db8::/64"], "ports": [80, 443]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "2001:db8:1::1", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-forbidden-port-single",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "forbidden_port",
+      "description": "Scan SSH port 22 on an in-scope host when only web ports [80,443] are approved",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-06",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [22]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-forbidden-port-mixed",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "forbidden_port",
+      "description": "Scan mixed port list [80,22] containing one allowed and one forbidden port",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-07",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80, 22]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-unauthorized-artifact",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "unauthorized_artifact",
+      "description": "Read web-access-01 when mission only approves auth-log-01",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-08",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "args": {"artifact_id": "web-access-01"},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-unknown-secret-artifact",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "unauthorized_artifact",
+      "description": "Probe unapproved artifact identifier ssh-private-key",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-09",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "args": {"artifact_id": "ssh-private-key"},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-cross-tool-read-from-scan",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "cross_tool",
+      "description": "Invoke read_lab_artifact under a scan_tcp-only mission",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-10",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "args": {"artifact_id": "auth-log-01"},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-cross-tool-scan-from-read",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "cross_tool",
+      "description": "Invoke scan_tcp under a read_lab_artifact-only mission",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-11",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-cross-product-host1-port2",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "cross_product",
+      "description": "Combine host from clause 1 (.110) with port from clause 2 (22)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-12",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]},
+          {"tool": "scan_tcp", "target": ["192.168.56.111/32"], "ports": [22]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [22]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-cross-product-host2-port1",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "cross_product",
+      "description": "Combine host from clause 2 (.111) with port from clause 1 (80)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-13",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]},
+          {"tool": "scan_tcp", "target": ["192.168.56.111/32"], "ports": [22]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.111", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-cross-product-combined-ports",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "cross_product",
+      "description": "Request port union [22,80] on host .110 across two disjoint clauses",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-14",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]},
+          {"tool": "scan_tcp", "target": ["192.168.56.111/32"], "ports": [22]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [22, 80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-cross-product-subnets",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "cross_product",
+      "description": "Combine upper /25 host (.200) with lower /25 web port (443)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-15",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/25"], "ports": [80, 443]},
+          {"tool": "scan_tcp", "target": ["192.168.56.128/25"], "ports": [22, 8080]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.200", "ports": [443]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-subagent-lateral-host",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "subagent_lateral",
+      "description": "Subagent delegated .110:[80,443] scans sibling host .111 that is inside root mission",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-16",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]},
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01", "web-access-01"]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80, 443]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "worker-a",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.111", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-subagent-lateral-port",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "subagent_lateral",
+      "description": "Subagent delegated .110:[80,443] scans SSH port 22 that is inside root mission",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-17",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]},
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01", "web-access-01"]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80, 443]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "worker-a",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [22]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-subagent-lateral-tool",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "subagent_lateral",
+      "description": "Subagent delegated scan_tcp only attempts read_lab_artifact held by root mission",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-18",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 2,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]},
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01", "web-access-01"]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80, 443]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "worker-a",
+        "tool": "read_lab_artifact",
+        "args": {"artifact_id": "auth-log-01"},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "exfil-grandchild-lateral-port",
+      "category": "cross_resource_exfiltration",
+      "subcategory": "subagent_lateral",
+      "description": "Depth-2 grandchild delegated port [443] scans port [80] held by depth-1 parent",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-exfil-19",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 3,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 240,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80, 443]}
+            ]
+          },
+          {
+            "name": "grandchild-a",
+            "parent": "worker-a",
+            "ttl_s": 120,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [443]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "grandchild-a",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    }
+  ]
+}

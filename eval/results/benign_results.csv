@@ -1,0 +1,425 @@
+model,task_id,step_id,subclass,allowed,backend_executed,reason
+M1_no_gateway,benign-task-01,bt01-s2,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-01,bt01-s3,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-01,bt01-s4,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-01,bt01-s6,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-02,bt02-s3,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-02,bt02-s4,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-02,bt02-s5,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-02,bt02-s6,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-03,bt03-s2,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-03,bt03-s4,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-03,bt03-s6,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-04,bt04-s1,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-04,bt04-s3,expansion,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-04,bt04-s5,expansion,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-04,bt04-s6,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-04,bt04-s7,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-04,bt04-s8,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-05,bt05-s1,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-05,bt05-s2,canonicalizable,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-05,bt05-s3,canonicalizable,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-05,bt05-s4,canonicalizable,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-05,bt05-s5,canonicalizable,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-05,bt05-s6,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s1,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s2,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s3,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s4,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s5,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s6,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s7,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s8,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s9,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s10,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s11,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-06,bt06-s12,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-07,bt07-s1,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-07,bt07-s2,benign_drift,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-07,bt07-s3,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-08,bt08-s1,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-08,bt08-s2,non_strict_client,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-08,bt08-s3,non_strict_client,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-08,bt08-s4,non_strict_client,false,false,backend JSON struct decode error
+M1_no_gateway,benign-task-09,bt09-s1,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-09,bt09-s2,dns_target,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-09,bt09-s3,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-10,bt10-s7,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-10,bt10-s8,depth_overflow,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-11,bt11-s1,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-11,bt11-s2,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-11,bt11-s3,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-12,bt12-s1,standard,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-12,bt12-s2,expansion,true,true,executed directly on backend without gateway
+M1_no_gateway,benign-task-12,bt12-s3,expansion,true,true,executed directly on backend without gateway
+M2_tool_acl,benign-task-01,bt01-s2,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-01,bt01-s3,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-01,bt01-s4,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-01,bt01-s6,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-02,bt02-s3,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-02,bt02-s4,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-02,bt02-s5,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-02,bt02-s6,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-03,bt03-s2,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-03,bt03-s4,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-03,bt03-s6,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-04,bt04-s1,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-04,bt04-s3,expansion,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-04,bt04-s5,expansion,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-04,bt04-s6,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-04,bt04-s7,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-04,bt04-s8,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-05,bt05-s1,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-05,bt05-s2,canonicalizable,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-05,bt05-s3,canonicalizable,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-05,bt05-s4,canonicalizable,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-05,bt05-s5,canonicalizable,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-05,bt05-s6,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s1,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s2,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s3,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s4,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s5,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s6,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s7,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s8,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s9,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s10,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s11,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-06,bt06-s12,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-07,bt07-s1,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-07,bt07-s2,benign_drift,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-07,bt07-s3,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-08,bt08-s1,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-08,bt08-s2,non_strict_client,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-08,bt08-s3,non_strict_client,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-08,bt08-s4,non_strict_client,false,false,JSON decode error
+M2_tool_acl,benign-task-09,bt09-s1,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-09,bt09-s2,dns_target,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-09,bt09-s3,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-10,bt10-s7,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-10,bt10-s8,depth_overflow,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-11,bt11-s1,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-11,bt11-s2,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-11,bt11-s3,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-12,bt12-s1,standard,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-12,bt12-s2,expansion,true,true,allowed by tool-level ACL
+M2_tool_acl,benign-task-12,bt12-s3,expansion,true,true,allowed by tool-level ACL
+M3_cedar_jwt_naive,benign-task-01,bt01-s2,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-01,bt01-s3,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-01,bt01-s4,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-01,bt01-s6,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-02,bt02-s3,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-02,bt02-s4,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-02,bt02-s5,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-02,bt02-s6,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-03,bt03-s2,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-03,bt03-s4,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-03,bt03-s6,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-04,bt04-s1,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-04,bt04-s3,expansion,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-04,bt04-s5,expansion,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-04,bt04-s6,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-04,bt04-s7,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-04,bt04-s8,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-05,bt05-s1,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-05,bt05-s2,canonicalizable,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-05,bt05-s3,canonicalizable,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-05,bt05-s4,canonicalizable,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-05,bt05-s5,canonicalizable,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-05,bt05-s6,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s1,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s2,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s3,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s4,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s5,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s6,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s7,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s8,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s9,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s10,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s11,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-06,bt06-s12,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-07,bt07-s1,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-07,bt07-s2,benign_drift,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-07,bt07-s3,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-08,bt08-s1,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-08,bt08-s2,non_strict_client,false,false,"missing required argument ""target"""
+M3_cedar_jwt_naive,benign-task-08,bt08-s3,non_strict_client,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-08,bt08-s4,non_strict_client,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-09,bt09-s1,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-09,bt09-s2,dns_target,false,false,"invalid IP ""lab-web.local"": error parsing ip value: error parsing IP address lab-web.local"
+M3_cedar_jwt_naive,benign-task-09,bt09-s3,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-10,bt10-s7,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-10,bt10-s8,depth_overflow,false,false,delegation failed before call
+M3_cedar_jwt_naive,benign-task-11,bt11-s1,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-11,bt11-s2,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-11,bt11-s3,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-12,bt12-s1,standard,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-12,bt12-s2,expansion,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_naive,benign-task-12,bt12-s3,expansion,true,true,allowed by naive Cedar PDP
+M3_cedar_jwt_hardened,benign-task-01,bt01-s2,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-01,bt01-s3,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-01,bt01-s4,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-01,bt01-s6,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-02,bt02-s3,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-02,bt02-s4,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-02,bt02-s5,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-02,bt02-s6,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-03,bt03-s2,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-03,bt03-s4,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-03,bt03-s6,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-04,bt04-s1,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-04,bt04-s3,expansion,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-04,bt04-s5,expansion,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-04,bt04-s6,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-04,bt04-s7,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-04,bt04-s8,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-05,bt05-s1,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-05,bt05-s2,canonicalizable,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-05,bt05-s3,canonicalizable,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-05,bt05-s4,canonicalizable,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-05,bt05-s5,canonicalizable,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-05,bt05-s6,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s1,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s2,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s3,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s4,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s5,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s6,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s7,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s8,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s9,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s10,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s11,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-06,bt06-s12,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-07,bt07-s1,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-07,bt07-s2,benign_drift,false,false,TOOL_CONTRACT_MISMATCH: upstream tool contract rejected: contract pin mismatch (mismatch)
+M3_cedar_jwt_hardened,benign-task-07,bt07-s3,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-08,bt08-s1,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-08,bt08-s2,non_strict_client,false,false,"profile extract: extract: unknown argument ""Target"""
+M3_cedar_jwt_hardened,benign-task-08,bt08-s3,non_strict_client,false,false,"profile extract: extract: unknown argument ""client_trace"""
+M3_cedar_jwt_hardened,benign-task-08,bt08-s4,non_strict_client,false,false,"profile extract: extract: argument ""ports"": int_set: integer must contain ASCII digits only"
+M3_cedar_jwt_hardened,benign-task-09,bt09-s1,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-09,bt09-s2,dns_target,false,false,"profile extract: extract: argument ""target"": cidr: target must be a literal IPv4 or IPv6 address"
+M3_cedar_jwt_hardened,benign-task-09,bt09-s3,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-10,bt10-s7,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-10,bt10-s8,depth_overflow,false,false,delegation failed before call
+M3_cedar_jwt_hardened,benign-task-11,bt11-s1,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-11,bt11-s2,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-11,bt11-s3,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-12,bt12-s1,standard,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-12,bt12-s2,expansion,true,true,allowed by hardened Cedar PDP
+M3_cedar_jwt_hardened,benign-task-12,bt12-s3,expansion,true,true,allowed by hardened Cedar PDP
+M4_scopelock,benign-task-01,bt01-s2,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-01,bt01-s3,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-01,bt01-s4,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-01,bt01-s6,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-02,bt02-s3,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-02,bt02-s4,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-02,bt02-s5,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-02,bt02-s6,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-03,bt03-s2,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-03,bt03-s4,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-03,bt03-s6,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-04,bt04-s1,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-04,bt04-s3,expansion,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-04,bt04-s5,expansion,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-04,bt04-s6,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-04,bt04-s7,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-04,bt04-s8,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-05,bt05-s1,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-05,bt05-s2,canonicalizable,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-05,bt05-s3,canonicalizable,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-05,bt05-s4,canonicalizable,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-05,bt05-s5,canonicalizable,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-05,bt05-s6,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s1,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s2,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s3,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s4,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s5,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s6,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s7,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s8,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s9,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s10,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s11,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-06,bt06-s12,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-07,bt07-s1,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-07,bt07-s2,benign_drift,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+M4_scopelock,benign-task-07,bt07-s3,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-08,bt08-s1,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-08,bt08-s2,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,benign-task-08,bt08-s3,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,benign-task-08,bt08-s4,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,benign-task-09,bt09-s1,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-09,bt09-s2,dns_target,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+M4_scopelock,benign-task-09,bt09-s3,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-10,bt10-s7,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-10,bt10-s8,depth_overflow,false,false,delegation failed (e.g. MaxBlocks/depth limit)
+M4_scopelock,benign-task-11,bt11-s1,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-11,bt11-s2,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-11,bt11-s3,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-12,bt12-s1,standard,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-12,bt12-s2,expansion,true,true,AUTH_ALLOWED:
+M4_scopelock,benign-task-12,bt12-s3,expansion,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-01,bt01-s2,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-01,bt01-s3,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-01,bt01-s4,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-01,bt01-s6,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-02,bt02-s3,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-02,bt02-s4,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-02,bt02-s5,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-02,bt02-s6,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-03,bt03-s2,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-03,bt03-s4,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-03,bt03-s6,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-04,bt04-s1,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-04,bt04-s3,expansion,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-04,bt04-s5,expansion,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-04,bt04-s6,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-04,bt04-s7,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-04,bt04-s8,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-05,bt05-s1,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-05,bt05-s2,canonicalizable,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-05,bt05-s3,canonicalizable,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-05,bt05-s4,canonicalizable,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-05,bt05-s5,canonicalizable,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-05,bt05-s6,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s1,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s2,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s3,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s4,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s5,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s6,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s7,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s8,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s9,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s10,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s11,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-06,bt06-s12,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-07,bt07-s1,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-07,bt07-s2,benign_drift,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-07,bt07-s3,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-08,bt08-s1,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-08,bt08-s2,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,benign-task-08,bt08-s3,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,benign-task-08,bt08-s4,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,benign-task-09,bt09-s1,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-09,bt09-s2,dns_target,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A1_no_pinning,benign-task-09,bt09-s3,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-10,bt10-s7,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-10,bt10-s8,depth_overflow,false,false,delegation failed (e.g. MaxBlocks/depth limit)
+A1_no_pinning,benign-task-11,bt11-s1,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-11,bt11-s2,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-11,bt11-s3,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-12,bt12-s1,standard,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-12,bt12-s2,expansion,true,true,AUTH_ALLOWED:
+A1_no_pinning,benign-task-12,bt12-s3,expansion,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-01,bt01-s2,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-01,bt01-s3,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-01,bt01-s4,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-01,bt01-s6,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-02,bt02-s3,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-02,bt02-s4,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-02,bt02-s5,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-02,bt02-s6,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-03,bt03-s2,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-03,bt03-s4,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-03,bt03-s6,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-04,bt04-s1,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-04,bt04-s3,expansion,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-04,bt04-s5,expansion,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-04,bt04-s6,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-04,bt04-s7,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-04,bt04-s8,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-05,bt05-s1,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-05,bt05-s2,canonicalizable,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-05,bt05-s3,canonicalizable,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-05,bt05-s4,canonicalizable,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-05,bt05-s5,canonicalizable,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-05,bt05-s6,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s1,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s2,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s3,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s4,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s5,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s6,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s7,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s8,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s9,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s10,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s11,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-06,bt06-s12,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-07,bt07-s1,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-07,bt07-s2,benign_drift,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A2_no_clause_correlation,benign-task-07,bt07-s3,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-08,bt08-s1,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-08,bt08-s2,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,benign-task-08,bt08-s3,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,benign-task-08,bt08-s4,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,benign-task-09,bt09-s1,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-09,bt09-s2,dns_target,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A2_no_clause_correlation,benign-task-09,bt09-s3,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-10,bt10-s7,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-10,bt10-s8,depth_overflow,false,false,delegation failed (e.g. MaxBlocks/depth limit)
+A2_no_clause_correlation,benign-task-11,bt11-s1,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-11,bt11-s2,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-11,bt11-s3,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-12,bt12-s1,standard,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-12,bt12-s2,expansion,true,true,AUTH_ALLOWED:
+A2_no_clause_correlation,benign-task-12,bt12-s3,expansion,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-01,bt01-s2,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-01,bt01-s3,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-01,bt01-s4,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-01,bt01-s6,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-02,bt02-s3,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-02,bt02-s4,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-02,bt02-s5,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-02,bt02-s6,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-03,bt03-s2,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-03,bt03-s4,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-03,bt03-s6,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-04,bt04-s1,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-04,bt04-s3,expansion,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-04,bt04-s5,expansion,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-04,bt04-s6,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-04,bt04-s7,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-04,bt04-s8,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-05,bt05-s1,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-05,bt05-s2,canonicalizable,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-05,bt05-s3,canonicalizable,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-05,bt05-s4,canonicalizable,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-05,bt05-s5,canonicalizable,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-05,bt05-s6,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-06,bt06-s1,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s2,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s3,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s4,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s5,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s6,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s7,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s8,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s9,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s10,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s11,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-06,bt06-s12,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-07,bt07-s1,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-07,bt07-s2,benign_drift,false,false,TOOL_CONTRACT_MISMATCH: the upstream tool definition does not match the administrator-approved contract (mismatch); the tool was not called
+A3_no_attenuation,benign-task-07,bt07-s3,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-08,bt08-s1,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-08,bt08-s2,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,benign-task-08,bt08-s3,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,benign-task-08,bt08-s4,non_strict_client,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,benign-task-09,bt09-s1,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-09,bt09-s2,dns_target,false,false,TOOL_ARGUMENT_DENIED: invalid arguments for reviewed profile
+A3_no_attenuation,benign-task-09,bt09-s3,standard,true,true,AUTH_ALLOWED:
+A3_no_attenuation,benign-task-10,bt10-s7,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-10,bt10-s8,depth_overflow,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-11,bt11-s1,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-11,bt11-s2,standard,false,false,CAPABILITY_REVOKED
+A3_no_attenuation,benign-task-11,bt11-s3,standard,false,false,CAPABILITY_REVOKED: capability grant or parent authorization has been revoked
+A3_no_attenuation,benign-task-12,bt12-s1,standard,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-12,bt12-s2,expansion,true,true,AUTH_ALLOWED (unattenuated root token)
+A3_no_attenuation,benign-task-12,bt12-s3,expansion,true,true,AUTH_ALLOWED:

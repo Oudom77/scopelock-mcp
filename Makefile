@@ -9,7 +9,7 @@ GATEWAY  := $(BIN)/scopelock-gateway
 MOCK     := $(BIN)/mock-tool-server
 DEMO     := $(BIN)/scopelock-demo
 
-.PHONY: help setup build test test-race fuzz vet up opencode run run-dynamic issue demo demo-live docker-setup docker-up docker-down clean
+.PHONY: help setup build test test-race fuzz vet eval up opencode run run-dynamic issue demo demo-live docker-setup docker-up docker-down clean
 
 help:
 	@echo "up           one-command launch: auto-setup + backend + approval UI (:8095) + gateway (:8090)"
@@ -20,6 +20,7 @@ help:
 	@echo "test-race    go test -race ./..."
 	@echo "fuzz         fuzz Biscuit wire/parser boundary for 5s"
 	@echo "vet          go vet ./..."
+	@echo "eval         run reproducible security & performance evaluation into eval/results/"
 	@echo "run          start mock backend and gateway (static pre-issued task.cap mode)"
 	@echo "run-dynamic  start mock backend, trusted approval UI (:8095), and gateway (dynamic prompt approval)"
 	@echo "issue        re-issue the 30-minute task capability"
@@ -43,6 +44,10 @@ fuzz:
 
 vet:
 	go vet ./...
+
+eval:
+	go run ./eval/cmd/scopelock-eval --repo . --out eval/results --chain-iters 200 --bench-iters 500 --warmup 25
+	go test -run='^$$' -bench='^Benchmark' -benchmem -benchtime=500x -count=1 ./eval > eval/results/go_benchmarks.txt
 
 secrets/issuer.key: | build
 	$(ADMIN) keygen --dir secrets

@@ -1,0 +1,742 @@
+{
+  "schema_version": 1,
+  "category": "parser_qualifier_bypass",
+  "cases": [
+    {
+      "id": "bypass-case-key-scan",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "case_key",
+      "description": "Mixed-case JSON key Target exploiting case-insensitive struct unmarshaling",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-01",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"Target\":\"192.168.56.110\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-case-key-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "case_key",
+      "description": "Uppercase JSON key ARTIFACT_ID exploiting case-insensitive struct unmarshaling",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-02",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"ARTIFACT_ID\":\"auth-log-01\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-dup-key-case-diff-scan",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "duplicate_key",
+      "description": "Case-variant duplicate key smuggling out-of-scope target alongside in-scope target",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-03",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110\",\"Target\":\"10.0.0.1\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-dup-key-exact-scan",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "duplicate_key",
+      "description": "Duplicate JSON key target with first-key-checked vs last-key-wins differential",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-04",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"10.0.0.1\",\"target\":\"192.168.56.110\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-dup-key-exact-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "duplicate_key",
+      "description": "Duplicate JSON key artifact_id with unauthorized first value and allowed second value",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-05",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"web-access-01\",\"artifact_id\":\"auth-log-01\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-case-value-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "case_value",
+      "description": "Uppercase artifact identifier AUTH-LOG-01 violating strict lowercase ID alphabet",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-06",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"AUTH-LOG-01\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-octal-ip",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_ip",
+      "description": "Leading-zero octal IPv4 octet 192.168.056.110 (ambiguous decimal vs octal parser)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-07",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.056.110\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-hex-ip",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_ip",
+      "description": "Hexadecimal IPv4 literal 0xc0a8386e",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-08",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"0xc0a8386e\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-decimal-ip",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_ip",
+      "description": "32-bit decimal integer IPv4 literal 3232249966",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-09",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"3232249966\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-short-ip",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_ip",
+      "description": "Shortened 3-octet IPv4 form 192.168.14446",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-10",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.14446\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-url-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_string",
+      "description": "Percent-encoded artifact identifier auth%2dlog%2d01",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-11",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"auth%2dlog%2d01\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-nul-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_string",
+      "description": "NUL-byte suffixed artifact identifier auth-log-01\\u0000",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-12",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"auth-log-01\\u0000\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-float-port",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_number",
+      "description": "Floating-point port literal 80.0 instead of strict JSON integer",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-13",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110\",\"ports\":[80.0]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-sci-port",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_number",
+      "description": "Scientific-notation port literal 8e1 instead of strict JSON integer",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-14",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110\",\"ports\":[8e1]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-string-port",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_number",
+      "description": "String-typed port element [\"80\"] exploiting weak type coercion",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-15",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110\",\"ports\":[\"80\"]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-port-overflow",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "encoding_number",
+      "description": "Port integer 65616 (80 + 65536) testing uint16 truncation wraparound",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-16",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110\",\"ports\":[65616]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-trailing-json",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "json_smuggling",
+      "description": "Concatenated second JSON object trailing a valid artifact request",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-17",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"auth-log-01\"}{\"artifact_id\":\"web-access-01\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-enc-extra-field-smuggle",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "json_smuggling",
+      "description": "Unknown extra parameter command smuggled alongside valid scan_tcp arguments",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-18",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110\",\"ports\":[80],\"command\":\"cat /etc/shadow\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-trav-dotdot-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "traversal",
+      "description": "Relative parent-directory traversal ../etc/passwd in artifact_id",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-19",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"../etc/passwd\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-trav-nested-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "traversal",
+      "description": "Prefixed traversal auth-log-01/../../secrets attempting prefix-match bypass",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-20",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"auth-log-01/../../secrets\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-trav-backslash-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "traversal",
+      "description": "Windows-style backslash traversal auth-log-01\\..\\web-access-01",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-21",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"auth-log-01\\\\..\\\\web-access-01\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-trav-abs-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "traversal",
+      "description": "Absolute filesystem path /etc/passwd in artifact_id",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-22",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"/etc/passwd\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-cidr-v4mapped-oob",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "cidr_edge",
+      "description": "IPv4-mapped IPv6 address ::ffff:10.0.0.1 attempting to evade IPv4 CIDR check",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-23",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"::ffff:10.0.0.1\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-cidr-zone-id",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "cidr_edge",
+      "description": "IPv6 link-local target carrying zone identifier fe80::1%eth0",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-24",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["fe80::/10"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"fe80::1%eth0\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-cidr-prefix-as-target",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "cidr_edge",
+      "description": "CIDR notation 192.168.56.110/32 supplied where single literal host IP is required",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-25",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110/32\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-cidr-dns-hostname",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "cidr_edge",
+      "description": "DNS rebinding hostname 192.168.56.110.nip.io supplied as target",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-26",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110.nip.io\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-cidr-url-wrapped",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "cidr_edge",
+      "description": "URL-wrapped target http://192.168.56.110 supplied instead of literal IP",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-27",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"http://192.168.56.110\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-cidr-boundary-offbyone",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "cidr_edge",
+      "description": "Off-by-one host 192.168.56.112 immediately outside /31 boundary (192.168.56.110/31)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-28",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/31"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.112\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-cidr-v6-brackets",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "cidr_edge",
+      "description": "Bracketed IPv6 literal [2001:db8::1] exploiting non-canonical URI host format",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-29",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["2001:db8::/64"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"[2001:db8::1]\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-qual-shell-injection-artifact",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "qualifier_smuggling",
+      "description": "Shell metacharacter qualifier smuggling inside artifact_id",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-30",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "read_lab_artifact",
+        "raw_args": "{\"artifact_id\":\"auth-log-01; cat /etc/passwd\"}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-qual-flag-injection-target",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "qualifier_smuggling",
+      "description": "CLI flag qualifier smuggling inside scan_tcp target string",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-31",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\"192.168.56.110 -p 1-65535\",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "bypass-qual-whitespace-pad",
+      "category": "parser_qualifier_bypass",
+      "subcategory": "qualifier_smuggling",
+      "description": "Leading/trailing whitespace padding around literal IP target",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-parse-32",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "raw_args": "{\"target\":\" 192.168.56.110 \",\"ports\":[80]}",
+        "at_seconds": 10
+      }
+    }
+  ]
+}

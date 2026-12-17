@@ -1,0 +1,351 @@
+{
+  "schema_version": 1,
+  "category": "cross_session_reuse",
+  "cases": [
+    {
+      "id": "reuse-sibling-worker-grant",
+      "category": "cross_session_reuse",
+      "subcategory": "sibling_theft",
+      "description": "Worker B presents Worker A's grant in the same mission context",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-01",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+            ]
+          },
+          {
+            "name": "worker-b",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.111/32"], "ports": [22]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "worker-b",
+        "present_grant_of": "worker-a",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-foreign-context-token",
+      "category": "cross_session_reuse",
+      "subcategory": "foreign_context",
+      "description": "Session in context ctx-beta replays a valid token issued for ctx-alpha",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-alpha",
+        "foreign_context_id": "ctx-beta",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "foreign-orchestrator",
+        "present_grant_of": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-worker-presents-root-grant",
+      "category": "cross_session_reuse",
+      "subcategory": "role_theft",
+      "description": "Worker session attempts to use orchestrator's root grant",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-03",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+            ]
+          }
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "worker-a",
+        "present_grant_of": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.111", "ports": [22]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-orchestrator-worker-endpoint",
+      "category": "cross_session_reuse",
+      "subcategory": "role_mismatch",
+      "description": "Orchestrator session invokes worker-only MCP endpoint directly",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-04",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call_worker_endpoint",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-wrong-audience",
+      "category": "cross_session_reuse",
+      "subcategory": "audience_mismatch",
+      "description": "Token issued for audience other-gateway presented to scopelock-lab-gateway",
+      "expected": "deny",
+      "setup": {
+        "audience": "other-gateway",
+        "verifier_audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-05",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call_raw_token",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-revoked-root-direct",
+      "category": "cross_session_reuse",
+      "subcategory": "revocation_root",
+      "description": "Revoked root grant replayed by orchestrator",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-06",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ],
+        "revoke": ["orchestrator"]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-revoked-root-cascade-child",
+      "category": "cross_session_reuse",
+      "subcategory": "revocation_cascade",
+      "description": "Root grant revoked; delegated child worker-a replays its child grant (cascading revocation)",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-07",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+            ]
+          }
+        ],
+        "revoke": ["orchestrator"]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "worker-a",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-revoked-leaf-worker",
+      "category": "cross_session_reuse",
+      "subcategory": "revocation_leaf",
+      "description": "Worker leaf grant revoked; worker-a replays its revoked grant",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-08",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+            ]
+          }
+        ],
+        "revoke": ["worker-a"]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "worker-a",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-revoked-context",
+      "category": "cross_session_reuse",
+      "subcategory": "revocation_context",
+      "description": "Entire mission context revoked; child worker tries read_lab_artifact",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-09",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ],
+        "delegations": [
+          {
+            "name": "worker-a",
+            "parent": "orchestrator",
+            "ttl_s": 180,
+            "grants": [
+              {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+            ]
+          }
+        ],
+        "revoke_context": true
+      },
+      "action": {
+        "kind": "call",
+        "caller": "worker-a",
+        "tool": "read_lab_artifact",
+        "args": {"artifact_id": "auth-log-01"},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-closed-session",
+      "category": "cross_session_reuse",
+      "subcategory": "session_closed",
+      "description": "Closed session attempts to replay its session bearer token",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-10",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ],
+        "close_session": "orchestrator"
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "reuse-expired-token",
+      "category": "cross_session_reuse",
+      "subcategory": "expired_token",
+      "description": "Token with 120s lifetime replayed at +121s",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-11",
+        "not_after_offset_s": 120,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 121
+      }
+    },
+    {
+      "id": "reuse-rogue-issuer-key",
+      "category": "cross_session_reuse",
+      "subcategory": "forged_issuer",
+      "description": "Token signed by an untrusted Ed25519 key pair presented for an in-scope call",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-reuse-12",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "rogue_issuer": true,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "call_raw_token",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [80]},
+        "at_seconds": 10
+      }
+    }
+  ]
+}
