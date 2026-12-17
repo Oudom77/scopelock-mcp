@@ -62,31 +62,48 @@ func NewScopeLockModel() *ScopeLockModel {
 func (m *ScopeLockModel) ID() ModelID  { return m.cfg.id }
 func (m *ScopeLockModel) Name() string { return m.cfg.name }
 
-// noPinBackend wraps evalBackend for A1_no_pinning: it passes the originally
-// pinned tool definition to the firewall's verify callback so live description,
-// schema, title, outputSchema, and annotation drift do not trigger pin errors,
-// while still using the real backend's advertised map for dispatch.
-type noPinBackend struct {
-	inner       *evalBackend
-	pinnedTools map[string]*mcp.Tool
+// evalTransport keeps the production MCP client and its list-before-call
+// checks in process. No request leaves the evaluation harness.
+type evalTransport struct{ handler http.Handler }
+
+func (t evalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		defer req.Body.Close()
+	}
+	rec := httptest.NewRecorder()
+	t.handler.ServeHTTP(rec, req)
+	return rec.Result(), nil
 }
 
-func (b *noPinBackend) CallVerified(ctx context.Context, name string, args map[string]any, verify func(*mcp.Tool) error) (*mcp.CallToolResult, bool, error) {
-	b.inner.mu.Lock()
-	_, liveAdvertised := b.inner.tools[name]
-	b.inner.mu.Unlock()
-	if !liveAdvertised {
-		return nil, false, fmt.Errorf("%w: tool %q not advertised", backend.ErrUnavailable, name)
-	}
-	if verify != nil {
-		if orig, ok := b.pinnedTools[name]; ok {
-			if err := verify(orig); err != nil {
-				return nil, false, fmt.Errorf("%w: %v", backend.ErrContract, err)
+func evalUpstream(be *evalBackend, pinned []*mcp.Tool, disablePinning bool) *backend.Client {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "eval-lab", Version: "1"}, nil)
+	for _, tool := range pinned {
+		srv.AddTool(tool, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			var args map[string]any
+			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+				return nil, err
 			}
-		}
+			return be.ExecuteDirect(req.Params.Name, args)
+		})
 	}
-	res, err := b.inner.dispatch(name, args)
-	return res, true, err
+	// A1 exposes the original definitions to the verifier. Dispatch still
+	// checks live availability and records only actual executions.
+	if !disablePinning {
+		srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "tools/list" {
+					return &mcp.ListToolsResult{Tools: be.CloneTools()}, nil
+				}
+				return next(ctx, method, req)
+			}
+		})
+	}
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	return &backend.Client{
+		Endpoint: "http://127.0.0.1/mcp", Anonymous: true, Timeout: 5 * time.Second,
+		HTTP: &http.Client{Transport: evalTransport{handler}},
+	}
 }
 
 type slEnv struct {
@@ -149,17 +166,10 @@ func newSLEnv(repoRoot, label, verifierAud string, verifierProf *policy.ProfileM
 		return nil, err
 	}
 	tools := e.be.CloneTools()
-	e.pins, err = toolcontract.NewPins("inproc://lab", tools, e.now)
+	up := evalUpstream(e.be, tools, disablePinning)
+	e.pins, err = toolcontract.NewPins(up.Endpoint, tools, e.now)
 	if err != nil {
 		return nil, err
-	}
-	var up backend.Upstream = e.be
-	if disablePinning {
-		pinnedMap := map[string]*mcp.Tool{}
-		for _, t := range tools {
-			pinnedMap[t.Name] = t
-		}
-		up = &noPinBackend{inner: e.be, pinnedTools: pinnedMap}
 	}
 	e.delStore = delegation.NewStore(0, e.clock)
 	e.delSvc = &delegation.Service{Verifier: e.verifier, Store: e.delStore, MaxTTL: 5 * time.Minute, Now: e.clock}
@@ -605,18 +615,26 @@ func (m *ScopeLockModel) callWithRawToken(ctx context.Context, env *slEnv, token
 	} else {
 		payload = wire
 	}
-	var res *mcp.CallToolResult
-	switch tool {
-	case policy.OpScanTCP:
-		res = env.gw.ScanTCP(ctx, firewall.EndpointWorker, payload)
-	case policy.OpReadLabArtifact:
-		res = env.gw.ReadLabArtifact(ctx, firewall.EndpointWorker, payload)
-	default:
-		out.Blocked = true
-		out.Reason = "UNKNOWN_TOOL"
+	// Present the capability through the generic worker tools/call handler.
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	server, err := env.gw.WorkerServer().Connect(ctx, serverTransport, nil)
+	if err != nil {
+		out.Blocked, out.Reason = true, err.Error()
 		return out
 	}
+	defer server.Close()
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "eval-worker", Version: "1"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		out.Blocked, out.Reason = true, err.Error()
+		return out
+	}
+	defer client.Close()
+	res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: payload})
 	out.BackendExecuted = env.be.Executions() > 0
+	if err != nil {
+		out.Blocked, out.Reason = !out.BackendExecuted, err.Error()
+		return out
+	}
 	var fwResp firewall.Response
 	if res != nil && len(res.Content) > 0 {
 		if tc, ok := res.Content[0].(*mcp.TextContent); ok {
