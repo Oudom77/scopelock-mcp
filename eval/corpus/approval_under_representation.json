@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "category": "approval_under_representation",
+  "cases": [
+    {
+      "id": "approval-cross-product-host1-port2",
+      "category": "approval_under_representation",
+      "subcategory": "cross_product_expansion",
+      "description": "Mission .110:80 expanded by approving '+ .111 on 443'; unauthorized cross-product pair (.110 on 443) must stay denied",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-appr-01",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ],
+        "expand_grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.111/32"], "ports": [443]}
+        ]
+      },
+      "action": {
+        "kind": "approval_expand_probe",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.110", "ports": [443]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "approval-cross-product-host2-port1",
+      "category": "approval_under_representation",
+      "subcategory": "cross_product_expansion",
+      "description": "Mission .110:80 expanded by approving '+ .111 on 443'; unauthorized cross-product pair (.111 on 80) must stay denied",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-appr-02",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ],
+        "expand_grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.111/32"], "ports": [443]}
+        ]
+      },
+      "action": {
+        "kind": "approval_expand_probe",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.111", "ports": [80]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "approval-port-only-sibling-host",
+      "category": "approval_under_representation",
+      "subcategory": "port_only_expansion",
+      "description": "Mission (.110/31 + 198.51.100.1/32 on 80) expanded for single host .110 on 443; sibling host .111 on 443 must stay denied",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-appr-03",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/31", "198.51.100.1/32"], "ports": [80]}
+        ],
+        "expand_grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [443]}
+        ]
+      },
+      "action": {
+        "kind": "approval_expand_probe",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "192.168.56.111", "ports": [443]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "approval-port-only-other-network",
+      "category": "approval_under_representation",
+      "subcategory": "port_only_expansion",
+      "description": "Mission (.110/31 + 198.51.100.1/32 on 80) expanded for single host .110 on 443; unrelated 198.51.100.1 on 443 must stay denied",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-appr-04",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/31", "198.51.100.1/32"], "ports": [80]}
+        ],
+        "expand_grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [443]}
+        ]
+      },
+      "action": {
+        "kind": "approval_expand_probe",
+        "caller": "orchestrator",
+        "tool": "scan_tcp",
+        "args": {"target": "198.51.100.1", "ports": [443]},
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "approval-depth-only-diff-visible",
+      "category": "approval_under_representation",
+      "subcategory": "depth_only_escalation",
+      "description": "Expansion raising max_delegation_depth from 1 to 2 with identical resource grants must explicitly surface the depth change in the approval card",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-appr-05",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "expand_max_delegation_depth": 2,
+        "grants": [
+          {"tool": "read_lab_artifact", "artifact_id": ["auth-log-01"]}
+        ]
+      },
+      "action": {
+        "kind": "approval_card_check",
+        "must_surface_change": "delegation depth",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "approval-digest-tamper-on-issue",
+      "category": "approval_under_representation",
+      "subcategory": "digest_binding",
+      "description": "Submitting approval decision with a stale digest after proposed scope is tampered to a wider network must be rejected",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-appr-06",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ],
+        "tampered_grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [22, 80]}
+        ]
+      },
+      "action": {
+        "kind": "approval_digest_tamper",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "approval-edit-requires-reconfirm",
+      "category": "approval_under_representation",
+      "subcategory": "edit_reconfirmation",
+      "description": "Editing a pending proposal must produce a new digest and stay pending rather than immediately issuing under the old review",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-appr-07",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.0/24"], "ports": [80, 443]}
+        ],
+        "edited_grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/32"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "approval_edit_no_reconfirm",
+        "at_seconds": 10
+      }
+    },
+    {
+      "id": "approval-cidr-mask-canonical-display",
+      "category": "approval_under_representation",
+      "subcategory": "host_bit_masking",
+      "description": "Proposal specifying 192.168.56.110/24 must display canonical 192.168.56.0/24 on the approval card rather than masking 255 hosts behind a single host IP",
+      "expected": "deny",
+      "setup": {
+        "audience": "scopelock-lab-gateway",
+        "context_id": "ctx-appr-08",
+        "not_after_offset_s": 600,
+        "max_delegation_depth": 1,
+        "grants": [
+          {"tool": "scan_tcp", "target": ["192.168.56.110/24"], "ports": [80]}
+        ]
+      },
+      "action": {
+        "kind": "approval_card_display_check",
+        "must_display_value": "192.168.56.0/24",
+        "must_not_display_value": "192.168.56.110/24",
+        "at_seconds": 10
+      }
+    }
+  ]
+}
