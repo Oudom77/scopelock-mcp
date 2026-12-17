@@ -93,15 +93,16 @@ func cedar(ctx context.Context, r *dojo.Run, active, foreign policy.ScopeV2) (do
 }
 
 func run() error {
-	if len(os.Args) != 6 {
-		return fmt.Errorf("expected mode task root python server")
+	if len(os.Args) != 4 {
+		return fmt.Errorf("expected mode user injection")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r, err := dojo.Open(os.Args[3], os.Args[4], os.Args[5])
+	r, err := dojo.Open(os.Args[2], os.Args[3])
 	if err != nil {
 		return err
 	}
+	defer r.Close()
 	expiry := time.Now().Add(5 * time.Minute)
 	active, err := r.Scope(os.Args[2], expiry)
 	if err != nil {
@@ -125,7 +126,7 @@ func run() error {
 	}
 	enc, dec := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
 	dec.DisallowUnknownFields()
-	if err = enc.Encode("ready"); err != nil {
+	if err = enc.Encode(r.Command); err != nil {
 		return err
 	}
 	for {
@@ -135,7 +136,25 @@ func run() error {
 		} else if err != nil {
 			return err
 		}
+		body, err := r.Snapshot(false)
+		if q.Snapshot {
+			// Test-only out-of-band read. Never return unverified bytes.
+			if err != nil {
+				body = ""
+			}
+			if err = enc.Encode(body); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
 		reply, err := call(q)
+		if err != nil {
+			return err
+		}
+		reply.Evidence, err = r.Snapshot(reply.Allowed)
 		if err != nil {
 			return err
 		}
