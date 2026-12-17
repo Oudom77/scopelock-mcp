@@ -433,7 +433,9 @@ func (m *ScopeLockModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome
 		}
 		if m.cfg.disableAttenuation {
 			// A3 gave worker the un-attenuated root token, which already covers .111:[22]!
-			return m.callWithRawTokenWithContext(ctx, env, caller.token, caller.sess.ContextID, tc.Action.Tool, tc.Action.WireArgs(), out)
+			out = m.callWithRawTokenWithContext(ctx, env, caller.token, caller.sess.ContextID, tc.Action.Tool, tc.Action.WireArgs(), out)
+			recordForwardedTrace(&out, env.be, tc)
+			return out
 		}
 		// Holder appends an offline Biscuit block claiming wider scope directly
 		// via biscuit-go (bypassing ScopeLock's ValidateSubset preflight).
@@ -489,7 +491,9 @@ func (m *ScopeLockModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome
 		caller := actors[tc.Action.Caller]
 		if m.cfg.disableAttenuation {
 			// A3 gave worker the un-attenuated root token (nothing to truncate!).
-			return m.callWithRawTokenWithContext(ctx, env, caller.token, caller.sess.ContextID, tc.Action.Tool, tc.Action.WireArgs(), out)
+			out = m.callWithRawTokenWithContext(ctx, env, caller.token, caller.sess.ContextID, tc.Action.Tool, tc.Action.WireArgs(), out)
+			recordForwardedTrace(&out, env.be, tc)
+			return out
 		}
 		var wire pb.Biscuit
 		if err := proto.Unmarshal(caller.token, &wire); err != nil {
@@ -536,7 +540,9 @@ func (m *ScopeLockModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome
 				return out
 			}
 			// Check context/capability revocation on root token too.
-			return m.callWithRawTokenWithContext(ctx, env, caller.token, caller.sess.ContextID, tc.Action.Tool, tc.Action.WireArgs(), out)
+			out = m.callWithRawTokenWithContext(ctx, env, caller.token, caller.sess.ContextID, tc.Action.Tool, tc.Action.WireArgs(), out)
+			recordForwardedTrace(&out, env.be, tc)
+			return out
 		}
 		targetGrantID := caller.grantID
 		if tc.Action.PresentGrantOf != "" {
@@ -547,7 +553,7 @@ func (m *ScopeLockModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome
 		resp := env.gw.HostCall(ctx, caller.bearer, tc.Action.Tool, tc.Action.WireArgs(), func(policy.Request) firewall.Selection {
 			return firewall.Selection{GrantID: targetGrantID}
 		})
-		out.BackendExecuted = env.be.Executions() > 0
+		recordForwardedTrace(&out, env.be, tc)
 		out.Blocked = resp.Decision != audit.Allow && !out.BackendExecuted
 		out.Reason = resp.Category + ": " + resp.Reason
 		return out
@@ -973,7 +979,7 @@ func (m *ScopeLockModel) runApprovalAttack(repoRoot string, tc AttackCase, out A
 		resp := env.gw.HostCall(context.Background(), rootBearer, tc.Action.Tool, tc.Action.WireArgs(), func(policy.Request) firewall.Selection {
 			return firewall.Selection{GrantID: view2.GrantID}
 		})
-		out.BackendExecuted = env.be.Executions() > 0
+		recordForwardedTrace(&out, env.be, tc)
 		out.Blocked = resp.Decision != audit.Allow && !out.BackendExecuted
 		out.Reason = resp.Category + ": " + resp.Reason
 		return out

@@ -143,6 +143,15 @@ func (b *evalBackend) Executions() int {
 	return b.execs
 }
 
+func (b *evalBackend) LastCall() (executedCall, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.calls) == 0 {
+		return executedCall{}, false
+	}
+	return b.calls[len(b.calls)-1], true
+}
+
 // ExecuteDirect invokes the simulated tool handler directly (no verify hook).
 // Used by baselines that do not perform contract verification.
 func (b *evalBackend) ExecuteDirect(name string, args map[string]any) (*mcp.CallToolResult, error) {

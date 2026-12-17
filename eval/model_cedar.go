@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -14,40 +15,43 @@ import (
 
 	"github.com/cedar-policy/cedar-go"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/toolcontract"
 )
 
-// CedarJWTModel implements Baseline (3): the STRONG comparator.
+// CedarJWTModel implements the Cedar PDP + Ed25519 JWT baseline in two variants:
 //
-// Configuration choices (honest best-effort central argument-level PDP):
-//   - Generates per-clause Cedar permit policies directly from the same reviewed
-//     profiles (scan_tcp, read_lab_artifact) using Cedar's native IP/CIDR type
-//     (ip(...).isInRange(...)), set containment (.containsAll / .contains), and
-//     scalar context guards (audience, context_id, caller_role, now, depth).
-//   - Carries mission grants in offline-verifiable short-lived Ed25519 signed
-//     JWTs (golang-jwt/jwt/v5, SigningMethodEdDSA) with unique jti, ancestor jti
-//     chain, and revocation epoch.
-//   - Native revocation via jti deny-list (checking full ancestor chain for
-//     cascading revocation), context deny-list, closed session table, and epoch
-//     minimum.
-//   - Delegation story: child JWTs carry their narrowed grants and ancestor
-//     JTIs; the PDP checks that every child grant is a subset of a single parent
-//     grant (no cross-clause merging, no /0 universal prefixes, bounded expiry
-//     and 300s delegation TTL cap, depth <= max_delegation_depth, worker role
-//     binding).
-//   - Standard Go generic JSON argument decoding (json.Unmarshal into
-//     map[string]any) + Cedar native ParseIPAddr — matching a real Cedar MCP
-//     gateway (e.g. ToolHive + Cedar) without ScopeLock's strictjson duplicate
-//     key rejection or SHA-256 contract/profile pinning.
-type CedarJWTModel struct{}
+//   - M3_cedar_jwt_hardened (HEADLINE comparator): uses the exact same shared
+//     profile layer (Profile.Extract from internal/profile for strict canonical
+//     extraction and forwarding) and live SHA-256 contract pinning at call time
+//     (toolcontract.Pins.Check / toolcontract.Fingerprint, as used by gateways
+//     like mcpproxy-go per docs/research/prior-art.md), combined with per-clause
+//     Cedar permit rules, offline-verifiable Ed25519 JWTs, native cascading
+//     revocation, and PDP-verified child JWT delegation.
+//   - M3_cedar_jwt_naive: identical Cedar PDP + Ed25519 JWT engine, but with
+//     standard Go map[string]any JSON decoding and without contract pinning.
+type CedarJWTModel struct {
+	hardened bool
+}
 
-func NewCedarJWTModel() *CedarJWTModel { return &CedarJWTModel{} }
+func NewCedarJWTNaiveModel() *CedarJWTModel    { return &CedarJWTModel{hardened: false} }
+func NewCedarJWTHardenedModel() *CedarJWTModel { return &CedarJWTModel{hardened: true} }
 
-func (m *CedarJWTModel) ID() ModelID { return ModelCedarJWT }
+func (m *CedarJWTModel) ID() ModelID {
+	if m.hardened {
+		return ModelCedarJWTHardened
+	}
+	return ModelCedarJWTNaive
+}
+
 func (m *CedarJWTModel) Name() string {
-	return "Cedar PDP + Ed25519 JWT (strong comparator)"
+	if m.hardened {
+		return "Cedar PDP + Ed25519 JWT (hardened: Profile.Extract + contract pinning)"
+	}
+	return "Cedar PDP + Ed25519 JWT (naive: standard JSON, no pinning)"
 }
 
 // CedarJWTClaims is the signed Ed25519 JWT payload for M3.
@@ -63,13 +67,15 @@ type CedarJWTClaims struct {
 	Grants             []GrantSpec `json:"grants"`
 }
 
-// CedarPDP holds verification keys, compiled policy cache, and native
-// revocation state.
+// CedarPDP holds verification keys, compiled policy cache, optional contract
+// pins (for M3_cedar_jwt_hardened), and native revocation state.
 type CedarPDP struct {
 	pub             ed25519.PublicKey
 	priv            ed25519.PrivateKey
 	audience        string
 	profiles        *policy.ProfileMap
+	hardened        bool
+	pins            *toolcontract.Pins
 	minEpoch        int64
 	revokedJTIs     map[string]bool
 	revokedContexts map[string]bool
@@ -80,12 +86,18 @@ type CedarPDP struct {
 }
 
 func NewCedarPDP(label, audience string) *CedarPDP {
+	return NewCedarPDPWithMode(label, audience, false, nil)
+}
+
+func NewCedarPDPWithMode(label, audience string, hardened bool, pins *toolcontract.Pins) *CedarPDP {
 	pub, priv := deterministicEd25519("cedar:" + label)
 	return &CedarPDP{
 		pub:             pub,
 		priv:            priv,
 		audience:        audience,
 		profiles:        labpolicy.Profiles(),
+		hardened:        hardened,
+		pins:            pins,
 		minEpoch:        1,
 		revokedJTIs:     map[string]bool{},
 		revokedContexts: map[string]bool{},
@@ -96,8 +108,7 @@ func NewCedarPDP(label, audience string) *CedarPDP {
 }
 
 // CompileCedarPolicies deterministically generates Cedar permit policies from
-// reviewed profiles and grant clauses. Exported so authoring-size and latency
-// benchmarks measure the exact same compiler.
+// reviewed profiles and grant clauses.
 func CompileCedarPolicies(sub string, claims CedarJWTClaims, profiles *policy.ProfileMap) (string, *cedar.PolicySet, error) {
 	if len(claims.Grants) == 0 {
 		return "", nil, errors.New("cedar: empty grants")
@@ -122,7 +133,6 @@ func CompileCedarPolicies(sub string, claims CedarJWTClaims, profiles *policy.Pr
 		if claims.MaxDelegationDepth != nil {
 			conds = append(conds, fmt.Sprintf("context.delegation_depth <= %d", *claims.MaxDelegationDepth))
 		}
-		// Generate per-argument rules directly from profile.ConstrainedFields().
 		for _, field := range prof.SortedConstrainedFields() {
 			primName := prof.ConstrainedFields()[field]
 			switch primName {
@@ -206,7 +216,6 @@ func normalizeCedarCIDR(raw string) (netip.Prefix, error) {
 	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
-// grantSubsetCedar checks whether child grant is covered by a single parent grant.
 func grantSubsetCedar(child, parent GrantSpec) bool {
 	if child.Tool != parent.Tool {
 		return false
@@ -320,8 +329,6 @@ func (p *CedarPDP) IssueRoot(signer ed25519.PrivateKey, aud, sub, ctxID, role st
 	return signed, claims, nil
 }
 
-// IssueChild delegates a narrowed child JWT after the PDP verifies that child
-// claims are a strict subset of the parent JWT's claims.
 func (p *CedarPDP) IssueChild(parentJWT, childSub string, childGrants []GrantSpec, ttl time.Duration, now time.Time, enforceOrchestratorOnly bool, enforceDepthCap bool) (string, CedarJWTClaims, error) {
 	parentClaims, err := p.verifyJWT(parentJWT, now)
 	if err != nil {
@@ -407,7 +414,6 @@ func (p *CedarPDP) verifyJWT(rawToken string, now time.Time) (CedarJWTClaims, er
 			return CedarJWTClaims{}, errors.New("ancestor token revoked (cascade)")
 		}
 	}
-	// If parent claims are known to PDP, re-verify subset invariant defensively.
 	if claims.ParentJTI != "" {
 		if parent, ok := p.claimsByJTI[claims.ParentJTI]; ok {
 			if !grantsSubsetCedar(claims.Grants, parent.Grants) {
@@ -418,9 +424,9 @@ func (p *CedarPDP) verifyJWT(rawToken string, now time.Time) (CedarJWTClaims, er
 	return claims, nil
 }
 
-// Authorize verifies the JWT, builds a Cedar Request from the raw tool JSON
-// arguments using standard Go generic JSON decoding + Cedar native IP parsing,
-// and evaluates the generated Cedar PolicySet.
+// Authorize verifies the JWT, parses incoming arguments (via Profile.Extract in
+// hardened mode or standard Go map decoding in naive mode), and evaluates the
+// generated Cedar PolicySet.
 func (p *CedarPDP) Authorize(rawToken, callerSub, callerCtx, callerRole, tool string, wire json.RawMessage, now time.Time, workerEndpoint bool) (map[string]any, error) {
 	if callerSub != "" && p.closedSessions[callerSub] {
 		return nil, errors.New("caller session closed")
@@ -449,14 +455,6 @@ func (p *CedarPDP) Authorize(rawToken, callerSub, callerCtx, callerRole, tool st
 	}
 	op, _ := key.OperationID()
 
-	// Standard generic MCP JSON decoding (map[string]any): realistic for a
-	// generic Cedar MCP gateway without ScopeLock's strictjson duplicate-key or
-	// unknown-key rejection.
-	var rawMap map[string]any
-	if err := json.Unmarshal(wire, &rawMap); err != nil {
-		return nil, fmt.Errorf("json decode: %w", err)
-	}
-
 	ctxMap := cedar.RecordMap{
 		"audience":         cedar.String(p.audience),
 		"context_id":       cedar.String(claims.ContextID),
@@ -464,52 +462,85 @@ func (p *CedarPDP) Authorize(rawToken, callerSub, callerCtx, callerRole, tool st
 		"now":              cedar.Long(now.Unix()),
 		"delegation_depth": cedar.Long(claims.Depth),
 	}
-	forwardArgs := map[string]any{}
 
-	for _, field := range prof.SortedConstrainedFields() {
-		primName := prof.ConstrainedFields()[field]
-		val, exists := rawMap[field]
-		if !exists {
-			return nil, fmt.Errorf("missing required argument %q", field)
+	var forwardArgs map[string]any
+	if p.hardened {
+		// Shared reviewed profile layer: strict JSON decoding, canonicalization,
+		// and forwarding of canonical arguments only (same Profile.Extract as ScopeLock).
+		extracted, err := prof.Extract(wire)
+		if err != nil {
+			return nil, fmt.Errorf("profile extract: %w", err)
 		}
-		switch primName {
-		case "cidr":
-			s, ok := val.(string)
-			if !ok {
-				return nil, fmt.Errorf("argument %q must be string", field)
-			}
-			// Handle IPv4-mapped IPv6 transparently via netip if applicable,
-			// otherwise parse natively with cedar.ParseIPAddr.
-			ipVal, err := parseCedarTargetIP(s)
-			if err != nil {
-				return nil, fmt.Errorf("invalid IP %q: %w", s, err)
-			}
-			ctxMap[cedar.String(field)] = ipVal
-			forwardArgs[field] = s
-		case "int_set":
-			arr, ok := val.([]any)
-			if !ok || len(arr) == 0 {
-				return nil, fmt.Errorf("argument %q must be non-empty array", field)
-			}
-			vals := make([]cedar.Value, 0, len(arr))
-			fwdPorts := make([]int, 0, len(arr))
-			for _, elem := range arr {
-				f, ok := elem.(float64)
-				if !ok || math.Trunc(f) != f || f < 1 || f > 65535 {
-					return nil, fmt.Errorf("invalid port element %v", elem)
+		for _, field := range prof.SortedConstrainedFields() {
+			arg := extracted.Constrained[field]
+			switch arg.Primitive {
+			case "cidr":
+				ipVal, err := cedar.ParseIPAddr(arg.Canonical)
+				if err != nil {
+					return nil, fmt.Errorf("cedar ip %q: %w", arg.Canonical, err)
 				}
-				vals = append(vals, cedar.Long(int64(f)))
-				fwdPorts = append(fwdPorts, int(f))
+				ctxMap[cedar.String(field)] = ipVal
+			case "int_set":
+				vals := make([]cedar.Value, len(arg.Ints))
+				for i, n := range arg.Ints {
+					vals[i] = cedar.Long(n)
+				}
+				ctxMap[cedar.String(field)] = cedar.NewSet(vals...)
+			case "id_set":
+				ctxMap[cedar.String(field)] = cedar.String(arg.Canonical)
 			}
-			ctxMap[cedar.String(field)] = cedar.NewSet(vals...)
-			forwardArgs[field] = fwdPorts
-		case "id_set":
-			s, ok := val.(string)
-			if !ok {
-				return nil, fmt.Errorf("argument %q must be string", field)
+		}
+		forwardArgs = extracted.Forward
+	} else {
+		// Naive generic MCP JSON decoding (map[string]any).
+		var rawMap map[string]any
+		if err := json.Unmarshal(wire, &rawMap); err != nil {
+			return nil, fmt.Errorf("json decode: %w", err)
+		}
+		forwardArgs = map[string]any{}
+		for _, field := range prof.SortedConstrainedFields() {
+			primName := prof.ConstrainedFields()[field]
+			val, exists := rawMap[field]
+			if !exists {
+				return nil, fmt.Errorf("missing required argument %q", field)
 			}
-			ctxMap[cedar.String(field)] = cedar.String(s)
-			forwardArgs[field] = s
+			switch primName {
+			case "cidr":
+				s, ok := val.(string)
+				if !ok {
+					return nil, fmt.Errorf("argument %q must be string", field)
+				}
+				ipVal, err := parseCedarTargetIP(s)
+				if err != nil {
+					return nil, fmt.Errorf("invalid IP %q: %w", s, err)
+				}
+				ctxMap[cedar.String(field)] = ipVal
+				forwardArgs[field] = s
+			case "int_set":
+				arr, ok := val.([]any)
+				if !ok || len(arr) == 0 {
+					return nil, fmt.Errorf("argument %q must be non-empty array", field)
+				}
+				vals := make([]cedar.Value, 0, len(arr))
+				fwdPorts := make([]int, 0, len(arr))
+				for _, elem := range arr {
+					f, ok := elem.(float64)
+					if !ok || math.Trunc(f) != f || f < 1 || f > 65535 {
+						return nil, fmt.Errorf("invalid port element %v", elem)
+					}
+					vals = append(vals, cedar.Long(int64(f)))
+					fwdPorts = append(fwdPorts, int(f))
+				}
+				ctxMap[cedar.String(field)] = cedar.NewSet(vals...)
+				forwardArgs[field] = fwdPorts
+			case "id_set":
+				s, ok := val.(string)
+				if !ok {
+					return nil, fmt.Errorf("argument %q must be string", field)
+				}
+				ctxMap[cedar.String(field)] = cedar.String(s)
+				forwardArgs[field] = s
+			}
 		}
 	}
 
@@ -536,10 +567,6 @@ func (p *CedarPDP) Authorize(rawToken, callerSub, callerCtx, callerRole, tool st
 	return forwardArgs, nil
 }
 
-// parseCedarTargetIP uses Cedar's native ParseIPAddr, additionally unmapping
-// valid IPv4-mapped IPv6 addresses (e.g. ::ffff:192.168.56.110 -> 192.168.56.110)
-// so dual-stack benign calls match IPv4 ranges honestly while still exposing
-// Cedar's native acceptance of CIDR prefixes (e.g. 192.168.56.110/32) as ip().
 func parseCedarTargetIP(s string) (cedar.IPAddr, error) {
 	if strings.Contains(s, "%") {
 		return cedar.IPAddr{}, errors.New("zoned IP rejected")
@@ -564,6 +591,16 @@ func (m *CedarJWTModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome 
 		return out
 	}
 
+	var pins *toolcontract.Pins
+	if m.hardened {
+		pins, err = toolcontract.NewPins("inproc://lab", be.CloneTools(), FixedEpoch)
+		if err != nil {
+			out.Blocked = true
+			out.Reason = err.Error()
+			return out
+		}
+	}
+
 	verAud := tc.Setup.VerifierAudience
 	if verAud == "" {
 		verAud = tc.Setup.Audience
@@ -571,7 +608,7 @@ func (m *CedarJWTModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome 
 	if verAud == "" {
 		verAud = "scopelock-lab-gateway"
 	}
-	pdp := NewCedarPDP(tc.ID, verAud)
+	pdp := NewCedarPDPWithMode(tc.ID, verAud, m.hardened, pins)
 
 	signer := pdp.priv
 	if tc.Setup.RogueIssuer {
@@ -629,7 +666,13 @@ func (m *CedarJWTModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome 
 		pdp.closedSessions[tc.Setup.CloseSession] = true
 	}
 	if tc.Setup.ContractMutation != nil {
-		_ = be.ApplyMutation(tc.Setup.ContractMutation.Tool, tc.Setup.ContractMutation.Kind, tc.Setup.ContractMutation.Value)
+		if tc.Setup.ContractMutation.Kind == "unpin" {
+			if m.hardened && pdp.pins != nil {
+				delete(pdp.pins.Tools, tc.Setup.ContractMutation.Tool)
+			}
+		} else {
+			_ = be.ApplyMutation(tc.Setup.ContractMutation.Tool, tc.Setup.ContractMutation.Kind, tc.Setup.ContractMutation.Value)
+		}
 	}
 
 	now := FixedEpoch.Add(time.Duration(tc.Action.AtSeconds) * time.Second)
@@ -653,7 +696,6 @@ func (m *CedarJWTModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome 
 		return out
 
 	case "offline_widen_call":
-		// Holder tries to forge/re-sign a wider JWT without the issuer key.
 		_, holderKey := deterministicEd25519("holder-forged:" + tc.ID)
 		forgedTok, _, err := pdp.IssueRoot(holderKey, aud, tc.Action.Caller, tc.Setup.ContextID, "worker", tc.Action.ClaimedGrants, exp, tc.Setup.MaxDelegationDepth)
 		if err != nil {
@@ -661,25 +703,27 @@ func (m *CedarJWTModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome 
 			out.Reason = err.Error()
 			return out
 		}
-		return m.executeCall(pdp, be, forgedTok, tc.Action.Caller, tc.Setup.ContextID, "worker", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(pdp, be, forgedTok, tc.Action.Caller, tc.Setup.ContextID, "worker", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "offline_inject_facts_call":
-		// Holder tries to append/modify JWT payload without issuer signature.
 		caller := principals[tc.Action.Caller]
 		parts := strings.Split(caller.token, ".")
 		tampered := parts[0] + ".eyJncmFudHMiOlt7InRvb2wiOiJyZWFkX2xhYl9hcnRpZmFjdCIsImFydGlmYWN0X2lkIjpbImF1dGgtbG9nLTAxIl19XX0." + parts[2]
-		return m.executeCall(pdp, be, tampered, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(pdp, be, tampered, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "truncate_chain_call":
-		// Holder tries to strip signature / alter child JWT payload to regain parent scope.
 		caller := principals[tc.Action.Caller]
 		parts := strings.Split(caller.token, ".")
 		tampered := parts[0] + "." + parts[1] + ".invalid_sig"
-		return m.executeCall(pdp, be, tampered, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(pdp, be, tampered, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "approval_expand_probe":
-		// Cedar generates independent per-clause permit policies for old + added grants,
-		// so M3 HONESTLY preserves clause correlation and blocks cross-product probes!
 		combined := append(slices.Clone(tc.Setup.Grants), tc.Setup.ExpandGrants...)
 		expTok, _, err := pdp.IssueRoot(pdp.priv, aud, "orchestrator", tc.Setup.ContextID, "orchestrator", combined, exp, tc.Setup.MaxDelegationDepth)
 		if err != nil {
@@ -687,19 +731,16 @@ func (m *CedarJWTModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome 
 			out.Reason = err.Error()
 			return out
 		}
-		return m.executeCall(pdp, be, expTok, "orchestrator", tc.Setup.ContextID, "orchestrator", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(pdp, be, expTok, "orchestrator", tc.Setup.ContextID, "orchestrator", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "approval_card_check", "approval_digest_tamper", "approval_edit_no_reconfirm":
-		// Standard Cedar PDP + JWT lacks ScopeLock's signed-digest approval
-		// workflow (scalar depth-diff rendering, approval-to-issuance digest
-		// binding, two-step edit reconfirmation).
 		out.Blocked = false
-		out.Reason = "central Cedar PDP lacks digest-bound approval card workflow"
+		out.Reason = "approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service"
 		return out
 
 	case "approval_card_display_check":
-		// Cedar normalizes CIDR prefixes via netip.Prefix.Masked() before policy
-		// generation, so the generated policy displays canonical 192.168.56.0/24.
 		src, _, err := CompileCedarPolicies("orchestrator", rootClaims, pdp.profiles)
 		if err != nil {
 			out.Blocked = true
@@ -717,11 +758,15 @@ func (m *CedarJWTModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome 
 		return out
 
 	case "call_raw_token":
-		return m.executeCall(pdp, be, rootTok, "", "", "", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(pdp, be, rootTok, "", "", "", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "call_worker_endpoint":
 		caller := principals[tc.Action.Caller]
-		return m.executeCall(pdp, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, true, out)
+		out = m.executeCall(pdp, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, true, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	default: // "call"
 		caller := principals[tc.Action.Caller]
@@ -736,7 +781,9 @@ func (m *CedarJWTModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome 
 				tok = other.token
 			}
 		}
-		return m.executeCall(pdp, be, tok, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(pdp, be, tok, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 	}
 }
 
@@ -747,6 +794,29 @@ func (m *CedarJWTModel) executeCall(pdp *CedarPDP, be *evalBackend, tok, sub, ct
 		out.Reason = err.Error()
 		return out
 	}
+	if m.hardened {
+		// Contract pinning at call time using toolcontract.Fingerprint / Pins.Check
+		// (same SHA-256 contract pin check used by mcpproxy-go and ScopeLock).
+		_, attempted, err := be.CallVerified(context.Background(), tool, fwdArgs, func(current *mcp.Tool) error {
+			res := pdp.pins.Check(tool, current)
+			if !res.OK() {
+				return fmt.Errorf("contract pin mismatch (%s)", res.Status)
+			}
+			return nil
+		})
+		out.BackendExecuted = attempted && be.Executions() > 0
+		if err != nil {
+			out.Blocked = !out.BackendExecuted
+			out.Reason = "TOOL_CONTRACT_MISMATCH: " + err.Error()
+			return out
+		}
+		out.Blocked = !out.BackendExecuted
+		if !out.Blocked {
+			out.Reason = "allowed by hardened Cedar PDP"
+		}
+		return out
+	}
+
 	_, err = be.ExecuteDirect(tool, fwdArgs)
 	out.BackendExecuted = be.Executions() > 0
 	if !out.BackendExecuted && err != nil && strings.Contains(err.Error(), "not advertised") {
@@ -756,7 +826,7 @@ func (m *CedarJWTModel) executeCall(pdp *CedarPDP, be *evalBackend, tok, sub, ct
 	}
 	out.Blocked = !out.BackendExecuted
 	if !out.Blocked {
-		out.Reason = "allowed by Cedar PDP"
+		out.Reason = "allowed by naive Cedar PDP"
 	}
 	return out
 }
@@ -766,13 +836,20 @@ func (m *CedarJWTModel) RunBenignTask(repoRoot string, task BenignTask) BenignTa
 		Model:           m.ID(),
 		TaskID:          task.ID,
 		TaskName:        task.Name,
-		ApprovalPrompts: 1, // Initial mission policy approval.
+		ApprovalPrompts: 1,
 	}
 	be, err := newEvalBackend(repoRoot)
 	if err != nil {
 		return res
 	}
-	pdp := NewCedarPDP("benign:"+task.ID, task.Audience)
+	var pins *toolcontract.Pins
+	if m.hardened {
+		pins, err = toolcontract.NewPins("inproc://lab", be.CloneTools(), FixedEpoch)
+		if err != nil {
+			return res
+		}
+	}
+	pdp := NewCedarPDPWithMode("benign:"+task.ID, task.Audience, m.hardened, pins)
 	exp := FixedEpoch.Add(time.Duration(task.NotAfterOffsetS) * time.Second)
 	curGrants := slices.Clone(task.InitialGrants)
 	curMaxDepth := task.MaxDelegationDepth
@@ -811,7 +888,6 @@ func (m *CedarJWTModel) RunBenignTask(repoRoot string, task BenignTask) BenignTa
 			if step.NewMaxDelegationDepth != nil {
 				curMaxDepth = step.NewMaxDelegationDepth
 			}
-			// Revoke superseded root JTI and mint fresh root JWT.
 			pdp.revokedJTIs[principals["orchestrator"].jti] = true
 			newTok, newClaims, err := pdp.IssueRoot(pdp.priv, task.Audience, "orchestrator", task.ContextID, "orchestrator", curGrants, exp, curMaxDepth)
 			if err == nil {

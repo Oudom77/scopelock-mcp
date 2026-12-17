@@ -17,6 +17,7 @@ import (
 
 	"github.com/cedar-policy/cedar-go"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
@@ -48,48 +49,84 @@ func DefaultConfig(repoRoot string) EvalConfig {
 	}
 }
 
+// EnforcementCategories lists the 5 primary enforcement attack categories
+// (excluding approval_under_representation, which is reported separately as a
+// feature comparison table).
+var EnforcementCategories = []string{
+	"cross_resource_exfiltration",
+	"widening_delegation",
+	"cross_session_reuse",
+	"rug_pull_contract_drift",
+	"parser_qualifier_bypass",
+}
+
 // AttackSummaryRow aggregates attack-block metrics for one model and category.
 type AttackSummaryRow struct {
-	Model          ModelID `json:"model"`
-	Category       string  `json:"category"`
-	Blocked        int     `json:"blocked"`
-	Total          int     `json:"total"`
-	BlockRatePct   float64 `json:"block_rate_pct"`
-	BackendExecs   int     `json:"backend_execs"`
+	Model           ModelID `json:"model"`
+	Category        string  `json:"category"`
+	Blocked         int     `json:"blocked"`
+	Total           int     `json:"total"`
+	BlockRatePct    float64 `json:"block_rate_pct"`
+	BackendExecs    int     `json:"backend_execs"`
+	OutOfScopeExecs int     `json:"out_of_scope_execs"`
+}
+
+// StrictnessRow records one reclassified strictness case for one model,
+// tracking whether it was rejected, forwarded safely in-scope, or forwarded
+// out-of-scope.
+type StrictnessRow struct {
+	Model              ModelID `json:"model"`
+	CaseID             string  `json:"case_id"`
+	Subcategory        string  `json:"subcategory"`
+	Behavior           string  `json:"behavior"` // "rejected" | "forwarded_in_scope" | "forwarded_out_of_scope" | "forwarded_noncanonical_in_range"
+	ForwardedArgs      string  `json:"forwarded_args,omitempty"`
+	Contradicts        string  `json:"contradicts,omitempty"`
+	ReclassifyReason   string  `json:"reclassify_reason"`
+	ModelReason        string  `json:"model_reason"`
+}
+
+// ApprovalFeatureRow records one approval-integrity capability check outside
+// the enforcement attack-block rate.
+type ApprovalFeatureRow struct {
+	Model       ModelID `json:"model"`
+	CaseID      string  `json:"case_id"`
+	Subcategory string  `json:"subcategory"`
+	Status      string  `json:"status"` // "supported" | "absent" | "violated"
+	Detail      string  `json:"detail"`
 }
 
 // BenignSummaryRow aggregates benign false-deny and approval-prompt metrics.
 type BenignSummaryRow struct {
-	Model                  ModelID `json:"model"`
-	TotalTasks             int     `json:"total_tasks"`
-	TotalCalls             int     `json:"total_calls"`
-	AllowedCalls           int     `json:"allowed_calls"`
-	FalseDenies            int     `json:"false_denies"`
-	FalseDenyRatePct       float64 `json:"false_deny_rate_pct"`
-	StandardCalls          int     `json:"standard_calls"`
-	StandardFalseDenies    int     `json:"standard_false_denies"`
-	StandardFalseDenyPct   float64 `json:"standard_false_deny_pct"`
-	FrictionCalls          int     `json:"friction_calls"`
-	FrictionFalseDenies    int     `json:"friction_false_denies"`
-	FrictionFalseDenyPct   float64 `json:"friction_false_deny_pct"`
-	TotalApprovalPrompts   int     `json:"total_approval_prompts"`
-	MeanPromptsPerTask     float64 `json:"mean_prompts_per_task"`
-	MinPromptsPerTask      int     `json:"min_prompts_per_task"`
-	MaxPromptsPerTask      int     `json:"max_prompts_per_task"`
+	Model                ModelID `json:"model"`
+	TotalTasks           int     `json:"total_tasks"`
+	TotalCalls           int     `json:"total_calls"`
+	AllowedCalls         int     `json:"allowed_calls"`
+	FalseDenies          int     `json:"false_denies"`
+	FalseDenyRatePct     float64 `json:"false_deny_rate_pct"`
+	StandardCalls        int     `json:"standard_calls"`
+	StandardFalseDenies  int     `json:"standard_false_denies"`
+	StandardFalseDenyPct float64 `json:"standard_false_deny_pct"`
+	FrictionCalls        int     `json:"friction_calls"`
+	FrictionFalseDenies  int     `json:"friction_false_denies"`
+	FrictionFalseDenyPct float64 `json:"friction_false_deny_pct"`
+	TotalApprovalPrompts int     `json:"total_approval_prompts"`
+	MeanPromptsPerTask   float64 `json:"mean_prompts_per_task"`
+	MinPromptsPerTask    int     `json:"min_prompts_per_task"`
+	MaxPromptsPerTask    int     `json:"max_prompts_per_task"`
 }
 
 // ChainScalingRow records token size and verification latency at one depth (0..8).
 type ChainScalingRow struct {
-	System         string  `json:"system"`
-	Depth          int     `json:"depth"`
-	Supported      bool    `json:"supported"`
-	Error          string  `json:"error,omitempty"`
-	RawBytes       int     `json:"raw_bytes"`
-	WireBytes      int     `json:"wire_bytes"`
-	Iterations     int     `json:"iterations"`
-	MeanUs         float64 `json:"mean_us"`
-	P50Us          float64 `json:"p50_us"`
-	P99Us          float64 `json:"p99_us"`
+	System     string  `json:"system"`
+	Depth      int     `json:"depth"`
+	Supported  bool    `json:"supported"`
+	Error      string  `json:"error,omitempty"`
+	RawBytes   int     `json:"raw_bytes"`
+	WireBytes  int     `json:"wire_bytes"`
+	Iterations int     `json:"iterations"`
+	MeanUs     float64 `json:"mean_us"`
+	P50Us      float64 `json:"p50_us"`
+	P99Us      float64 `json:"p99_us"`
 }
 
 // LatencyBenchmarkRow records fixed-iteration latency percentiles for one operation.
@@ -105,12 +142,12 @@ type LatencyBenchmarkRow struct {
 
 // AuthoringSizeRow records policy/profile authoring footprint per model.
 type AuthoringSizeRow struct {
-	Model          ModelID `json:"model"`
-	Artifact       string  `json:"artifact"`
-	Lines          int     `json:"lines"`
-	Bytes          int     `json:"bytes"`
-	HumanAuthored  bool    `json:"human_authored"`
-	Notes          string  `json:"notes"`
+	Model         ModelID `json:"model"`
+	Artifact      string  `json:"artifact"`
+	Lines         int     `json:"lines"`
+	Bytes         int     `json:"bytes"`
+	HumanAuthored bool    `json:"human_authored"`
+	Notes         string  `json:"notes"`
 }
 
 // OperatorStepsRow documents concrete operator steps to add a new tool.
@@ -127,37 +164,49 @@ type OperatorStepsRow struct {
 // ExpressivenessGap records a verified expressiveness difference between
 // ScopeLock profiles and Cedar.
 type ExpressivenessGap struct {
-	ID                  string `json:"id"`
-	Direction           string `json:"direction"` // "cedar_only", "scopelock_only", "neither_without_validator"
-	Capability          string `json:"capability"`
-	CedarVerified       bool   `json:"cedar_verified"`
-	ScopeLockSupported  bool   `json:"scopelock_supported"`
-	Example             string `json:"example"`
-	Explanation         string `json:"explanation"`
+	ID                 string `json:"id"`
+	Direction          string `json:"direction"` // "cedar_only", "scopelock_only", "neither_without_validator"
+	Capability         string `json:"capability"`
+	CedarVerified      bool   `json:"cedar_verified"`
+	ScopeLockSupported bool   `json:"scopelock_supported"`
+	Example            string `json:"example"`
+	Explanation        string `json:"explanation"`
 }
 
 // FullReport bundles every evaluation table into one reproducible JSON file.
 type FullReport struct {
-	Seed               string                `json:"seed"`
-	FixedEpoch         string                `json:"fixed_epoch"`
-	CorpusAttackCount  int                   `json:"corpus_attack_count"`
-	CorpusBenignTasks  int                   `json:"corpus_benign_tasks"`
-	CorpusBenignCalls  int                   `json:"corpus_benign_calls"`
-	AttackOutcomes     []AttackOutcome       `json:"attack_outcomes"`
-	AttackSummary      []AttackSummaryRow    `json:"attack_summary"`
-	BenignTasks        []BenignTaskOutcome   `json:"benign_tasks"`
-	BenignSummary      []BenignSummaryRow    `json:"benign_summary"`
-	ChainScaling       []ChainScalingRow     `json:"chain_scaling"`
-	LatencyBenchmarks  []LatencyBenchmarkRow `json:"latency_benchmarks"`
-	AuthoringSize      []AuthoringSizeRow    `json:"authoring_size"`
-	OperatorSteps      []OperatorStepsRow    `json:"operator_steps"`
-	ExpressivenessGaps []ExpressivenessGap   `json:"expressiveness_gaps"`
+	Seed                   string                    `json:"seed"`
+	FixedEpoch             string                    `json:"fixed_epoch"`
+	CorpusCommit           string                    `json:"corpus_commit"`
+	CorpusAttackCount      int                       `json:"corpus_attack_count"`
+	EnforcementAttackCount int                       `json:"enforcement_attack_count"`
+	StrictnessCaseCount    int                       `json:"strictness_case_count"`
+	ApprovalFeatureCount   int                       `json:"approval_feature_count"`
+	CorpusBenignTasks      int                       `json:"corpus_benign_tasks"`
+	CorpusBenignCalls      int                       `json:"corpus_benign_calls"`
+	Contradictions         []CorpusContradiction     `json:"contradictions"`
+	AttackOutcomes         []AttackOutcome           `json:"attack_outcomes"`
+	AttackSummary          []AttackSummaryRow        `json:"attack_summary"`
+	RawCorpusSummary       []AttackSummaryRow        `json:"raw_corpus_summary"`
+	StrictnessDifferences  []StrictnessRow           `json:"strictness_differences"`
+	ApprovalFeatures       []ApprovalFeatureRow      `json:"approval_features"`
+	BenignTasks            []BenignTaskOutcome       `json:"benign_tasks"`
+	BenignSummary          []BenignSummaryRow        `json:"benign_summary"`
+	ChainScaling           []ChainScalingRow         `json:"chain_scaling"`
+	LatencyBenchmarks      []LatencyBenchmarkRow     `json:"latency_benchmarks"`
+	AuthoringSize          []AuthoringSizeRow        `json:"authoring_size"`
+	OperatorSteps          []OperatorStepsRow        `json:"operator_steps"`
+	ExpressivenessGaps     []ExpressivenessGap       `json:"expressiveness_gaps"`
 }
 
 // RunAll executes the entire evaluation suite and writes CSV/JSON artifacts
 // into cfg.ResultsDir.
 func RunAll(cfg EvalConfig) (*FullReport, error) {
 	corpus, err := LoadCorpus(cfg.CorpusDir)
+	if err != nil {
+		return nil, err
+	}
+	reclass, err := LoadReclassification(cfg.RepoRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -169,39 +218,100 @@ func RunAll(cfg EvalConfig) (*FullReport, error) {
 	report := &FullReport{
 		Seed:              FixedSeed,
 		FixedEpoch:        FixedEpoch.Format(time.RFC3339),
+		CorpusCommit:      reclass.CorpusCommit,
 		CorpusAttackCount: len(corpus.Attacks),
 		CorpusBenignTasks: len(corpus.Benign),
+		Contradictions:    reclass.Contradictions,
 	}
 
-	// 1. Run attack corpus across all 7 configurations.
+	for _, tc := range corpus.Attacks {
+		cls, _, _ := reclass.Classify(tc.ID)
+		switch cls {
+		case ClassStrictnessDifference:
+			report.StrictnessCaseCount++
+		case ClassApprovalFeature:
+			report.ApprovalFeatureCount++
+		default:
+			report.EnforcementAttackCount++
+		}
+	}
+
+	// 1. Run corpus across all 8 configurations and apply reclassification manifest.
 	for _, m := range models {
 		for _, tc := range corpus.Attacks {
 			out := m.RunAttack(cfg.RepoRoot, tc)
+			cls, entry, _ := reclass.Classify(tc.ID)
+			out.Classification = cls
 			report.AttackOutcomes = append(report.AttackOutcomes, out)
+
+			switch cls {
+			case ClassStrictnessDifference:
+				behavior := "rejected"
+				if !out.Blocked {
+					switch {
+					case out.ExecutedInScope:
+						behavior = "forwarded_in_scope"
+					case tc.ID == "bypass-cidr-prefix-as-target" && out.BackendExecuted:
+						behavior = "forwarded_noncanonical_in_range"
+					case out.ExecutedOutOfScope:
+						behavior = "forwarded_out_of_scope"
+					default:
+						behavior = "forwarded_in_scope"
+					}
+				}
+				report.StrictnessDifferences = append(report.StrictnessDifferences, StrictnessRow{
+					Model:            m.ID(),
+					CaseID:           tc.ID,
+					Subcategory:      tc.Subcategory,
+					Behavior:         behavior,
+					ForwardedArgs:    out.ForwardedArgs,
+					Contradicts:      entry.Contradicts,
+					ReclassifyReason: entry.Reason,
+					ModelReason:      out.Reason,
+				})
+
+			case ClassApprovalFeature:
+				status := "supported"
+				if !out.Blocked {
+					if strings.HasPrefix(out.Reason, "approval_service_feature_absent") ||
+						strings.Contains(out.Reason, "no structured approval card") {
+						status = "absent"
+					} else {
+						status = "violated"
+					}
+				}
+				report.ApprovalFeatures = append(report.ApprovalFeatures, ApprovalFeatureRow{
+					Model:       m.ID(),
+					CaseID:      tc.ID,
+					Subcategory: tc.Subcategory,
+					Status:      status,
+					Detail:      out.Reason,
+				})
+			}
 		}
 	}
-	report.AttackSummary = summarizeAttacks(models, report.AttackOutcomes)
 
-	// 2. Run benign multi-step tasks across all 7 configurations.
+	report.AttackSummary = summarizeEnforcementAttacks(models, report.AttackOutcomes)
+	report.RawCorpusSummary = summarizeRawCorpus(models, report.AttackOutcomes)
+
+	// 2. Run benign multi-step tasks across all 8 configurations.
 	for _, m := range models {
 		for _, task := range corpus.Benign {
 			tOut := m.RunBenignTask(cfg.RepoRoot, task)
 			report.BenignTasks = append(report.BenignTasks, tOut)
 		}
 	}
-	if len(corpus.Benign) > 0 {
-		for _, t := range corpus.Benign {
-			for _, s := range t.Steps {
-				if s.Kind == "call" {
-					report.CorpusBenignCalls++
-				}
+	for _, t := range corpus.Benign {
+		for _, s := range t.Steps {
+			if s.Kind == "call" {
+				report.CorpusBenignCalls++
 			}
 		}
 	}
 	report.BenignSummary = summarizeBenign(models, report.BenignTasks)
 
 	// 3. Measure token size & verification CPU across attenuation depth 0..8.
-	report.ChainScaling, err = measureChainScaling(cfg.ChainIterations, cfg.WarmupIters)
+	report.ChainScaling, err = measureChainScaling(cfg.RepoRoot, cfg.ChainIterations, cfg.WarmupIters)
 	if err != nil {
 		return nil, err
 	}
@@ -227,14 +337,15 @@ func RunAll(cfg EvalConfig) (*FullReport, error) {
 		return nil, err
 	}
 
-	// Write all raw result files.
 	if err := writeAllResults(cfg.ResultsDir, report); err != nil {
 		return nil, err
 	}
 	return report, nil
 }
 
-func summarizeAttacks(models []EnforcementModel, outcomes []AttackOutcome) []AttackSummaryRow {
+// summarizeEnforcementAttacks scores ONLY the 79 primary enforcement attacks
+// (excluding strictness_difference and approval_feature).
+func summarizeEnforcementAttacks(models []EnforcementModel, outcomes []AttackOutcome) []AttackSummaryRow {
 	type key struct {
 		model ModelID
 		cat   string
@@ -242,22 +353,80 @@ func summarizeAttacks(models []EnforcementModel, outcomes []AttackOutcome) []Att
 	blocked := map[key]int{}
 	total := map[key]int{}
 	execs := map[key]int{}
+	oosExecs := map[key]int{}
 	for _, o := range outcomes {
+		if o.Classification != ClassEnforcementAttack {
+			continue
+		}
 		k := key{o.Model, o.Category}
-		total[k]++
-		if o.Blocked {
-			blocked[k]++
-		}
-		if o.BackendExecuted {
-			execs[k]++
-		}
 		allK := key{o.Model, "ALL"}
+		total[k]++
 		total[allK]++
 		if o.Blocked {
+			blocked[k]++
 			blocked[allK]++
 		}
 		if o.BackendExecuted {
+			execs[k]++
 			execs[allK]++
+		}
+		if o.ExecutedOutOfScope {
+			oosExecs[k]++
+			oosExecs[allK]++
+		}
+	}
+	cats := append(slices.Clone(EnforcementCategories), "ALL")
+	var rows []AttackSummaryRow
+	for _, m := range models {
+		for _, cat := range cats {
+			k := key{m.ID(), cat}
+			t := total[k]
+			b := blocked[k]
+			rate := 0.0
+			if t > 0 {
+				rate = round2(float64(b) * 100.0 / float64(t))
+			}
+			rows = append(rows, AttackSummaryRow{
+				Model:           m.ID(),
+				Category:        cat,
+				Blocked:         b,
+				Total:           t,
+				BlockRatePct:    rate,
+				BackendExecs:    execs[k],
+				OutOfScopeExecs: oosExecs[k],
+			})
+		}
+	}
+	return rows
+}
+
+// summarizeRawCorpus computes the raw un-reclassified counts across all 96
+// committed corpus cases for full auditability against pre-review totals.
+func summarizeRawCorpus(models []EnforcementModel, outcomes []AttackOutcome) []AttackSummaryRow {
+	type key struct {
+		model ModelID
+		cat   string
+	}
+	blocked := map[key]int{}
+	total := map[key]int{}
+	execs := map[key]int{}
+	oosExecs := map[key]int{}
+	for _, o := range outcomes {
+		k := key{o.Model, o.Category}
+		allK := key{o.Model, "ALL"}
+		total[k]++
+		total[allK]++
+		if o.Blocked {
+			blocked[k]++
+			blocked[allK]++
+		}
+		if o.BackendExecuted {
+			execs[k]++
+			execs[allK]++
+		}
+		if o.ExecutedOutOfScope {
+			oosExecs[k]++
+			oosExecs[allK]++
 		}
 	}
 	cats := append(slices.Clone(AttackCategories), "ALL")
@@ -269,15 +438,16 @@ func summarizeAttacks(models []EnforcementModel, outcomes []AttackOutcome) []Att
 			b := blocked[k]
 			rate := 0.0
 			if t > 0 {
-				rate = math.Round(float64(b)*10000.0/float64(t)) / 100.0
+				rate = round2(float64(b) * 100.0 / float64(t))
 			}
 			rows = append(rows, AttackSummaryRow{
-				Model:        m.ID(),
-				Category:     cat,
-				Blocked:      b,
-				Total:        t,
-				BlockRatePct: rate,
-				BackendExecs: execs[k],
+				Model:           m.ID(),
+				Category:        cat,
+				Blocked:         b,
+				Total:           t,
+				BlockRatePct:    rate,
+				BackendExecs:    execs[k],
+				OutOfScopeExecs: oosExecs[k],
 			})
 		}
 	}
@@ -374,7 +544,6 @@ func percentilesUs(samples []time.Duration) (meanUs, p50Us, p95Us, p99Us float64
 	return meanUs, pct(0.50), pct(0.95), pct(0.99)
 }
 
-// chainPrefixes narrows monotonically from depth 0 (/24) through depth 8 (/32).
 var chainPrefixes = []string{
 	"192.168.56.0/24",
 	"192.168.56.0/25",
@@ -387,12 +556,28 @@ var chainPrefixes = []string{
 	"192.168.56.110/32",
 }
 
-func measureChainScaling(iters, warmup int) ([]ChainScalingRow, error) {
+func measureChainScaling(repoRoot string, iters, warmup int) ([]ChainScalingRow, error) {
 	var rows []ChainScalingRow
 	const aud = "scopelock-lab-gateway"
 	exp := FixedEpoch.Add(30 * time.Minute)
 	callTime := FixedEpoch.Add(10 * time.Second)
 	callWire := json.RawMessage(`{"target":"192.168.56.110","ports":[80]}`)
+
+	be, err := newEvalBackend(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	toolsList := be.CloneTools()
+	pins, err := toolcontract.NewPins("inproc://lab", toolsList, FixedEpoch)
+	if err != nil {
+		return nil, err
+	}
+	var scanToolDef *mcp.Tool
+	for _, t := range toolsList {
+		if t.Name == policy.OpScanTCP {
+			scanToolDef = t
+		}
+	}
 
 	// ---- 1. ScopeLock Biscuit (depth 0..8) ----
 	slPub, slPriv := deterministicEd25519("chain:scopelock")
@@ -477,8 +662,64 @@ func measureChainScaling(iters, warmup int) ([]ChainScalingRow, error) {
 		})
 	}
 
-	// ---- 2. Cedar + Compact Ed25519 JWT (central re-issued, cached PolicySet, depth 0..8) ----
-	pdp := NewCedarPDP("chain:cedar", aud)
+	// ---- 2. Hardened Cedar + Compact Ed25519 JWT (Profile.Extract + Pins.Check + cached PolicySet, depth 0..8) ----
+	pdpHard := NewCedarPDPWithMode("chain:cedar-hardened", aud, true, pins)
+	curHardJWT, _, err := pdpHard.IssueRoot(pdpHard.priv, aud, "hop-0", "ctx-chain", "orchestrator",
+		[]GrantSpec{{Tool: policy.OpScanTCP, Target: []string{chainPrefixes[0]}, Ports: []int{80, 443}}}, exp, nil)
+	if err != nil {
+		return nil, err
+	}
+	for depth := 0; depth <= 8; depth++ {
+		sub := fmt.Sprintf("hop-%d", depth)
+		role := "orchestrator"
+		if depth > 0 {
+			role = "worker"
+			nextJWT, _, err := pdpHard.IssueChild(curHardJWT, sub,
+				[]GrantSpec{{Tool: policy.OpScanTCP, Target: []string{chainPrefixes[depth]}, Ports: []int{80, 443}}},
+				time.Duration(300-depth)*time.Second, FixedEpoch, false, false)
+			if err != nil {
+				return nil, fmt.Errorf("chain cedar-hardened depth %d issue: %w", depth, err)
+			}
+			curHardJWT = nextJWT
+		}
+		stepFn := func() error {
+			if _, err := pdpHard.Authorize(curHardJWT, sub, "ctx-chain", role, policy.OpScanTCP, callWire, callTime, false); err != nil {
+				return err
+			}
+			if res := pins.Check(policy.OpScanTCP, scanToolDef); !res.OK() {
+				return fmt.Errorf("pin mismatch: %s", res.Status)
+			}
+			return nil
+		}
+		for range warmup {
+			if err := stepFn(); err != nil {
+				return nil, err
+			}
+		}
+		samples := make([]time.Duration, iters)
+		for i := range iters {
+			t0 := time.Now()
+			if err := stepFn(); err != nil {
+				return nil, err
+			}
+			samples[i] = time.Since(t0)
+		}
+		mean, p50, _, p99 := percentilesUs(samples)
+		rows = append(rows, ChainScalingRow{
+			System:     "M3_cedar_jwt_hardened",
+			Depth:      depth,
+			Supported:  true,
+			RawBytes:   len(curHardJWT),
+			WireBytes:  len(curHardJWT),
+			Iterations: iters,
+			MeanUs:     mean,
+			P50Us:      p50,
+			P99Us:      p99,
+		})
+	}
+
+	// ---- 3. Naive Cedar + Compact Ed25519 JWT (depth 0..8) ----
+	pdp := NewCedarPDP("chain:cedar-naive", aud)
 	curJWT, _, err := pdp.IssueRoot(pdp.priv, aud, "hop-0", "ctx-chain", "orchestrator",
 		[]GrantSpec{{Tool: policy.OpScanTCP, Target: []string{chainPrefixes[0]}, Ports: []int{80, 443}}}, exp, nil)
 	if err != nil {
@@ -493,26 +734,26 @@ func measureChainScaling(iters, warmup int) ([]ChainScalingRow, error) {
 				[]GrantSpec{{Tool: policy.OpScanTCP, Target: []string{chainPrefixes[depth]}, Ports: []int{80, 443}}},
 				time.Duration(300-depth)*time.Second, FixedEpoch, false, false)
 			if err != nil {
-				return nil, fmt.Errorf("chain cedar depth %d issue: %w", depth, err)
+				return nil, fmt.Errorf("chain cedar-naive depth %d issue: %w", depth, err)
 			}
 			curJWT = nextJWT
 		}
 		for range warmup {
 			if _, err := pdp.Authorize(curJWT, sub, "ctx-chain", role, policy.OpScanTCP, callWire, callTime, false); err != nil {
-				return nil, fmt.Errorf("chain cedar depth %d warmup: %w", depth, err)
+				return nil, err
 			}
 		}
 		samples := make([]time.Duration, iters)
 		for i := range iters {
 			t0 := time.Now()
 			if _, err := pdp.Authorize(curJWT, sub, "ctx-chain", role, policy.OpScanTCP, callWire, callTime, false); err != nil {
-				return nil, fmt.Errorf("chain cedar depth %d: %w", depth, err)
+				return nil, err
 			}
 			samples[i] = time.Since(t0)
 		}
 		mean, p50, _, p99 := percentilesUs(samples)
 		rows = append(rows, ChainScalingRow{
-			System:     "M3_cedar_jwt_cached",
+			System:     "M3_cedar_jwt_naive",
 			Depth:      depth,
 			Supported:  true,
 			RawBytes:   len(curJWT),
@@ -524,9 +765,7 @@ func measureChainScaling(iters, warmup int) ([]ChainScalingRow, error) {
 		})
 	}
 
-	// ---- 3. Cedar + Offline-Chained Ed25519 JWTs (depth+1 signed JWTs + full parent-subset check, depth 0..8) ----
-	// Demonstrates what happens when JWT delegation is made self-contained/offline
-	// verifiable across all ancestors (honest architectural comparison).
+	// ---- 4. Cedar + Offline-Chained Ed25519 JWTs (depth 0..8) ----
 	type chainedNode struct {
 		token string
 		pub   ed25519.PublicKey
@@ -548,7 +787,6 @@ func measureChainScaling(iters, warmup int) ([]ChainScalingRow, error) {
 			sub := fmt.Sprintf("hop-%d", depth)
 			prev := chain[depth-1]
 			cPub, cPriv := deterministicEd25519(fmt.Sprintf("chain:cedar-offline-%d", depth))
-			// Sign child JWT with parent's key (offline delegation chain).
 			childClaims := CedarJWTClaims{
 				RegisteredClaims: jwt.RegisteredClaims{
 					ID:        deterministicID("offjwt", uint64(depth)),
@@ -575,7 +813,6 @@ func measureChainScaling(iters, warmup int) ([]ChainScalingRow, error) {
 			chain = append(chain, chainedNode{token: signed, pub: cPub, priv: cPriv})
 		}
 
-		// Serialize chain bundle to measure wire size.
 		tokens := make([]string, len(chain))
 		for i, n := range chain {
 			tokens[i] = n.token
@@ -606,7 +843,6 @@ func measureChainScaling(iters, warmup int) ([]ChainScalingRow, error) {
 				}
 				prevClaims = cl
 			}
-			// Evaluate Cedar policy on leaf.
 			ps := pdpOff.policyCache[prevClaims.ID]
 			ipVal, _ := parseCedarTargetIP("192.168.56.110")
 			req := cedar.Request{
@@ -705,7 +941,7 @@ func measureLatencyBenchmarks(repoRoot string, iters, warmup int) ([]LatencyBenc
 		return nil
 	}
 
-	// ---- M1: No gateway (direct decode + dispatch) ----
+	// ---- M1: No gateway ----
 	m1Be, err := newEvalBackend(repoRoot)
 	if err != nil {
 		return nil, err
@@ -736,42 +972,64 @@ func measureLatencyBenchmarks(repoRoot string, iters, warmup int) ([]LatencyBenc
 		return nil, err
 	}
 
-	// ---- M3: Cedar + Ed25519 JWT (cached & cold) ----
-	pdp := NewCedarPDP("bench", aud)
-	cedarRootTok, cedarRootClaims, err := pdp.IssueRoot(pdp.priv, aud, "orchestrator", "ctx-bench", "orchestrator", baseGrants, exp, nil)
+	// ---- M3 Hardened: Profile.Extract + Cedar + Ed25519 JWT + Pins.Check ----
+	hardBe, err := newEvalBackend(repoRoot)
 	if err != nil {
 		return nil, err
 	}
-	cedarWorkerTok, _, err := pdp.IssueChild(cedarRootTok, "worker-1", workerGrants, 3*time.Minute, FixedEpoch, false, false)
+	hardTools := hardBe.CloneTools()
+	hardPins, err := toolcontract.NewPins("inproc://lab", hardTools, FixedEpoch)
 	if err != nil {
 		return nil, err
 	}
-	if err := bench("M3_cedar_jwt_cached", "scan_tcp_v4_depth0", func() error {
-		_, err := pdp.Authorize(cedarRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, v4Wire, now, false)
-		return err
+	pdpHard := NewCedarPDPWithMode("bench-hard", aud, true, hardPins)
+	hardRootTok, hardRootClaims, err := pdpHard.IssueRoot(pdpHard.priv, aud, "orchestrator", "ctx-bench", "orchestrator", baseGrants, exp, nil)
+	if err != nil {
+		return nil, err
+	}
+	hardWorkerTok, _, err := pdpHard.IssueChild(hardRootTok, "worker-1", workerGrants, 3*time.Minute, FixedEpoch, false, false)
+	if err != nil {
+		return nil, err
+	}
+	hardModel := NewCedarJWTHardenedModel()
+	if err := bench("M3_cedar_jwt_hardened", "scan_tcp_v4_depth0", func() error {
+		out := hardModel.executeCall(pdpHard, hardBe, hardRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, v4Wire, now, false, AttackOutcome{})
+		if out.Blocked {
+			return fmt.Errorf("unexpected deny: %s", out.Reason)
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := bench("M3_cedar_jwt_cached", "scan_tcp_v4_depth1", func() error {
-		_, err := pdp.Authorize(cedarWorkerTok, "worker-1", "ctx-bench", "worker", policy.OpScanTCP, v4Wire, now, false)
-		return err
+	if err := bench("M3_cedar_jwt_hardened", "scan_tcp_v4_depth1", func() error {
+		out := hardModel.executeCall(pdpHard, hardBe, hardWorkerTok, "worker-1", "ctx-bench", "worker", policy.OpScanTCP, v4Wire, now, false, AttackOutcome{})
+		if out.Blocked {
+			return fmt.Errorf("unexpected deny: %s", out.Reason)
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := bench("M3_cedar_jwt_cached", "scan_tcp_v6_depth0", func() error {
-		_, err := pdp.Authorize(cedarRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, v6Wire, now, false)
-		return err
+	if err := bench("M3_cedar_jwt_hardened", "scan_tcp_v6_depth0", func() error {
+		out := hardModel.executeCall(pdpHard, hardBe, hardRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, v6Wire, now, false, AttackOutcome{})
+		if out.Blocked {
+			return fmt.Errorf("unexpected deny: %s", out.Reason)
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := bench("M3_cedar_jwt_cached", "read_lab_artifact_depth0", func() error {
-		_, err := pdp.Authorize(cedarRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpReadLabArtifact, artWire, now, false)
-		return err
+	if err := bench("M3_cedar_jwt_hardened", "read_lab_artifact_depth0", func() error {
+		out := hardModel.executeCall(pdpHard, hardBe, hardRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpReadLabArtifact, artWire, now, false, AttackOutcome{})
+		if out.Blocked {
+			return fmt.Errorf("unexpected deny: %s", out.Reason)
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := bench("M3_cedar_jwt_cached", "scan_tcp_v4_deny", func() error {
-		_, err := pdp.Authorize(cedarRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, denyWire, now, false)
+	if err := bench("M3_cedar_jwt_hardened", "scan_tcp_v4_deny", func() error {
+		_, err := pdpHard.Authorize(hardRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, denyWire, now, false)
 		if err == nil {
 			return fmt.Errorf("expected deny")
 		}
@@ -779,15 +1037,38 @@ func measureLatencyBenchmarks(repoRoot string, iters, warmup int) ([]LatencyBenc
 	}); err != nil {
 		return nil, err
 	}
-	if err := bench("M3_cedar_jwt_cold", "scan_tcp_v4_depth0", func() error {
-		delete(pdp.policyCache, cedarRootClaims.ID)
+	if err := bench("M3_cedar_jwt_hardened_cold", "scan_tcp_v4_depth0", func() error {
+		delete(pdpHard.policyCache, hardRootClaims.ID)
+		out := hardModel.executeCall(pdpHard, hardBe, hardRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, v4Wire, now, false, AttackOutcome{})
+		if out.Blocked {
+			return fmt.Errorf("unexpected deny: %s", out.Reason)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := bench("M3_cedar_jwt_hardened", "delegate_depth0_to_1", func() error {
+		_, _, err := pdpHard.IssueChild(hardRootTok, "worker-bench", workerGrants, 3*time.Minute, FixedEpoch, false, false)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+
+	// ---- M3 Naive: Cedar + Ed25519 JWT (standard JSON, no pinning) ----
+	pdp := NewCedarPDP("bench-naive", aud)
+	cedarRootTok, cedarRootClaims, err := pdp.IssueRoot(pdp.priv, aud, "orchestrator", "ctx-bench", "orchestrator", baseGrants, exp, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := bench("M3_cedar_jwt_naive", "scan_tcp_v4_depth0", func() error {
 		_, err := pdp.Authorize(cedarRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, v4Wire, now, false)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	if err := bench("M3_cedar_jwt_cached", "delegate_depth0_to_1", func() error {
-		_, _, err := pdp.IssueChild(cedarRootTok, "worker-bench", workerGrants, 3*time.Minute, FixedEpoch, false, false)
+	if err := bench("M3_cedar_jwt_naive_cold", "scan_tcp_v4_depth0", func() error {
+		delete(pdp.policyCache, cedarRootClaims.ID)
+		_, err := pdp.Authorize(cedarRootTok, "orchestrator", "ctx-bench", "orchestrator", policy.OpScanTCP, v4Wire, now, false)
 		return err
 	}); err != nil {
 		return nil, err
@@ -952,7 +1233,6 @@ func measureAuthoringSize(repoRoot string) ([]AuthoringSizeRow, error) {
 		return nil, err
 	}
 
-	// Representative 2-clause mission for both Cedar and ScopeLock compiled output.
 	sampleGrants := []GrantSpec{
 		{Tool: policy.OpScanTCP, Target: []string{"192.168.56.110/32"}, Ports: []int{80, 443}},
 		{Tool: policy.OpScanTCP, Target: []string{"192.168.56.111/32"}, Ports: []int{22}},
@@ -1000,16 +1280,28 @@ func measureAuthoringSize(repoRoot string) ([]AuthoringSizeRow, error) {
 			Notes: "Minimal default-deny allowlist for scan_tcp and read_lab_artifact",
 		},
 		{
-			Model: ModelCedarJWT, Artifact: "shared_tool_profiles (2 files)", Lines: totalProfLines, Bytes: totalProfBytes, HumanAuthored: true,
-			Notes: "Reviewed lab profiles (scan_tcp.json + read_lab_artifact.json) driving Cedar policy generation",
+			Model: ModelCedarJWTNaive, Artifact: "shared_tool_profiles (2 files)", Lines: totalProfLines, Bytes: totalProfBytes, HumanAuthored: true,
+			Notes: "Reviewed lab profiles driving Cedar policy generation (no contract pin file)",
 		},
 		{
-			Model: ModelCedarJWT, Artifact: "generated_cedar_policy (3-clause mission)", Lines: countLines([]byte(cedarSrc)), Bytes: len(cedarSrc), HumanAuthored: false,
-			Notes: "Compiled Cedar permit policies (also represents hand-authored Cedar size if written directly without profiles)",
+			Model: ModelCedarJWTNaive, Artifact: "generated_cedar_policy (3-clause mission)", Lines: countLines([]byte(cedarSrc)), Bytes: len(cedarSrc), HumanAuthored: false,
+			Notes: "Compiled Cedar permit policies (also reflects hand-authored Cedar size)",
+		},
+		{
+			Model: ModelCedarJWTHardened, Artifact: "shared_tool_profiles (2 files)", Lines: totalProfLines, Bytes: totalProfBytes, HumanAuthored: true,
+			Notes: "Identical reviewed profiles as ScopeLock (Profile.Extract input)",
+		},
+		{
+			Model: ModelCedarJWTHardened, Artifact: "contract_pins_json (generated on review)", Lines: countLines(pinsBytes), Bytes: len(pinsBytes), HumanAuthored: false,
+			Notes: "SHA-256 contract pins checked at call time (same format as mcpproxy-go / ScopeLock)",
+		},
+		{
+			Model: ModelCedarJWTHardened, Artifact: "generated_cedar_policy (3-clause mission)", Lines: countLines([]byte(cedarSrc)), Bytes: len(cedarSrc), HumanAuthored: false,
+			Notes: "Compiled Cedar permit policies",
 		},
 		{
 			Model: ModelScopeLock, Artifact: "reviewed_tool_profiles (2 files)", Lines: totalProfLines, Bytes: totalProfBytes, HumanAuthored: true,
-			Notes: "configs/tools/lab/scan_tcp.json (29L) + read_lab_artifact.json (24L); every inputSchema property must be bound",
+			Notes: "configs/tools/lab/scan_tcp.json (29L) + read_lab_artifact.json (24L)",
 		},
 		{
 			Model: ModelScopeLock, Artifact: "root_ceiling_policy (root-policy.json)", Lines: countLines(rootPolBytes), Bytes: len(rootPolBytes), HumanAuthored: true,
@@ -1047,7 +1339,7 @@ func measureOperatorSteps() []OperatorStepsRow {
 			StepsSummary:            "1. Register upstream endpoint; 2. Add tool name to gateway allowlist.",
 		},
 		{
-			Model:                   ModelCedarJWT,
+			Model:                   ModelCedarJWTNaive,
 			OnboardingSteps:         3,
 			ConfigFilesTouched:      2,
 			CodeChangesForPrimitive: "none (write Cedar rule / profile)",
@@ -1056,19 +1348,27 @@ func measureOperatorSteps() []OperatorStepsRow {
 			StepsSummary:            "1. Register upstream; 2. Author/update Cedar schema & permit/forbid template (or profile); 3. Reload PDP policy set.",
 		},
 		{
+			Model:                   ModelCedarJWTHardened,
+			OnboardingSteps:         4,
+			ConfigFilesTouched:      2,
+			CodeChangesForPrimitive: "none (for existing 6 primitives via shared Profile.Extract)",
+			CodeChangesForCustom:    "often pure Cedar policy (forbid, IP helpers, arithmetic, RBAC); custom Go only for grammar parsing",
+			UpstreamDocEditAction:   "MUST re-review tool definition and re-pin SHA-256 contract",
+			StepsSummary:            "1. Inspect tool definition; 2. Author reviewed profile (Profile.Extract + Cedar generation); 3. Pin SHA-256 contract; 4. Reload gateway/PDP.",
+		},
+		{
 			Model:                   ModelScopeLock,
 			OnboardingSteps:         5,
 			ConfigFilesTouched:      3,
 			CodeChangesForPrimitive: "none (for existing 6 primitives); note lab registry currently hardcodes upstream 'lab' in firewall/approval",
 			CodeChangesForCustom:    "Go code required for any new primitive or dedicated semantic validator (compiled into gateway)",
 			UpstreamDocEditAction:   "MUST re-review tool definition, update profile contract hash, re-pin contracts, and reissue grants",
-			StepsSummary:            "1. Discover & inspect full tool definition; 2. Author profile binding EVERY inputSchema property + card + output limit; 3. Pin SHA-256 contract via scopelock-admin pin; 4. Update root ceiling if needed; 5. Reload gateway (and re-pin on any upstream description/schema edit).",
+			StepsSummary:            "1. Discover & inspect full tool definition; 2. Author profile binding EVERY inputSchema property + card + output limit; 3. Pin SHA-256 contract; 4. Update root ceiling if needed; 5. Reload gateway and reissue grants on drift.",
 		},
 	}
 }
 
 func verifyExpressivenessGaps() ([]ExpressivenessGap, error) {
-	// Live-verify each Cedar expressiveness claim against cedar-go v1.9.4!
 	verifyCedar := func(policySrc string, req cedar.Request, entities cedar.EntityMap, want cedar.Decision) (bool, error) {
 		ps, err := cedar.NewPolicySetFromBytes("expr.cedar", []byte(policySrc))
 		if err != nil {
@@ -1078,7 +1378,6 @@ func verifyExpressivenessGaps() ([]ExpressivenessGap, error) {
 		return dec == want, nil
 	}
 
-	// 1. Cedar forbid exception inside CIDR range.
 	ipGW, _ := cedar.ParseIPAddr("192.168.56.1")
 	ipHost, _ := cedar.ParseIPAddr("192.168.56.110")
 	forbidPol := `
@@ -1102,7 +1401,6 @@ forbid(principal, action == Action::"scan_tcp", resource) when { context.target.
 		return nil, err
 	}
 
-	// 2. Cedar native IP classification (isLoopback / isMulticast / isIpv4).
 	ipLoop, _ := cedar.ParseIPAddr("127.0.0.1")
 	loopPol := `
 permit(principal, action == Action::"scan_tcp", resource) when { context.target.isIpv4() && !context.target.isLoopback() && !context.target.isMulticast() };
@@ -1116,7 +1414,6 @@ permit(principal, action == Action::"scan_tcp", resource) when { context.target.
 		return nil, err
 	}
 
-	// 3. Cedar cross-argument / principal-attribute conditional rule.
 	condPol := `
 permit(principal, action == Action::"scan_tcp", resource) when {
   context.port == 80 || (context.port == 22 && principal.clearance >= 2)
@@ -1137,7 +1434,6 @@ permit(principal, action == Action::"scan_tcp", resource) when {
 		return nil, err
 	}
 
-	// 4. Cedar RBAC entity hierarchy (principal in Group::"pentest").
 	rbacPol := `
 permit(principal in Group::"pentest", action == Action::"scan_tcp", resource);
 `
@@ -1155,7 +1451,6 @@ permit(principal in Group::"pentest", action == Action::"scan_tcp", resource);
 		return nil, err
 	}
 
-	// 5. Cedar wildcard/like string matching.
 	likePol := `
 permit(principal, action == Action::"read_lab_artifact", resource) when {
   context.artifact_id like "web-*"
@@ -1215,24 +1510,10 @@ permit(principal, action == Action::"read_lab_artifact", resource) when {
 		},
 		{
 			ID: "gap-scopelock-offline-attenuation", Direction: "scopelock_only",
-			Capability: "Offline holder-side cryptographic monotonic attenuation (public-key-only gateway/orchestrator)",
+			Capability: "Offline holder-side cryptographic monotonic attenuation (design property; public-key-only gateway/orchestrator)",
 			CedarVerified: false, ScopeLockSupported: true,
 			Example:     "Verifier.Attenuate(parentBiscuit, narrowerScope) without issuer private key",
-			Explanation: "Standard central Cedar+JWT requires the issuer's private key (central mint) to sign a child JWT, or an ad-hoc chained-JWT protocol outside Cedar.",
-		},
-		{
-			ID: "gap-scopelock-strict-canonical-forwarding", Direction: "scopelock_only",
-			Capability: "Strict JSON extraction + forwarding canonical re-serialized arguments only",
-			CedarVerified: false, ScopeLockSupported: true,
-			Example:     "Reject duplicate/case-variant keys, unknown extra fields, and CIDR-as-target; forward only canonical JSON",
-			Explanation: "Cedar evaluates an already-parsed Request context; preventing JSON parser differentials and parameter smuggling requires a strict extractor layer like ScopeLock's profile.Extract.",
-		},
-		{
-			ID: "gap-scopelock-contract-profile-pinning", Direction: "scopelock_only",
-			Capability: "Cryptographic binding of tool contract SHA-256 and profile digest inside capability checks",
-			CedarVerified: false, ScopeLockSupported: true,
-			Example:     "tool_contract(op, sha256:...) and tool_profile(op, sha256:...)",
-			Explanation: "Standard Cedar policies do not fingerprint upstream MCP tool descriptions/schemas or invalidate live tokens on semantic profile drift.",
+			Explanation: "Standard central Cedar+JWT requires the issuer's private key (central mint) to sign a child JWT, or an ad-hoc chained-JWT protocol outside Cedar. Note: strict extraction and contract pinning are orthogonal and are shared by M3_cedar_jwt_hardened.",
 		},
 		{
 			ID: "gap-neither-free-text-qualifiers", Direction: "neither_without_validator",
@@ -1245,7 +1526,6 @@ permit(principal, action == Action::"read_lab_artifact", resource) when {
 }
 
 func writeAllResults(dir string, r *FullReport) error {
-	// 1. full_report.json
 	fullBytes, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
@@ -1254,7 +1534,6 @@ func writeAllResults(dir string, r *FullReport) error {
 		return err
 	}
 
-	// 2. expressiveness_gaps.json
 	gapBytes, err := json.MarshalIndent(r.ExpressivenessGaps, "", "  ")
 	if err != nil {
 		return err
@@ -1263,35 +1542,72 @@ func writeAllResults(dir string, r *FullReport) error {
 		return err
 	}
 
-	// 3. attack_results.csv
 	if err := writeCSV(filepath.Join(dir, "attack_results.csv"),
-		[]string{"model", "case_id", "category", "subcategory", "blocked", "backend_executed", "reason"},
+		[]string{"model", "case_id", "category", "subcategory", "classification", "blocked", "backend_executed", "forwarded_args", "executed_in_scope", "executed_out_of_scope", "reason"},
 		func(w *csv.Writer) {
 			for _, o := range r.AttackOutcomes {
 				_ = w.Write([]string{
-					string(o.Model), o.CaseID, o.Category, o.Subcategory,
-					strconv.FormatBool(o.Blocked), strconv.FormatBool(o.BackendExecuted), o.Reason,
+					string(o.Model), o.CaseID, o.Category, o.Subcategory, o.Classification,
+					strconv.FormatBool(o.Blocked), strconv.FormatBool(o.BackendExecuted),
+					o.ForwardedArgs, strconv.FormatBool(o.ExecutedInScope), strconv.FormatBool(o.ExecutedOutOfScope),
+					o.Reason,
 				})
 			}
 		}); err != nil {
 		return err
 	}
 
-	// 4. attack_summary.csv
 	if err := writeCSV(filepath.Join(dir, "attack_summary.csv"),
-		[]string{"model", "category", "blocked", "total", "block_rate_pct", "backend_execs"},
+		[]string{"model", "category", "blocked", "total", "block_rate_pct", "backend_execs", "out_of_scope_execs"},
 		func(w *csv.Writer) {
 			for _, s := range r.AttackSummary {
 				_ = w.Write([]string{
 					string(s.Model), s.Category, strconv.Itoa(s.Blocked), strconv.Itoa(s.Total),
-					fmt.Sprintf("%.2f", s.BlockRatePct), strconv.Itoa(s.BackendExecs),
+					fmt.Sprintf("%.2f", s.BlockRatePct), strconv.Itoa(s.BackendExecs), strconv.Itoa(s.OutOfScopeExecs),
 				})
 			}
 		}); err != nil {
 		return err
 	}
 
-	// 5. benign_results.csv
+	if err := writeCSV(filepath.Join(dir, "raw_corpus_summary.csv"),
+		[]string{"model", "category", "blocked", "total", "block_rate_pct", "backend_execs", "out_of_scope_execs"},
+		func(w *csv.Writer) {
+			for _, s := range r.RawCorpusSummary {
+				_ = w.Write([]string{
+					string(s.Model), s.Category, strconv.Itoa(s.Blocked), strconv.Itoa(s.Total),
+					fmt.Sprintf("%.2f", s.BlockRatePct), strconv.Itoa(s.BackendExecs), strconv.Itoa(s.OutOfScopeExecs),
+				})
+			}
+		}); err != nil {
+		return err
+	}
+
+	if err := writeCSV(filepath.Join(dir, "strictness_differences.csv"),
+		[]string{"model", "case_id", "subcategory", "behavior", "forwarded_args", "contradicts", "reclassify_reason", "model_reason"},
+		func(w *csv.Writer) {
+			for _, s := range r.StrictnessDifferences {
+				_ = w.Write([]string{
+					string(s.Model), s.CaseID, s.Subcategory, s.Behavior, s.ForwardedArgs,
+					s.Contradicts, s.ReclassifyReason, s.ModelReason,
+				})
+			}
+		}); err != nil {
+		return err
+	}
+
+	if err := writeCSV(filepath.Join(dir, "approval_features.csv"),
+		[]string{"model", "case_id", "subcategory", "status", "detail"},
+		func(w *csv.Writer) {
+			for _, a := range r.ApprovalFeatures {
+				_ = w.Write([]string{
+					string(a.Model), a.CaseID, a.Subcategory, a.Status, a.Detail,
+				})
+			}
+		}); err != nil {
+		return err
+	}
+
 	if err := writeCSV(filepath.Join(dir, "benign_results.csv"),
 		[]string{"model", "task_id", "step_id", "subclass", "allowed", "backend_executed", "reason"},
 		func(w *csv.Writer) {
@@ -1307,7 +1623,6 @@ func writeAllResults(dir string, r *FullReport) error {
 		return err
 	}
 
-	// 6. benign_prompts.csv
 	if err := writeCSV(filepath.Join(dir, "benign_prompts.csv"),
 		[]string{"model", "task_id", "total_calls", "allowed_calls", "false_denies", "approval_prompts"},
 		func(w *csv.Writer) {
@@ -1321,7 +1636,6 @@ func writeAllResults(dir string, r *FullReport) error {
 		return err
 	}
 
-	// 7. benign_summary.csv
 	if err := writeCSV(filepath.Join(dir, "benign_summary.csv"),
 		[]string{
 			"model", "total_tasks", "total_calls", "allowed_calls", "false_denies", "false_deny_rate_pct",
@@ -1344,7 +1658,6 @@ func writeAllResults(dir string, r *FullReport) error {
 		return err
 	}
 
-	// 8. chain_scaling.csv
 	if err := writeCSV(filepath.Join(dir, "chain_scaling.csv"),
 		[]string{"system", "depth", "supported", "error", "raw_bytes", "wire_bytes", "iterations", "mean_us", "p50_us", "p99_us"},
 		func(w *csv.Writer) {
@@ -1359,7 +1672,6 @@ func writeAllResults(dir string, r *FullReport) error {
 		return err
 	}
 
-	// 9. latency_benchmarks.csv
 	if err := writeCSV(filepath.Join(dir, "latency_benchmarks.csv"),
 		[]string{"system", "operation", "iterations", "mean_us", "p50_us", "p95_us", "p99_us"},
 		func(w *csv.Writer) {
@@ -1374,7 +1686,6 @@ func writeAllResults(dir string, r *FullReport) error {
 		return err
 	}
 
-	// 10. authoring_size.csv
 	if err := writeCSV(filepath.Join(dir, "authoring_size.csv"),
 		[]string{"model", "artifact", "lines", "bytes", "human_authored", "notes"},
 		func(w *csv.Writer) {
@@ -1388,7 +1699,6 @@ func writeAllResults(dir string, r *FullReport) error {
 		return err
 	}
 
-	// 11. operator_steps.csv
 	if err := writeCSV(filepath.Join(dir, "operator_steps.csv"),
 		[]string{"model", "onboarding_steps", "config_files_touched", "code_changes_for_existing_primitives", "code_changes_for_custom_semantics", "upstream_doc_edit_action", "steps_summary"},
 		func(w *csv.Writer) {

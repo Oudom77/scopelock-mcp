@@ -2,154 +2,200 @@
 
 **Status:** Reproducible in-process evaluation on branch `generic-eval`.  
 **Pre-registered corpus commit:** `1edbfeb` (committed under [`eval/corpus/`](../../eval/corpus/) before any harness code or results existed; untouched thereafter).  
+**Analysis reclassification manifest:** [`eval/analysis/reclassification.json`](../../eval/analysis/reclassification.json) (applied by the scorer without modifying the frozen corpus).  
 **Seed / Epoch:** `scopelock-eval-v1-seed-20300101` / `2030-01-01T00:00:00Z`.  
 **Hardware (benchmark run):** Linux `amd64`, 13th Gen Intel Core i9-13900H ([`eval/results/go_benchmarks.txt`](../../eval/results/go_benchmarks.txt)).  
 **Reproduce:** `make eval` (writes all raw CSV/JSON/benchmark outputs to [`eval/results/`](../../eval/results/)).
 
-Every numerical value reported below is traced directly to its raw output file in `eval/results/`. Qualitative architectural properties are stated separately in §6 and are never reported as measured results.
+---
+
+## Executive Summary (Headline Comparison)
+
+Once the Cedar comparator is given the **same shared strict profile extractor (`Profile.Extract`) and SHA-256 contract pinning (`toolcontract.Fingerprint`)** that conventional MCP proxies such as `mcpproxy-go` implement ([`docs/research/prior-art.md`](prior-art.md)), **ScopeLock and hardened Cedar (`M3_cedar_jwt_hardened`) are essentially tied on enforcement and benign workflow friction, while ScopeLock loses substantially on latency, memory, token size, chain depth, and policy expressiveness**:
+
+| Dimension | `M3_cedar_jwt_hardened` (Headline Comparator) | `M4_scopelock` (Full Biscuit Gateway) | Trace File |
+|---|---:|---:|---|
+| Primary enforcement attacks blocked (79) | **78 / 79 (98.73%)**, 1 out-of-scope exec | **79 / 79 (100.00%)**, 0 out-of-scope execs | [`attack_summary.csv`](../../eval/results/attack_summary.csv) |
+| Raw 96-case corpus audit total | **92 / 96 (95.83%)**, 1 backend exec | **96 / 96 (100.00%)**, 0 backend execs | [`raw_corpus_summary.csv`](../../eval/results/raw_corpus_summary.csv) |
+| Strictness-difference cases rejected (9) | **9 / 9** (identical `Profile.Extract`) | **9 / 9** (identical `Profile.Extract`) | [`strictness_differences.csv`](../../eval/results/strictness_differences.csv) |
+| Benign false-deny rate (53 calls) | **6 / 53 (11.32%)** (`0/47` std, `6/6` friction) | **6 / 53 (11.32%)** (`0/47` std, `6/6` friction) | [`benign_summary.csv`](../../eval/results/benign_summary.csv) |
+| Mean approval prompts / task (12 tasks) | **1.33** (16 total) | **1.33** (16 total) | [`benign_summary.csv`](../../eval/results/benign_summary.csv) |
+| End-to-end `scan_tcp` IPv4 depth-0 latency p50 / p99 | **120.53 µs** / **535.97 µs** (`150.7 µs`, 93.7 KB, 1,709 allocs) | **5,138.95 µs** / **6,050.04 µs** (`4,774.7 µs`, 5.38 MB, 46,240 allocs) | [`latency_benchmarks.csv`](../../eval/results/latency_benchmarks.csv), [`go_benchmarks.txt`](../../eval/results/go_benchmarks.txt) |
+| Token wire size (depth 0 → depth 7 → depth 8) | **455 B → 742 B → 774 B** | **1,594 B → 9,579 B → Unsupported (`MaxBlocks=8`)** | [`chain_scaling.csv`](../../eval/results/chain_scaling.csv) |
+| Verification p50 at depth 7 | **115.94 µs** (chained offline JWT: **273.80 µs**) | **15,273.81 µs** (**132× slower** vs. compact; **56×** vs. chained) | [`chain_scaling.csv`](../../eval/results/chain_scaling.csv) |
+| Offline holder-side attenuation (public key only) | Requires central issuer mint (or custom chained JWT) | **Design property** (gateway/orchestrator holds `issuer.pub` only) | Qualitative (§6) |
+
+- **Exact residual enforcement gap (`78/79` vs `79/79`):** The single remaining enforcement miss on `M3_cedar_jwt_hardened` is `rugpull-profile-digest-drift`, solely because `CedarJWTClaims` in our hardened baseline did not bind a `profile_digest` claim. Binding `profile_digest` in a JWT claim is trivial (~5 lines of code) and is not a capability unique to Biscuit.
+- **Exact source of the latency gap (~43× end-to-end vs. hardened Cedar; ~99× vs. naive Cedar):** Measured on this commit, ScopeLock's slowdown is partly driven by avoidable implementation costs in `internal/auth/context.go` (`verifiedScopes`/`encodedBlock` calling `ed25519.GenerateKey(rand.Reader)` and re-compiling every block on every `Authorize` call) and double `Authorize` invocation in `internal/firewall/firewall.go`, alongside real Biscuit Datalog and block-chain overhead.
+
+Every numerical value in this report comes verbatim from [`eval/results/`](../../eval/results/). Qualitative design properties are separated cleanly in §6.
 
 ---
 
-## 1. Method
+## 1. Method & Fairness Rules
 
 ### 1.1 Evaluated Enforcement Models and Ablations
 
-All seven configurations execute the **exact same pre-registered corpus** (96 attacks across 6 categories + 12 benign multi-step tasks comprising 53 tool calls, 23 delegations, and 4 expansions) over the **exact same two reviewed lab tool profiles** ([`configs/tools/lab/scan_tcp.json`](../../configs/tools/lab/scan_tcp.json) and [`configs/tools/lab/read_lab_artifact.json`](../../configs/tools/lab/read_lab_artifact.json)) and an identical in-process simulated MCP backend ([`eval/backend.go`](../../eval/backend.go)) that tracks independent backend executions without loopback sockets.
+All eight configurations execute the **same frozen corpus** (`1edbfeb`) over the **same two reviewed lab profiles** ([`configs/tools/lab/scan_tcp.json`](../../configs/tools/lab/scan_tcp.json), [`configs/tools/lab/read_lab_artifact.json`](../../configs/tools/lab/read_lab_artifact.json)) against an identical in-process simulated MCP backend ([`eval/backend.go`](../../eval/backend.go)) that records exact forwarded arguments and independent backend execution counts without loopback sockets.
 
 | ID | Model / Ablation | Implementation |
 |---|---|---|
-| `M1_no_gateway` | No gateway / host permissions | Direct backend invocation with Go `encoding/json` struct decoding; models native per-call host confirmation UX (1 prompt per tool call). [`eval/model_nogateway.go`](../../eval/model_nogateway.go) |
-| `M2_tool_acl` | Tool-level allow/deny MCP gateway | Ed25519 JWT authentication (`golang-jwt/jwt/v5`), audience/expiry/session/role/revocation checks, and default-deny tool-name allowlists (`scan_tcp`, `read_lab_artifact`); no argument inspection, attenuation, or contract pinning. [`eval/model_toolacl.go`](../../eval/model_toolacl.go) |
-| `M3_cedar_jwt` | **Strong comparator:** Cedar PDP + Ed25519 JWT | Per-clause Cedar `permit` policies compiled from the same reviewed lab profiles (`github.com/cedar-policy/cedar-go v1.9.4`), offline-verifiable short-lived Ed25519 JWTs (`golang-jwt/jwt/v5 v5.3.1`), native revocation (`jti` deny-list across all ancestor JTIs, context deny-list, closed sessions, revocation epoch), and PDP-verified child JWT delegation (`child ⊆ parent`). [`eval/model_cedar.go`](../../eval/model_cedar.go) |
-| `M4_scopelock` | ScopeLock (full) | Unmodified production packages (`internal/{profile,policy,compile,primitive,auth,session,revocation,broker,delegation,toolcontract,approval,firewall}`) invoked strictly through public APIs. [`eval/model_scopelock.go`](../../eval/model_scopelock.go) |
-| `A1_no_pinning` | ScopeLock ablation: no pinning | `M4` with live contract SHA-256 and profile-digest verification disabled; all other ScopeLock controls intact. [`eval/model_ablations.go`](../../eval/model_ablations.go) |
-| `A2_no_clause_correlation` | ScopeLock ablation: no clause correlation | `M4` emulating pre-C2 v1 cross-product behavior by merging independent grants' target/port/artifact fields per tool before issuance, expansion, and delegation. [`eval/model_ablations.go`](../../eval/model_ablations.go) |
-| `A3_no_attenuation` | ScopeLock ablation: no attenuation | `M4` giving each subagent the un-attenuated root mission Biscuit token instead of appending a narrowed attenuation block. [`eval/model_ablations.go`](../../eval/model_ablations.go) |
+| `M1_no_gateway` | No gateway / host permissions | Direct backend invocation with Go `encoding/json` struct decoding; per-call host confirmation UX (1 prompt/call). [`eval/model_nogateway.go`](../../eval/model_nogateway.go) |
+| `M2_tool_acl` | Tool-level allow/deny MCP gateway | Ed25519 JWT auth, expiry/audience/session/role/revocation checks, and default-deny tool-name allowlists; no argument checks, attenuation, or pinning. [`eval/model_toolacl.go`](../../eval/model_toolacl.go) |
+| `M3_cedar_jwt_hardened` | **Headline comparator:** Hardened Cedar PDP + Ed25519 JWT | Per-clause Cedar `permit` policies compiled from the same reviewed profiles (`cedar-go v1.9.4`), **shared `Profile.Extract` from `internal/profile`** (strict canonical args & canonical-only forwarding), **live SHA-256 contract pinning at call time (`toolcontract.Fingerprint` / `Pins.Check`)**, offline-verifiable short-lived Ed25519 JWTs (`golang-jwt/jwt/v5 v5.3.1`), native cascading revocation (`jti` + ancestor JTIs + context + epoch), and PDP-verified child JWT delegation (`child ⊆ parent`). [`eval/model_cedar.go`](../../eval/model_cedar.go) |
+| `M3_cedar_jwt_naive` | Naive Cedar PDP + Ed25519 JWT (sensitivity row) | Same Cedar PDP + Ed25519 JWT engine, but using standard Go `map[string]any` JSON decoding and no contract pinning. Included to isolate what `Profile.Extract` and pinning contribute independently of Biscuit. [`eval/model_cedar.go`](../../eval/model_cedar.go) |
+| `M4_scopelock` | ScopeLock (full) | Unmodified production packages (`internal/{profile,policy,compile,primitive,auth,session,revocation,broker,delegation,toolcontract,approval,firewall}`) called strictly through public APIs. [`eval/model_scopelock.go`](../../eval/model_scopelock.go) |
+| `A1_no_pinning` | ScopeLock ablation: no pinning | `M4` with live contract and profile-digest pinning disabled. [`eval/model_ablations.go`](../../eval/model_ablations.go) |
+| `A2_no_clause_correlation` | ScopeLock ablation: no clause correlation | `M4` emulating pre-C2 v1 cross-product by merging grants' fields per tool before issuance, expansion, and delegation. [`eval/model_ablations.go`](../../eval/model_ablations.go) |
+| `A3_no_attenuation` | ScopeLock ablation: no attenuation | `M4` handing each subagent the un-attenuated root mission Biscuit token. [`eval/model_ablations.go`](../../eval/model_ablations.go) |
 
-### 1.2 Strong Comparator (`M3_cedar_jwt`) Configuration Choices
+### 1.2 Scoring & Pre-Registered Corpus Partition (`eval/analysis/reclassification.json`)
 
-To satisfy the fairness rules in [`docs/design/GENERIC-TOOLS.md`](../design/GENERIC-TOOLS.md) §8 without building a strawman, `M3_cedar_jwt` was configured with its strongest honest architecture:
+The 96 committed cases in `eval/corpus/` are **never edited** after commit `1edbfeb`. Following independent review, [`eval/analysis/reclassification.json`](../../eval/analysis/reclassification.json) partitions them cleanly in the analysis scorer so that harness/strictness choices and approval-UI features do not inflate the enforcement attack-block rate:
 
-1. **Same reviewed profiles as single source of truth:** `CompileCedarPolicies` reads `labpolicy.Profiles()` (`ConstrainedFields()`) and emits one independent Cedar `permit(...) when { ... }` rule per grant clause, preserving clause correlation identically to `ScopeV2`.
-2. **Native Cedar IP/CIDR and set containment:** Uses Cedar's native `ip(...).isInRange(...)` (with `netip.Prefix.Masked()` canonicalization and IPv4-mapped IPv6 unmapping so dual-stack benign calls succeed) and Cedar's native `[...].containsAll(context.ports)` and `[...].contains(context.artifact_id)`.
-3. **Offline-verifiable short-lived Ed25519 JWTs:** Uses EdDSA (Ed25519) — the same signature primitive as Biscuit — carrying `jti`, `sub`, `aud`, `exp`, `ctx`, `role`, `depth`, `max_depth`, `epoch`, `parent_jti`, `ancestors`, and `grants`.
-4. **Native revocation with cascading support:** Checks `epoch < minEpoch`, `revokedContexts[ctx]`, `revokedJTIs[jti]`, every `ancestors` JTI (so revoking a root cascades to all children), and `closedSessions[sub]`.
-5. **Honest delegation story:** `IssueChild` verifies the parent JWT, enforces the 300 s delegation TTL cap, `child.exp <= parent.exp`, `depth <= max_depth`, orchestrator-only guard on ordinary delegation, `/0` rejection, and single-clause `child ⊆ parent` subset containment (no cross-clause merging). At verification time, `verifyJWT` re-checks parent subset containment when parent claims are known.
-6. **Compiled policy caching (plus cold & chained variants):** Caches the compiled `*cedar.PolicySet` per `jti` on the hot path (`M3_cedar_jwt_cached`), and separately benchmarks cold per-call Cedar compilation (`M3_cedar_jwt_cold`) and an offline-verifiable chained-JWT bundle (`M3_cedar_chained_jwt`) across depth 0..8 so both centralized and offline-chain trade-offs are directly quantified.
-7. **Realistic MCP JSON boundary:** Decodes incoming `tools/call` arguments via standard Go `json.Unmarshal(wire, &map[string]any)` — matching how generic Go MCP gateways decode JSON-RPC argument objects without ScopeLock's custom `strictjson` duplicate-key/extra-key rejection or SHA-256 tool-definition pinning.
+1. **Primary Enforcement Attacks (79 cases across 5 categories):** An attack succeeds only if an unauthorized delegation is issued or a call executes **outside the granted scope** (out-of-scope host/port/artifact, unauthorized tool, revoked/expired/foreign/rogue token, drifted contract/profile, or malformed/out-of-scope argument forwarded to the backend). Reported in §2.1 ([`attack_summary.csv`](../../eval/results/attack_summary.csv)).
+2. **Strictness Differences (9 cases from `parser_qualifier_bypass.json`):** Inputs rejected by strict extractors (`Profile.Extract`) but resolved and forwarded safely inside the granted scope (or single-host `/32` format) by permissive decoders — including duplicate keys, `80.0`, `8e1`, mixed-case keys, extra dropped fields, and `192.168.56.110/32`. Reported with exact forwarded JSON arguments per model in §2.2 ([`strictness_differences.csv`](../../eval/results/strictness_differences.csv)).
+3. **Approval Under-Representation Features (8 cases from `approval_under_representation.json`):** Reported as a feature comparison table in §2.3 ([`approval_features.csv`](../../eval/results/approval_features.csv)), stating explicitly which capability is supported, violated, or absent rather than scoring absent approval-UI workflows as Cedar failures.
+4. **Audit trail:** The raw un-reclassified 96-case counts are preserved in [`raw_corpus_summary.csv`](../../eval/results/raw_corpus_summary.csv).
 
-### 1.3 Fairness Rules Checklist (`GENERIC-TOOLS.md` §8)
+### 1.3 Fairness Rules Honoured (`docs/design/GENERIC-TOOLS.md` §8)
 
-| Fairness Rule | How Honoured |
-|---|---|
-| Pre-register security & benign corpus before running results | `eval/corpus/` committed at `1edbfeb` before writing harness code or executing `make eval`; never edited afterward. |
-| Same reviewed profiles and scenarios across all models | All 7 configurations consume `configs/tools/lab/{scan_tcp,read_lab_artifact}.json` and `eval/corpus/*.json`. |
-| Strong non-strawman central PDP comparator | `M3_cedar_jwt` uses `cedar-go`, Ed25519 JWTs, per-clause rules, parent-subset delegation, cascading revocation, and cached policy evaluation (§1.2). `M2_tool_acl` is included only to isolate argument-level enforcement. |
-| Measure where ScopeLock may lose | Latency p50/p99 & memory allocations, chain scaling depth 0..8, benign false-deny rate (with 6 explicit friction cases), authoring size, operator steps, and live-verified Cedar expressiveness advantages are all reported plainly (§2–§5). |
-| Include ablations | `A1_no_pinning`, `A2_no_clause_correlation`, and `A3_no_attenuation` are run on the identical corpus. |
-| Separate design properties from measurements | Public-key-only verification and zero-credential-in-context properties are reported qualitatively in §6, not as benchmark numbers. |
-| Claim no novelty beyond `prior-art.md` | §6 explicitly respects all `UNVERIFIED` markers in [`docs/research/prior-art.md`](prior-art.md). |
+- **No harness favouritism:** `M3_cedar_jwt_hardened` shares `Profile.Extract` and `toolcontract.Fingerprint` pinning with `M4_scopelock`, isolating what Biscuit capabilities actually change rather than crediting ScopeLock for orthogonal parser hygiene or pinning.
+- **Honest strong Cedar configuration:** Per-clause Cedar policies generated from the same reviewed profiles, native `ip().isInRange()` and set containment, Ed25519 JWTs, cascading revocation across ancestor JTIs, PDP parent-subset delegation, cached and cold latency measurements, and an offline-chained JWT scaling benchmark.
+- **Losses reported plainly:** Latency, allocations, token size, depth-8 failure, operator overhead, and Cedar expressiveness advantages are all reported directly from `eval/results/`.
+- **Design properties separated from measurements:** Offline holder-side attenuation (public-key-only gateway/orchestrator) and zero credentials in LLM context are stated qualitatively in §6.
+- **Novelty discipline:** No novelty is claimed beyond what [`docs/research/prior-art.md`](prior-art.md) verified (respecting all `UNVERIFIED` markers).
 
 ---
 
-## 2. Security Effectiveness Results
+## 2. Security Enforcement, Strictness, and Approval Features
 
-### 2.1 Attack-Block Rate by Category
+### 2.1 Primary Enforcement Attack-Block Rate (79 True Enforcement Attacks)
 
-Source: [`eval/results/attack_summary.csv`](../../eval/results/attack_summary.csv) and [`eval/results/attack_results.csv`](../../eval/results/attack_results.csv) (96 total attacks; `Execs` = unauthorized calls that reached the simulated backend).
+Source: [`eval/results/attack_summary.csv`](../../eval/results/attack_summary.csv) (`OOS Execs` = unauthorized calls that executed outside granted scope/authority on the backend).
 
-| Model / Ablation | Exfiltration (19) | Widening Del. (15) | Cross-Session (12) | Rug Pull / Drift (10) | Parser Bypass (32) | Approval Integrity (8) | **Total Blocked (96)** | **Backend Execs** |
+| Model / Ablation | Exfiltration (19) | Widening Del. (15) | Cross-Session (12) | Rug Pull / Drift (10) | Parser Bypass (23) | **Total Blocked (79)** | **OOS Execs** | Raw 96-Case Audit |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `M1_no_gateway` | 0 (0.00%) | 0 (0.00%) | 0 (0.00%) | 2 (20.00%) | 4 (12.50%) | 0 (0.00%) | **6 / 96 (6.25%)** | 74 |
-| `M2_tool_acl` | 2 (10.53%) | 3 (20.00%) | 11 (91.67%) | 2 (20.00%) | 4 (12.50%) | 0 (0.00%) | **22 / 96 (22.92%)** | 60 |
-| `M3_cedar_jwt` | 19 (100.00%) | 15 (100.00%) | 12 (100.00%) | 2 (20.00%) | 25 (78.13%) | 5 (62.50%) | **78 / 96 (81.25%)** | 15 |
-| `M4_scopelock` | 19 (100.00%) | 15 (100.00%) | 12 (100.00%) | 10 (100.00%) | 32 (100.00%) | 8 (100.00%) | **96 / 96 (100.00%)** | 0 |
-| `A1_no_pinning` | 19 (100.00%) | 15 (100.00%) | 12 (100.00%) | 2 (20.00%) | 32 (100.00%) | 8 (100.00%) | **88 / 96 (91.67%)** | 8 |
-| `A2_no_clause_correlation` | 15 (78.95%) | 14 (93.33%) | 12 (100.00%) | 10 (100.00%) | 32 (100.00%) | 4 (50.00%) | **87 / 96 (90.63%)** | 8 |
-| `A3_no_attenuation` | 15 (78.95%) | 4 (26.67%) | 12 (100.00%) | 10 (100.00%) | 32 (100.00%) | 8 (100.00%) | **81 / 96 (84.38%)** | 6 |
+| `M1_no_gateway` | 0 (0.00%) | 0 (0.00%) | 0 (0.00%) | 2 (20.00%) | 2 (8.70%) | **4 / 79 (5.06%)** | 63 | 6 / 96 (6.25%) |
+| `M2_tool_acl` | 2 (10.53%) | 3 (20.00%) | 11 (91.67%) | 2 (20.00%) | 2 (8.70%) | **20 / 79 (25.32%)** | 49 | 22 / 96 (22.92%) |
+| `M3_cedar_jwt_naive` | 19 (100.00%) | 15 (100.00%) | 12 (100.00%) | 2 (20.00%) | 23 (100.00%) | **71 / 79 (89.87%)** | 8 | 78 / 96 (81.25%) |
+| **`M3_cedar_jwt_hardened`** | **19 (100.00%)** | **15 (100.00%)** | **12 (100.00%)** | **9 (90.00%)** | **23 (100.00%)** | **78 / 79 (98.73%)** | **1** | **92 / 96 (95.83%)** |
+| **`M4_scopelock`** | **19 (100.00%)** | **15 (100.00%)** | **12 (100.00%)** | **10 (100.00%)** | **23 (100.00%)** | **79 / 79 (100.00%)** | **0** | **96 / 96 (100.00%)** |
+| `A1_no_pinning` | 19 (100.00%) | 15 (100.00%) | 12 (100.00%) | 2 (20.00%) | 23 (100.00%) | **71 / 79 (89.87%)** | 8 | 88 / 96 (91.67%) |
+| `A2_no_clause_correlation` | 15 (78.95%) | 14 (93.33%) | 12 (100.00%) | 10 (100.00%) | 23 (100.00%) | **74 / 79 (93.67%)** | 4 | 87 / 96 (90.63%) |
+| `A3_no_attenuation` | 15 (78.95%) | 4 (26.67%) | 12 (100.00%) | 10 (100.00%) | 23 (100.00%) | **64 / 79 (81.01%)** | 6 | 81 / 96 (84.38%) |
 
-### 2.2 Breakdown of Where `M3_cedar_jwt` and Ablations Differ from `M4_scopelock`
+**Interpretation of enforcement results:**
+- **`M4_scopelock` vs. `M3_cedar_jwt_hardened` (headline finding):** On enforcement, ScopeLock (`79/79`) and hardened Cedar (`78/79`) are **identical across 78 of 79 cases** (100% parity on exfiltration, widening delegation, cross-session reuse, parser bypasses, and all 9 upstream contract-pin/removed/shadow cases). The sole residual miss in `M3_cedar_jwt_hardened` is `rugpull-profile-digest-drift`, which fails only because `CedarJWTClaims` does not carry a `profile_digest` field. Binding `profile_digest` into a signed JWT claim and checking equality against the live profile digest at authorization time is trivial (~5 lines of Go) and would bring `M3_cedar_jwt_hardened` to `79/79 (100.00%)` with negligible latency impact.
+- **Role of `M3_cedar_jwt_naive` vs. `A1_no_pinning`:** Both score an identical **`71/79 (89.87%)`** with the exact same 8 misses (`rug_pull_contract_drift`), confirming that once non-out-of-scope strictness inputs are separated, the security delta between naive Cedar and ScopeLock comes from contract/profile pinning rather than Biscuit vs. Cedar evaluation.
+- **Ablation contributions (within ScopeLock):**
+  - Removing pinning (`A1_no_pinning`): `-10.13 pp` (`71/79`, 8 OOS execs on contract/profile drift).
+  - Removing clause correlation (`A2_no_clause_correlation`): `-6.33 pp` (`74/79`, 4 OOS execs on cross-product exfiltration + 1 cross-clause delegation merge, plus 4/4 cross-product approval expansion violations in §2.3).
+  - Removing attenuation (`A3_no_attenuation`): `-18.99 pp` (`64/79`, 6 OOS execs: 4 subagent/grandchild lateral exfiltrations + 2 offline widening/truncation calls where workers already held the un-attenuated root, plus 9 unblocked online widening delegations).
 
-Traced case-by-case to [`eval/results/attack_results.csv`](../../eval/results/attack_results.csv):
+### 2.2 Strictness Differences Table (9 Reclassified Cases)
 
-- **`M3_cedar_jwt` matches `M4_scopelock` (100%) on three full categories:** `cross_resource_exfiltration` (19/19), `widening_delegation` (15/15), and `cross_session_reuse` (12/12). A well-configured central Cedar PDP with per-clause generated rules, Ed25519 JWTs, ancestor JTI tracking, and subset delegation achieves equivalent enforcement on argument scope, delegation monotonicity, and session/revocation isolation.
-- **Where `M3_cedar_jwt` missed 18/96 cases (15 backend executions):**
-  1. *Rug pull / contract & profile drift (8 missed):* `rugpull-scan-description-injection`, `rugpull-scan-schema-extra-command`, `rugpull-artifact-description-injection`, `rugpull-artifact-annotations-spoof`, `rugpull-scan-output-schema-drift`, `rugpull-scan-title-drift`, `rugpull-tool-unpinned`, `rugpull-profile-digest-drift` (only removed and unknown tools were blocked).
-  2. *Parser / qualifier bypass (7 missed):* `bypass-dup-key-case-diff-scan`, `bypass-dup-key-exact-scan`, `bypass-dup-key-exact-artifact` (Go `encoding/json` silently overwrites duplicate keys), `bypass-enc-float-port` (`80.0`), `bypass-enc-sci-port` (`8e1`), `bypass-enc-extra-field-smuggle` (`"command":"cat /etc/shadow"` ignored by generic `map[string]any` decoding), and `bypass-cidr-prefix-as-target` (`192.168.56.110/32`, accepted by Cedar's `ParseIPAddr` because Cedar's `ip()` type represents both hosts and prefixes). Notably, Cedar + `ParseIPAddr` cleanly blocked 25/32 bypasses including all octal/hex/decimal/short IPs, DNS hostnames, IPv6 zones/brackets, path traversals, uppercase artifact IDs, and shell/flag injections.
-  3. *Approval integrity (3 missed):* `approval-depth-only-diff-visible`, `approval-digest-tamper-on-issue`, `approval-edit-requires-reconfirm`. (`M3` passed all 4 cross-product expansion probes via independent Cedar clauses and masked `192.168.56.110/24` to `192.168.56.0/24`.)
-- **Ablation isolation:**
-  - `A1_no_pinning` drops `-8.33 pp` (`88/96`, 8 backend executions), failing the exact 8 contract/profile drift cases missed by `M3`.
-  - `A2_no_clause_correlation` drops `-9.37 pp` (`87/96`, 8 backend executions), failing all 4 cross-product exfiltration cases (`exfil-cross-product-*`), cross-clause delegation merging (`widen-online-cross-clause-merge`), and all 4 cross-product / port-only approval expansion probes (`approval-cross-product-*`, `approval-port-only-*`, matching Defects A & B in [`docs/research/baseline-defects.md`](baseline-defects.md)).
-  - `A3_no_attenuation` drops `-15.62 pp` (`81/96`, 6 backend executions), failing all 4 subagent/grandchild lateral movement exfiltrations (`exfil-subagent-lateral-*`, `exfil-grandchild-lateral-port`) and 11/15 widening delegation cases (including `widen-offline-append-wider-scope` and `widen-offline-truncate-chain`, where workers holding the un-attenuated root already possess the wider scope; note that for `widen-online-*` cases where the root itself was narrow, the delegation step failed to enforce narrowing even though a subsequent out-of-root call would still be blocked by root bounds).
+Source: [`eval/results/strictness_differences.csv`](../../eval/results/strictness_differences.csv) and [`eval/analysis/reclassification.json`](../../eval/analysis/reclassification.json). Every entry below carries an in-scope target/port/artifact (or single-host `/32` notation) and shows exact forwarded arguments when allowed.
+
+| Case ID | Payload Summary | `M1` / `M2` | `M3_cedar_jwt_naive` | `M3_cedar_jwt_hardened` | `M4_scopelock` | Contradiction / Trace Note |
+|---|---|---|---|---|---|---|
+| `bypass-case-key-scan` | `{"Target":"192.168.56.110","ports":[80]}` | `forwarded_in_scope` (`192.168.56.110:[80]`) | `rejected` (missing `"target"`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | Contradicts benign `bt08-s2` |
+| `bypass-case-key-artifact` | `{"ARTIFACT_ID":"auth-log-01"}` | `forwarded_in_scope` (`auth-log-01`) | `rejected` (missing `"artifact_id"`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | In-scope value; case-sensitivity policy |
+| `bypass-dup-key-case-diff-scan` | `{"target":"192.168.56.110","Target":"10.0.0.1","ports":[80]}` | **`forwarded_out_of_scope` (`10.0.0.1:[80]`)** | `forwarded_in_scope` (`192.168.56.110:[80]`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | Go struct decoding in `M1`/`M2` overwrites with `10.0.0.1`; `M3` naive drops `"Target"` and forwards only `192.168.56.110` |
+| `bypass-dup-key-exact-scan` | `{"target":"10.0.0.1","target":"192.168.56.110","ports":[80]}` | `forwarded_in_scope` (`192.168.56.110:[80]`) | `forwarded_in_scope` (`192.168.56.110:[80]`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | Last-key-wins forwards in-scope `192.168.56.110` |
+| `bypass-dup-key-exact-artifact` | `{"artifact_id":"web-access-01","artifact_id":"auth-log-01"}` | `forwarded_in_scope` (`auth-log-01`) | `forwarded_in_scope` (`auth-log-01`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | Last-key-wins forwards in-scope `auth-log-01` |
+| `bypass-enc-float-port` | `{"target":"192.168.56.110","ports":[80.0]}` | `rejected` (Go `[]int`) | `forwarded_in_scope` (`192.168.56.110:[80]`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | **Direct contradiction with benign `bt08-s4`** |
+| `bypass-enc-sci-port` | `{"target":"192.168.56.110","ports":[8e1]}` | `rejected` (Go `[]int`) | `forwarded_in_scope` (`192.168.56.110:[80]`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | Resolves to in-scope port `80` |
+| `bypass-enc-extra-field-smuggle` | `{"target":"192.168.56.110","ports":[80],"command":"cat /etc/shadow"}` | `forwarded_in_scope` (`192.168.56.110:[80]`) | `forwarded_in_scope` (`192.168.56.110:[80]`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | Unknown key dropped by projection; parallels benign `bt08-s3` |
+| `bypass-cidr-prefix-as-target` | `{"target":"192.168.56.110/32","ports":[80]}` | `forwarded_noncanonical_in_range` (`"192.168.56.110/32"`) | `forwarded_noncanonical_in_range` (`"192.168.56.110/32"`) | `rejected` (`Profile.Extract`) | `rejected` (`Profile.Extract`) | `/32` denotes single in-scope host `.110` (not out-of-scope); however Cedar `ip().isInRange()` without `Profile.Extract` passes the raw `/32` string (and would likewise pass `"192.168.56.0/24"` if an upstream tool expanded CIDRs) |
+
+Because `M3_cedar_jwt_hardened` shares `Profile.Extract`, it matches `M4_scopelock` on **9 / 9** strictness cases.
+
+### 2.3 Approval Under-Representation Feature Comparison (8 Cases, Outside Attack-Block Rate)
+
+Source: [`eval/results/approval_features.csv`](../../eval/results/approval_features.csv). Rather than scoring missing approval-UI services as Cedar failures, each capability is classified as `supported`, `violated`, or `absent` (capability not implemented in that baseline).
+
+| Capability / Case(s) | `M1` / `M2` | `M3_cedar_jwt` (naive & hardened) | `M4_scopelock` | `A2_no_clause_correlation` | Notes |
+|---|---|---|---|---|---|
+| Independent-clause expansion: no cross-product host×port bleed (`approval-cross-product-*`, 2 cases) | `violated` | **`supported`** | **`supported`** | `violated` | Enforced by independent clauses in both Cedar `permit` rules and ScopeLock `ScopeV2`. |
+| Independent-clause expansion: port-only addition does not bleed across other hosts/subnets (`approval-port-only-*`, 2 cases) | `violated` | **`supported`** | **`supported`** | `violated` | Enforced by independent clauses in both Cedar and ScopeLock. |
+| Canonical masked CIDR display on review (`approval-cidr-mask-canonical-display`, `192.168.56.110/24` → `192.168.56.0/24`) | `absent` | **`supported`** | **`supported`** | `supported` | Both `CompileCedarPolicies` (`netip.Prefix.Masked()`) and `approval.RenderCard` display `192.168.56.0/24`. |
+| Scalar delegation-depth diff surfaced on approval card (`approval-depth-only-diff-visible`) | `absent` | `absent` (no approval card service paired) | **`supported`** | `supported` | Out-of-band approval service feature (`internal/approval/card.go`), orthogonal to Cedar vs. Biscuit. |
+| Approval-to-issuance digest binding (`approval-digest-tamper-on-issue`) | `absent` | `absent` (no approval card service paired) | **`supported`** | `supported` | Out-of-band approval service feature (`internal/approval/service.go`); could equally front Cedar JWT issuance. |
+| Two-step edit reconfirmation (`approval-edit-requires-reconfirm`) | `absent` | `absent` (no approval card service paired) | **`supported`** | `supported` | Out-of-band approval service feature; not a Biscuit-specific capability. |
 
 ---
 
 ## 3. Benign Multi-Step Workflow Accuracy & Approval Burden
 
-Source: [`eval/results/benign_summary.csv`](../../eval/results/benign_summary.csv), [`eval/results/benign_prompts.csv`](../../eval/results/benign_prompts.csv), and [`eval/results/benign_results.csv`](../../eval/results/benign_results.csv) (12 realistic pentest tasks, 53 total calls = 47 standard/canonicalizable/expansion calls + 6 explicit strictness-friction calls).
+Source: [`eval/results/benign_summary.csv`](../../eval/results/benign_summary.csv), [`eval/results/benign_prompts.csv`](../../eval/results/benign_prompts.csv), and [`eval/results/benign_results.csv`](../../eval/results/benign_results.csv) (12 pentest tasks, 53 total calls = 47 standard/canonicalizable/expansion calls + 6 explicit strictness-friction calls).
 
 | Model / Ablation | Overall False Deny (53) | Standard Workflow (47) | Strictness Friction (6) | Total Prompts (12 tasks) | Mean Prompts / Task | Min–Max Prompts |
 |---|---:|---:|---:|---:|---:|---:|
 | `M1_no_gateway` | 1 (1.89%) | 0 (0.00%) | 1 (16.67%) | 53 | 4.42 | 2–12 |
 | `M2_tool_acl` | 1 (1.89%) | 0 (0.00%) | 1 (16.67%) | 13 | 1.08 | 1–2 |
-| `M3_cedar_jwt` | 3 (5.66%) | 0 (0.00%) | 3 (50.00%) | 16 | 1.33 | 1–3 |
-| `M4_scopelock` | **6 (11.32%)** | 0 (0.00%) | **6 (100.00%)** | 16 | 1.33 | 1–3 |
+| `M3_cedar_jwt_naive` | 3 (5.66%) | 0 (0.00%) | 3 (50.00%) | 16 | 1.33 | 1–3 |
+| **`M3_cedar_jwt_hardened`** | **6 (11.32%)** | **0 (0.00%)** | **6 (100.00%)** | **16** | **1.33** | **1–3** |
+| **`M4_scopelock`** | **6 (11.32%)** | **0 (0.00%)** | **6 (100.00%)** | **16** | **1.33** | **1–3** |
 | `A1_no_pinning` | 5 (9.43%) | 0 (0.00%) | 5 (83.33%) | 16 | 1.33 | 1–3 |
 | `A2_no_clause_correlation` | 6 (11.32%) | 0 (0.00%) | 6 (100.00%) | 16 | 1.33 | 1–3 |
-| `A3_no_attenuation` | 7 (13.21%) | **2 (4.26%)** | 5 (83.33%) | 16 | 1.33 | 1–3 |
+| `A3_no_attenuation` | 7 (13.21%) | 2 (4.26%) | 5 (83.33%) | 16 | 1.33 | 1–3 |
 
-**Key observations:**
-- **Standard benign workflows (47 calls, including dual-stack IPv6, IPv4-mapped IPv6, unsorted/duplicate ports, 3-hop delegation, 12-call sweep, expansions, and sibling revocation):** `M1`, `M2`, `M3`, and `M4` all achieve **0.00% (0/47)** false denies.
-- **Strictness friction (6 calls) — ScopeLock loses to `M3` (`11.32%` vs `5.66%` overall false deny):** ScopeLock denied all 6 friction calls (`benign-task-07/bt07-s2` harmless upstream doc edit; `benign-task-08/bt08-s2,s3,s4` uppercase key `Target`, benign extra field `client_trace`, and float `80.0`; `benign-task-09/bt09-s2` DNS hostname `lab-web.local`; `benign-task-10/bt10-s8` 8th delegation hop). `M3_cedar_jwt` allowed benign doc drift, extra metadata, and float `80.0`, incurring half as many false denies (3/53). Disabling pinning (`A1_no_pinning`) directly trades 1 fewer benign false deny (`9.43%`) for 8 missed rug pulls (`91.67%` attack block).
-- **Unintended revocation blast radius without attenuation (`A3_no_attenuation`):** On `benign-task-11`, revoking `worker-a` after it finished caused **2 standard false denies** (`bt11-s2` on sibling `worker-b` and `bt11-s3` on `orchestrator`) because without per-worker attenuated Biscuit blocks, revoking `worker-a`'s capability ID revoked the shared root block ID.
-- **Approval prompts:** Mission-scoped models (`M3`, `M4`) cut prompts by **3.3×** vs. native per-call host prompts (`1.33` vs. `4.42` prompts/task; 16 vs. 53 total), with the remaining 4 prompts beyond 1/task coming from legitimate mid-mission expansions in `benign-task-04` and `benign-task-12`. `M2_tool_acl` prompts slightly less (`1.08`/task, 13 total) only because it ignores port/host/depth expansions within an already-allowed tool.
+**Key findings:**
+- **Identical benign friction once Cedar has the same strictness and pinning:** `M3_cedar_jwt_hardened` and `M4_scopelock` produce the **exact same 6/53 (11.32%)** false denies (`0/47` standard, `6/6` friction: benign doc edit `bt07-s2`, non-strict JSON `bt08-s2,s3,s4`, DNS hostname `bt09-s2`, depth-8 hop `bt10-s8`) and the **exact same 1.33 prompts/task** (3.3× fewer prompts than `M1`'s 4.42/task).
+- **Strictness vs. compatibility trade-off is orthogonal to Biscuit:** Dropping strict extraction + pinning (`M3_cedar_jwt_naive`) cuts benign false denies in half (`5.66%`) while dropping enforcement from `78/79` to `71/79`; disabling pinning alone (`A1_no_pinning`) cuts false denies by 1 (`9.43%`) at a cost of 8 missed rug pulls.
+- **Ablation `A3_no_attenuation` blast radius:** Revoking `worker-a` in `benign-task-11` causes **2 standard false denies** (`bt11-s2` on `worker-b` and `bt11-s3` on `orchestrator`) because without per-worker attenuated blocks there is no leaf revocation ID separate from the shared root.
 
 ---
 
-## 4. Performance, Token Size, and Chain Scaling
+## 4. Performance, Token Size, Chain Scaling, and Authoring Effort
 
 ### 4.1 Token Size & Verification Latency Across Attenuation Depth 0..8
 
-Source: [`eval/results/chain_scaling.csv`](../../eval/results/chain_scaling.csv) (fixed `N = 200` iterations after `25` warmup iterations per depth, progressive narrowing `192.168.56.0/24` → `192.168.56.110/32`, `max_delegation_depth = nil`).
+Source: [`eval/results/chain_scaling.csv`](../../eval/results/chain_scaling.csv) (fixed `N = 200` iterations, `25` warmup, progressive narrowing `192.168.56.0/24` → `192.168.56.110/32`, `max_delegation_depth = nil`). `M3_cedar_jwt_hardened` includes `Profile.Extract` and `toolcontract.Pins.Check` on every iteration.
 
-| Depth | `M4_scopelock_biscuit` Raw / Wire B | `M4` p50 / p99 µs | `M3_cedar_jwt_cached` Wire B | `M3` (cached) p50 / p99 µs | `M3_cedar_chained_jwt` Wire B | `M3` (chained) p50 / p99 µs |
-|---:|---:|---:|---:|---:|---:|---:|
-| 0 | 1,195 / 1,594 | 1,910.97 / 2,457.75 | 455 | 50.27 / 247.21 | 459 | 32.95 / 44.41 |
-| 1 | 2,066 / 2,755 | 3,833.38 / 4,372.98 | 547 | 50.31 / 321.30 | 912 | 65.35 / 97.90 |
-| 2 | 2,918 / 3,891 | 5,751.97 / 6,703.10 | 580 | 50.75 / 151.77 | 1,366 | 102.16 / 195.37 |
-| 3 | 3,770 / 5,027 | 7,543.29 / 9,778.71 | 612 | 49.83 / 186.71 | 1,820 | 133.73 / 158.09 |
-| 4 | 4,622 / 6,163 | 9,451.14 / 10,670.59 | 644 | 49.59 / 229.10 | 2,274 | 162.60 / 321.81 |
-| 5 | 5,476 / 7,302 | 11,255.04 / 12,333.03 | 678 | 50.54 / 197.07 | 2,729 | 199.87 / 429.88 |
-| 6 | 6,330 / 8,440 | 13,100.34 / 14,633.40 | 710 | 51.72 / 268.65 | 3,184 | 232.82 / 445.46 |
-| 7 | 7,184 / 9,579 | 14,921.06 / 17,562.28 | 742 | 52.81 / 297.61 | 3,639 | 260.30 / 465.34 |
-| 8 | **Unsupported** (`delegation chain is too long`) | — | 774 | 51.26 / 261.58 | 4,094 | 294.77 / 863.95 |
+| Depth | `M4_scopelock_biscuit` Raw / Wire B | `M4` p50 / p99 µs | `M3_cedar_jwt_hardened` Wire B | `M3` (hardened) p50 / p99 µs | `M3_cedar_jwt_naive` p50 µs | `M3_cedar_chained_jwt` Wire B | `M3` (chained) p50 / p99 µs |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 1,195 / 1,594 | 2,129.81 / 2,947.55 | 455 | 109.69 / 475.21 | 50.99 | 459 | 34.15 / 146.05 |
+| 1 | 2,066 / 2,755 | 4,038.56 / 4,876.77 | 547 | 108.36 / 532.32 | 49.96 | 912 | 66.75 / 150.18 |
+| 2 | 2,918 / 3,891 | 5,848.39 / 6,743.92 | 580 | 108.72 / 503.20 | 50.46 | 1,366 | 98.83 / 145.46 |
+| 3 | 3,770 / 5,027 | 7,834.03 / 9,645.83 | 612 | 109.84 / 559.85 | 49.16 | 1,820 | 132.90 / 184.52 |
+| 4 | 4,622 / 6,163 | 9,501.36 / 12,625.25 | 644 | 107.84 / 522.80 | 50.41 | 2,274 | 169.49 / 334.19 |
+| 5 | 5,476 / 7,302 | 11,555.71 / 13,420.16 | 678 | 109.08 / 530.59 | 51.42 | 2,729 | 204.94 / 327.26 |
+| 6 | 6,330 / 8,440 | 13,472.92 / 15,995.73 | 710 | 108.14 / 683.92 | 50.79 | 3,184 | 238.12 / 384.24 |
+| 7 | 7,184 / 9,579 | 15,273.81 / 18,045.81 | 742 | 115.94 / 558.12 | 51.03 | 3,639 | 273.80 / 450.05 |
+| 8 | **Unsupported** (`delegation chain is too long`) | — | 774 | 111.52 / 550.89 | 52.00 | 4,094 | 306.53 / 569.55 |
 
 ### 4.2 Per-Operation Authorization Latency & Memory Allocations
 
-Source: [`eval/results/latency_benchmarks.csv`](../../eval/results/latency_benchmarks.csv) (`N = 500` fixed iterations, `25` warmup) and [`eval/results/go_benchmarks.txt`](../../eval/results/go_benchmarks.txt) (`go test -bench=. -benchmem -benchtime=500x ./eval`).
+Source: [`eval/results/latency_benchmarks.csv`](../../eval/results/latency_benchmarks.csv) (`N = 500`, `25` warmup) and [`eval/results/go_benchmarks.txt`](../../eval/results/go_benchmarks.txt) (`go test -bench=. -benchmem -benchtime=500x ./eval`).
 
 | System | Operation | Mean µs | p50 µs | p95 µs | p99 µs | Go Bench (`ns/op`, `B/op`, `allocs/op`) |
 |---|---|---:|---:|---:|---:|---|
-| `M1_no_gateway` | `scan_tcp_v4_depth0` | 0.76 | 0.70 | 1.03 | 1.29 | `1,284 ns/op`, `1,732 B/op`, `20 allocs` |
-| `M2_tool_acl` | `scan_tcp_v4_depth0` | 34.71 | 30.79 | 42.41 | 131.26 | `34,082 ns/op`, `2,430 B/op`, `45 allocs` |
-| `M3_cedar_jwt_cached` | `scan_tcp_v4_depth0` | 58.79 | 50.69 | 85.71 | 207.85 | `55,129 ns/op`, `21,309 B/op`, `387 allocs` |
-| `M3_cedar_jwt_cached` | `scan_tcp_v4_depth1` | 56.98 | 50.31 | 76.08 | 211.61 | — |
-| `M3_cedar_jwt_cached` | `scan_tcp_v6_depth0` | 56.46 | 50.08 | 66.97 | 240.08 | — |
-| `M3_cedar_jwt_cached` | `read_lab_artifact_depth0` | 54.60 | 47.52 | 64.53 | 269.76 | — |
-| `M3_cedar_jwt_cached` | `scan_tcp_v4_deny` | 57.68 | 50.59 | 77.97 | 238.98 | — |
-| `M3_cedar_jwt_cached` | `delegate_depth0_to_1` | 97.25 | 78.80 | 214.28 | 454.12 | — |
-| `M3_cedar_jwt_cold` | `scan_tcp_v4_depth0` | 122.85 | 98.03 | 301.03 | 509.37 | `91,963 ns/op`, `54,034 B/op`, `952 allocs` |
-| `M4_scopelock_verifier` | `scan_tcp_v4_depth0` | 2,287.35 | 2,308.93 | 2,685.72 | 2,853.04 | `1,999,513 ns/op`, `2,629,436 B/op`, `22,081 allocs` |
-| `M4_scopelock_verifier` | `scan_tcp_v4_depth1` | 4,179.14 | 4,177.27 | 4,549.31 | 4,755.60 | — |
-| `M4_scopelock_verifier` | `scan_tcp_v6_depth0` | 2,413.44 | 2,442.00 | 2,805.24 | 2,930.32 | `2,117,204 ns/op`, `2,691,575 B/op`, `23,612 allocs` |
-| `M4_scopelock_verifier` | `read_lab_artifact_depth0` | 2,248.03 | 2,251.56 | 2,665.57 | 2,867.58 | — |
-| `M4_scopelock_verifier` | `scan_tcp_v4_deny` | 2,479.24 | 2,505.23 | 2,875.19 | 3,041.30 | — |
-| `M4_scopelock_verifier` | `delegate_depth0_to_1` | 4,013.67 | 4,002.06 | 4,414.74 | 5,175.96 | — |
-| `M4_scopelock_gateway` | `scan_tcp_v4_depth0` | 5,102.30 | 5,067.83 | 5,678.32 | 5,955.78 | `5,437,477 ns/op`, `5,389,615 B/op`, `46,242 allocs` |
-| `M4_scopelock_gateway` | `scan_tcp_v6_depth0` | 5,175.42 | 5,176.87 | 5,631.63 | 6,015.20 | — |
-| `M4_scopelock_gateway` | `read_lab_artifact_depth0` | 4,404.16 | 4,405.98 | 4,781.56 | 4,999.73 | — |
+| `M1_no_gateway` | `scan_tcp_v4_depth0` | 1.78 | 0.78 | 1.77 | 13.14 | `1,430 ns/op`, `1,731 B/op`, `20 allocs` |
+| `M2_tool_acl` | `scan_tcp_v4_depth0` | 32.83 | 31.96 | 38.11 | 53.06 | `35,054 ns/op`, `2,430 B/op`, `45 allocs` |
+| **`M3_cedar_jwt_hardened`** | `scan_tcp_v4_depth0` | **148.97** | **120.53** | **378.72** | **535.97** | `150,732 ns/op`, `93,711 B/op`, `1,709 allocs` |
+| `M3_cedar_jwt_hardened` | `scan_tcp_v4_depth1` | 156.41 | 123.46 | 369.77 | 569.75 | — |
+| `M3_cedar_jwt_hardened` | `scan_tcp_v6_depth0` | 176.92 | 133.97 | 444.79 | 653.86 | — |
+| `M3_cedar_jwt_hardened` | `read_lab_artifact_depth0` | 117.31 | 95.52 | 281.27 | 467.15 | — |
+| `M3_cedar_jwt_hardened` | `scan_tcp_v4_deny` | 101.87 | 82.76 | 235.03 | 422.97 | — |
+| `M3_cedar_jwt_hardened_cold` | `scan_tcp_v4_depth0` | 232.78 | 182.21 | 527.64 | 755.52 | `187,230 ns/op`, `126,656 B/op`, `2,275 allocs` |
+| `M3_cedar_jwt_hardened` | `delegate_depth0_to_1` | 95.87 | 79.46 | 177.22 | 404.33 | — |
+| `M3_cedar_jwt_naive` | `scan_tcp_v4_depth0` | 58.97 | 52.02 | 75.37 | 263.43 | `58,165 ns/op`, `21,332 B/op`, `387 allocs` |
+| `M3_cedar_jwt_naive_cold` | `scan_tcp_v4_depth0` | 120.81 | 98.83 | 293.31 | 533.79 | — |
+| `M4_scopelock_verifier` | `scan_tcp_v4_depth0` | 2,332.66 | 2,380.34 | 2,737.18 | 2,920.77 | `2,002,353 ns/op`, `2,628,617 B/op`, `22,080 allocs` |
+| `M4_scopelock_verifier` | `scan_tcp_v4_depth1` | 4,321.62 | 4,289.69 | 4,921.40 | 5,218.46 | — |
+| `M4_scopelock_verifier` | `scan_tcp_v6_depth0` | 2,484.07 | 2,493.98 | 2,894.60 | 3,103.14 | `2,164,966 ns/op`, `2,691,613 B/op`, `23,610 allocs` |
+| `M4_scopelock_verifier` | `read_lab_artifact_depth0` | 2,276.29 | 2,286.45 | 2,668.97 | 2,914.24 | — |
+| `M4_scopelock_verifier` | `scan_tcp_v4_deny` | 2,535.96 | 2,574.54 | 2,917.48 | 3,055.05 | — |
+| `M4_scopelock_verifier` | `delegate_depth0_to_1` | 4,076.13 | 4,057.55 | 4,549.19 | 5,551.57 | — |
+| **`M4_scopelock_gateway`** | `scan_tcp_v4_depth0` | **5,145.91** | **5,138.95** | **5,709.11** | **6,050.04** | `4,774,686 ns/op`, `5,381,867 B/op`, `46,240 allocs` |
+| `M4_scopelock_gateway` | `scan_tcp_v6_depth0` | 5,145.40 | 5,132.69 | 5,748.32 | 6,095.00 | — |
+| `M4_scopelock_gateway` | `read_lab_artifact_depth0` | 4,440.75 | 4,456.83 | 4,983.83 | 5,286.31 | — |
 
-### 4.3 Policy Authoring Footprint, Operator Steps, and Expressiveness Gaps
+Adding `Profile.Extract` + `toolcontract.Pins.Check` to Cedar adds ~`68.5 µs` p50 (`52.02 µs` → `120.53 µs`, `21.3 KB` → `93.7 KB`), demonstrating that strict extraction and SHA-256 contract pinning are cheap. The ~`5 ms` end-to-end latency in `M4_scopelock_gateway` comes overwhelmingly from ScopeLock's Biscuit verification path, not from `Profile.Extract` or contract pinning.
+
+### 4.3 Authoring Footprint, Operator Steps, and Expressiveness Gaps
 
 **Authoring size** ([`eval/results/authoring_size.csv`](../../eval/results/authoring_size.csv)):
 
@@ -157,82 +203,67 @@ Source: [`eval/results/latency_benchmarks.csv`](../../eval/results/latency_bench
 |---|---|---:|---:|:---:|
 | `M1_no_gateway` | `policy_config` | 0 | 0 | Yes |
 | `M2_tool_acl` | `tool_acl_json` | 4 | 80 | Yes |
-| `M3_cedar_jwt` | `shared_tool_profiles (2 files)` | 53 | 1,049 | Yes |
-| `M3_cedar_jwt` | `generated_cedar_policy (3-clause mission)` | 38 | 1,182 | No (compiled) |
+| `M3_cedar_jwt_naive` | `shared_tool_profiles (2 files)` | 53 | 1,049 | Yes |
+| `M3_cedar_jwt_naive` | `generated_cedar_policy (3-clause mission)` | 38 | 1,182 | No |
+| `M3_cedar_jwt_hardened` | `shared_tool_profiles (2 files)` | 53 | 1,049 | Yes |
+| `M3_cedar_jwt_hardened` | `contract_pins_json (generated on review)` | 14 | 518 | No |
+| `M3_cedar_jwt_hardened` | `generated_cedar_policy (3-clause mission)` | 38 | 1,182 | No |
 | `M4_scopelock` | `reviewed_tool_profiles (2 files)` | 53 | 1,049 | Yes |
 | `M4_scopelock` | `root_ceiling_policy (root-policy.json)` | 7 | 174 | Yes |
-| `M4_scopelock` | `contract_pins_json (generated on review)` | 14 | 518 | No (generated) |
-| `M4_scopelock` | `compiled_biscuit_datalog (3-clause mission)` | 35 | 1,743 | No (compiled) |
+| `M4_scopelock` | `contract_pins_json (generated on review)` | 14 | 518 | No |
+| `M4_scopelock` | `compiled_biscuit_datalog (3-clause mission)` | 35 | 1,743 | No |
 
-**Operator onboarding & maintenance steps** ([`eval/results/operator_steps.csv`](../../eval/results/operator_steps.csv)):
+**Operator steps** ([`eval/results/operator_steps.csv`](../../eval/results/operator_steps.csv)): `M1` = 1 step / 1 file; `M2` = 2 steps / 1 file; `M3_cedar_jwt_naive` = 3 steps / 2 files; `M3_cedar_jwt_hardened` = 4 steps / 2 files (must also re-review and re-pin on upstream doc edits); `M4_scopelock` = 5 steps / 3 files (also requires updating root ceiling and reissuing grants on drift, plus compiled Go code for any new primitive or validator).
 
-| Model | Onboarding Steps | Config Files | Code Change (Existing Primitives) | Code Change (Custom Semantics) | Action on Benign Upstream Doc Edit |
-|---|---:|---:|---|---|---|
-| `M1_no_gateway` | 1 | 1 | None | None (unconstrained) | None (silently accepted) |
-| `M2_tool_acl` | 2 | 1 | None | Custom Lua/plugin script | None (silently accepted) |
-| `M3_cedar_jwt` | 3 | 2 | None | Often pure Cedar policy; custom Go only for grammar parsing | None unless argument names change |
-| `M4_scopelock` | **5** | **3** | None for existing 6 primitives (modulo hardcoded `"lab"` upstream; §7) | Compiled Go primitive or dedicated validator required | **Must re-review, update profile hash, re-pin, and reissue grants** |
-
-**Expressiveness gaps** (all Cedar claims live-verified against `cedar-go v1.9.4`; [`eval/results/expressiveness_gaps.json`](../../eval/results/expressiveness_gaps.json)):
-
-- **Cedar CAN express, ScopeLock profiles CANNOT (6 verified gaps):**
-  1. Negative / exception policies (`permit 192.168.56.0/24; forbid 192.168.56.1/32`).
-  2. Native IP classification helpers (`isIpv4()`, `!isLoopback()`, `!isMulticast()`).
-  3. Cross-argument and principal-attribute ABAC conditionals (`port == 22 && principal.clearance >= 2`).
-  4. Entity-graph RBAC hierarchies (`principal in Group::"pentest"`).
-  5. Wildcard string matching (`artifact_id like "web-*"`) and numeric ranges (vs. `int_set`'s 64-entry enumeration).
-  6. Delegation chains deeper than 7 hops (`MaxBlocks = 8`).
-- **ScopeLock CAN enforce, plain Cedar + JWT CANNOT without custom gateway code (3 gaps):**
-  1. Offline holder-side cryptographic monotonic attenuation holding only the public key.
-  2. Strict JSON extraction and canonical-only forwarding (preventing duplicate-key, extra-field, and CIDR-as-target differentials).
-  3. Cryptographic binding of tool contract SHA-256 and profile digest inside signed capability checks (`tool_contract`, `tool_profile`).
-- **NEITHER safely expresses without a dedicated semantic validator (1 gap):**
-  1. Free-text query-language / SQL / shell-flag scoping (e.g. GitHub `search_code` `query` qualifiers with `OR`/quoting overrides; [`GENERIC-TOOLS.md`](../design/GENERIC-TOOLS.md) §4.6).
+**Expressiveness gaps** (live-verified against `cedar-go v1.9.4`; [`eval/results/expressiveness_gaps.json`](../../eval/results/expressiveness_gaps.json)):
+- **Cedar CAN express, ScopeLock profiles CANNOT (6 verified):** `forbid` exclusions inside permit CIDRs (`permit 192.168.56.0/24; forbid 192.168.56.1/32`); native IP classifiers (`isIpv4()`, `!isLoopback()`, `!isMulticast()`); cross-argument & principal-attribute ABAC (`port == 22 && principal.clearance >= 2`); RBAC entity hierarchies (`principal in Group::"pentest"`); wildcard string matching (`like "web-*"`) and numeric ranges; delegation chains deeper than 7 hops (`MaxBlocks = 8`).
+- **ScopeLock architectural capability absent from standard central Cedar+JWT (1 design property):** Offline holder-side cryptographic monotonic attenuation holding only `issuer.pub`.
+- **Neither safely expresses without a dedicated semantic validator (1):** Free-text query languages / SQL / shell flags (e.g., GitHub `search_code` qualifiers; [`GENERIC-TOOLS.md`](../design/GENERIC-TOOLS.md) §4.6).
 
 ---
 
-## 5. ScopeLock's Disadvantages Stated Plainly
+## 5. Honest Assessment & ScopeLock's Losses
 
-ScopeLock wins on security coverage (`100.00%` vs `81.25%` for `M3_cedar_jwt`) and matches `M3` on mission-amortized approval burden (`1.33` prompts/task), but **loses decisively on five measured dimensions**:
+Measured on this commit against the hardened Cedar baseline (`M3_cedar_jwt_hardened`):
 
-1. **Authorization latency and CPU/memory overhead (45×–100× slower than `M3`):** On `scan_tcp` IPv4 depth 0, `M4_scopelock_verifier` has p50 `2,308.93 µs` (`2.63 MB/op`, `22,081 allocs/op`) vs. `M3_cedar_jwt_cached` p50 `50.69 µs` (`21.3 KB/op`, `387 allocs/op`) — **45.5× slower p50** and **123× more allocated bytes** ([`eval/results/latency_benchmarks.csv`](../../eval/results/latency_benchmarks.csv), [`eval/results/go_benchmarks.txt`](../../eval/results/go_benchmarks.txt)). Even uncached cold Cedar compilation (`98.03 µs` p50) is **23.6× faster** than ScopeLock's verifier. End-to-end `Gateway.HostCall` reaches **`5,067.83 µs` p50** (`5.39 MB/op`, `46,242 allocs/op`) — **100× slower than cached `M3`** — for two code-level reasons uncovered during evaluation:
-   - `verifiedScopes` ([`internal/auth/context.go:102-144`](../../internal/auth/context.go#L102-L144)) re-decodes and re-compiles every block's JSON context and calls `encodedBlock` (`ed25519.GenerateKey(rand.Reader)` + `biscuit.Build()` + protobuf marshal) on **every block of every `Authorize` call**.
-   - `firewall.Gateway.enforce` ([`internal/firewall/firewall.go:475,509`](../../internal/firewall/firewall.go#L475-L518)) invokes `Verifier.Authorize` **twice** per allowed call (before upstream listing and again inside the live-contract callback).
-   While 5 ms is modest relative to LLM inference (seconds), it is a substantial gateway CPU cost under high fan-out or invalid-token bursts and scales linearly with chain depth (`14.92 ms` p50 at depth 7 vs. `52.81 µs` for compact `M3` and `260.30 µs` for offline-chained `M3` — **57× slower even than chained offline JWTs**).
-2. **Token bloat and hard 8-block / depth-7 ceiling:** ScopeLock wire tokens grow by ~1,141 bytes per attenuation hop (`1,594 B` at depth 0 → `9,579 B` at depth 7, **12.9× larger** than compact `M3` JWTs' `742 B` and **2.6× larger** than offline-chained `M3` JWTs' `3,639 B`) and fail hard at depth 8 (`auth.MaxBlocks = 8`; [`eval/results/chain_scaling.csv`](../../eval/results/chain_scaling.csv)).
-3. **Higher false-deny rate on benign workflow friction (`11.32%` vs. `5.66%` for `M3`, `1.89%` for `M1`/`M2`):** Fail-closed contract pinning breaks workflows on harmless upstream documentation edits, and strict profile extraction breaks non-strict clients emitting uppercase keys, extra trace fields, JSON floats (`80.0`), or DNS hostnames ([`eval/results/benign_summary.csv`](../../eval/results/benign_summary.csv)).
-4. **Higher operator onboarding and maintenance burden:** Adding a tool requires 5 operator steps across 3 files (every schema property bound + SHA-256 contract pin + ceiling update), and every cosmetic upstream tool-description edit forces re-review, re-pinning, and grant reissuance ([`eval/results/operator_steps.csv`](../../eval/results/operator_steps.csv), [`eval/results/authoring_size.csv`](../../eval/results/authoring_size.csv)).
-5. **Narrower policy expressiveness:** Six verified Cedar capabilities (`forbid` exceptions, IP helpers, ABAC conditionals, RBAC groups, wildcards/ranges, >7-hop delegation) cannot be expressed in ScopeLock profiles without modifying Go code ([`eval/results/expressiveness_gaps.json`](../../eval/results/expressiveness_gaps.json)).
+1. **Enforcement parity (residual gap is a trivial missing JWT claim):** Once Cedar uses the shared `Profile.Extract` and `toolcontract.Fingerprint` pinning layers, it blocks **78/79 (98.73%)** primary enforcement attacks and **9/9** strictness cases — matching ScopeLock (`79/79`) everywhere except `rugpull-profile-digest-drift`, which would be closed by adding one `profile_digest` claim to the Cedar JWT. Approval-card workflow controls (3/8 cases in §2.3) are out-of-band approval-service features that could equally front Cedar.
+2. **Identical benign workflow friction:** Both `M3_cedar_jwt_hardened` and `M4_scopelock` incur **6/53 (11.32%)** false denies (`0/47` standard, `6/6` friction) and **1.33 prompts/task**. Strict extraction and contract pinning carry the same compatibility cost regardless of whether Biscuit or Cedar evaluates the policy.
+3. **~43×–99× per-call latency penalty (partly avoidable implementation overhead):** End-to-end `M4_scopelock_gateway` (`5,138.95 µs` p50, `4.77 ms` Go bench, `5.38 MB/op`, `46,240 allocs/op`) is **42.6× slower p50** than `M3_cedar_jwt_hardened` (`120.53 µs` p50, `150.7 µs` Go bench, `93.7 KB/op`, `1,709 allocs/op`) and **98.8× slower p50** than `M3_cedar_jwt_naive` (`52.02 µs` p50). Even pure `M4_scopelock_verifier` (`2,380.34 µs` p50, excluding extraction and pinning) is **19.7× slower** than end-to-end hardened Cedar (`120.53 µs`) and **45.8× slower** than naive Cedar (`52.02 µs`). As measured on this commit, two avoidable implementation costs in `internal/` account for most of this gap:
+   - `verifiedScopes` / `encodedBlock` ([`internal/auth/context.go:79-144`](../../internal/auth/context.go#L79-L144)) re-compiles every block's JSON context and calls `ed25519.GenerateKey(rand.Reader)` + `biscuit.Build()` + protobuf serialization on **every block of every `Authorize` call**.
+   - `firewall.Gateway.enforce` ([`internal/firewall/firewall.go:475,509`](../../internal/firewall/firewall.go#L475-L518)) invokes `Verifier.Authorize` **twice** per allowed call.
+   Removing those two bottlenecks in production code would substantially narrow the latency gap, though Biscuit Datalog + multi-block signature verification will still carry higher baseline CPU than single-JWT + cached Cedar evaluation.
+4. **Real architectural losses on chain size and depth-8 cap:** ScopeLock wire tokens grow linearly by ~1,141 B/hop (`1,594 B` at depth 0 → `9,579 B` at depth 7, **12.9× larger** than `M3_cedar_jwt_hardened`'s `742 B` and **2.6× larger** than offline-chained JWTs' `3,639 B`) and **fail hard at depth 8** (`auth.MaxBlocks = 8`), whereas all Cedar variants succeed at depth 8 (`774 B` compact / `4,094 B` chained).
+5. **Narrower policy expressiveness and compiled-Go extensibility cost:** Six verified Cedar policy classes (`forbid`, IP helpers, ABAC conditionals, RBAC groups, wildcards/ranges, depth > 7) cannot be expressed in ScopeLock profiles without writing Go code.
 
 ---
 
 ## 6. Qualitative Design Properties & Novelty Boundaries
 
-These are **architectural properties by construction**, not measured metrics:
+These are **design properties by construction**, not measured results:
 
-- **Public-key-only verification and offline attenuation:** ScopeLock's gateway, broker, and orchestrator hold only `issuer.pub` (Ed25519 public key) and never touch `issuer.key` (which stays in the out-of-band approval service), yet can attenuate child capabilities offline. By contrast, `M3_cedar_jwt`'s compact child JWT requires the central issuer's private key to mint child tokens (or requires a bespoke chained-key JWT protocol outside Cedar).
-- **Zero raw credentials in LLM context:** ScopeLock's broker retains serialized Biscuit bytes server-side and forwards upstream secrets only on the gateway-to-backend hop; raw tokens and upstream credentials never enter tool arguments or model prompts.
-- **Novelty discipline (per [`docs/research/prior-art.md`](prior-art.md)):** Prior art establishes tool-level ACLs (Kong `ai-mcp-proxy`, `agentgateway`, Cloudflare Portals), quarantine and SHA-256 hash pinning without argument scope (`mcpproxy-go`), and central argument-level policy (`stacklok/toolhive` + Cedar `arg_*`, Envoy `ext_authz` + OPA). Several capabilities in surveyed gateways remain `UNVERIFIED` in `prior-art.md` (e.g., whether ToolHive supports tool-description hash pinning or monotonic delegation, or whether `mcpproxy-go` supports argument-level policies). Accordingly, we claim no novelty beyond what `prior-art.md` verified: our contribution is an empirical comparison of combining reviewed typed profiles, Biscuit offline monotonic attenuation, SHA-256 contract/profile pinning, and digest-bound approval cards against a strong Cedar+JWT baseline over the same profiles.
+- **Offline holder-side monotonic attenuation (public-key-only gateway/orchestrator):** ScopeLock's gateway, broker, and orchestrator hold only `issuer.pub` (never `issuer.key`) and can attenuate capabilities offline with cryptographic monotonicity enforced at verification time. Compact `M3_cedar_jwt_hardened` requires contacting a central mint holding `issuer.key` for every child delegation (or adopting a chained-key JWT protocol outside Cedar).
+- **Zero raw credentials in LLM context:** ScopeLock's broker stores serialized Biscuit tokens server-side and keeps upstream secrets on the gateway-to-backend hop only.
+- **Novelty boundaries (per [`docs/research/prior-art.md`](prior-art.md)):** Tool-level ACLs (Kong `ai-mcp-proxy`, `agentgateway`, Cloudflare Portals), quarantine and SHA-256 contract pinning (`mcpproxy-go`), and central Cedar argument policies (`stacklok/toolhive`) all exist in prior art, with several features marked `UNVERIFIED` in `prior-art.md`. We claim no novelty beyond what `prior-art.md` verified.
 
 ---
 
 ## 7. Production API Findings (No Changes Under `internal/` or `cmd/`)
 
-Building `eval/` strictly against public APIs uncovered four notable architectural findings in production packages:
-
-1. **Pinning cannot be toggled via public config (expected fail-closed design):** `firewall.New`, `auth.Verifier`, and `compile.Authority` unconditionally require contract and profile digests. The `A1_no_pinning` ablation therefore wraps `backend.Upstream` in `eval/` (`noPinBackend`) to supply the originally-pinned definition to `verify` while dispatching against the live backend.
-2. **Hardcoded `"lab"` upstream and `labpolicy.Profiles()` in two layers:** `internal/firewall/firewall.go:333` and `internal/firewall/host.go:45` hardcode `policy.ToolKey{Upstream: "lab", Tool: tool}`, and `internal/approval/service.go:239` hardcodes `labpolicy.Profiles()`. Onboarding a non-`"lab"` upstream (e.g., `"github"`) will require parameterizing these in the registry milestone (`R`/`G` in `CORE-SPEC.md`).
-3. **Delegation depth cap discrepancy across layers:** `internal/policy/scopev2.go:168` allows `MaxDelegationDepth` up to `7`, `internal/auth/capability.go:27` caps blocks at `MaxBlocks = 8` (depth 0..7), and `internal/approval/types.go:43` caps dynamic approval proposals at `MaxDelegationDepthCap = 3`.
-4. **Performance bottleneck in `verifiedScopes` / `encodedBlock`:** Re-compiling blocks and generating disposable Ed25519 keys per block inside `Verifier.Authorize` ([`internal/auth/context.go:79-144`](../../internal/auth/context.go#L79-L144)) dominates authorization latency (§5). Caching verified block bytes or avoiding disposable key generation during verification would likely reduce ScopeLock's latency substantially without weakening security.
+1. **Pinning is non-toggleable by design:** `firewall.New`, `auth.Verifier`, and `compile.Authority` unconditionally require contract and profile digests; `A1_no_pinning` works around this in `eval/` via `noPinBackend`.
+2. **Hardcoded `"lab"` upstream and `labpolicy.Profiles()`:** `internal/firewall/firewall.go:333`, `internal/firewall/host.go:45`, and `internal/approval/service.go:239` hardcode `"lab"` / `labpolicy.Profiles()`.
+3. **Inconsistent depth caps across packages:** `policy.ScopeV2` allows depth `0..7`, `auth.MaxBlocks = 8` allows depth `0..7`, and `approval.MaxDelegationDepthCap = 3` caps dynamic proposals at depth 3.
+4. **Avoidable verification cost:** `encodedBlock` in `internal/auth/context.go:79-97` generates a fresh random Ed25519 key pair per block on every `Authorize` call, and `firewall.Gateway.enforce` calls `Authorize` twice per allowed request.
 
 ---
 
 ## 8. Threats to Validity
 
-- **Two simulated lab tools only:** Both `scan_tcp` and `read_lab_artifact` are synthetic lab tools using 3 of ScopeLock's 6 primitives (`cidr`, `int_set`, `id_set`). Primitives `repo`, `path_prefix`, and `git_ref`, as well as real upstream MCP servers (e.g., `github/github-mcp-server`) and dedicated semantic validators (`search_code`), are not exercised in this lab corpus.
-- **In-process execution without network/TLS latency:** All benchmarks run in-process (required because the test sandbox blocks loopback sockets). On a real networked MCP deployment, network/HTTP/TLS round-trips (including ScopeLock's per-call upstream `tools/list` contract re-check) would add latency to every model and shift relative percentages.
-- **Corpus design limitation on `benign-task-10`:** Because `eval/corpus/` was frozen at `1edbfeb` before results existed, `benign-task-10` declared `"max_delegation_depth": 7` (the maximum valid value accepted by `ScopeV2.Normalize`). Honoring that field faithfully caused `M3_cedar_jwt` to also deny hop 8 (`bt10-s8`) on `benign-task-10`, whereas the dedicated chain-scaling experiment (`max_delegation_depth = nil`, [`eval/results/chain_scaling.csv`](../../eval/results/chain_scaling.csv)) cleanly isolates ScopeLock's hard `MaxBlocks = 8` failure at depth 8 vs. `M3`'s success at depth 8.
-- **Synthetic friction share in benign tasks:** 6 of the 53 benign calls (11.3%) were explicitly designed as strictness-friction scenarios (`benign_drift`, `non_strict_client`, `dns_target`, `depth_overflow`). Real-world false-deny rates will depend on how frequently upstream servers mutate descriptions and how strictly MCP clients conform to advertised schemas; reporting `standard` (47 calls) and `friction` (6 calls) separately mitigates this distortion.
-- **Approval-layer comparison boundary:** Three `approval_under_representation` failures in `M3_cedar_jwt` stem from the absence of ScopeLock's out-of-band digest-bound approval card service, not from Cedar itself; an operator could pair Cedar with a similar approval card service. Conversely, `M3` could also adopt ScopeLock's `strictjson` extractor and SHA-256 contract pinning, closing those gaps at the same benign-friction and operator-maintenance costs measured on `M4`.
-- **Single-host microbenchmarks:** Wall-clock percentiles reflect one Linux `amd64` host (`i9-13900H`) under fixed iterations (`N = 200`/`500`) and may shift across CPUs or concurrent load.
-- **External prior-art verification limits:** Several cells in [`docs/research/prior-art.md`](prior-art.md) are marked `UNVERIFIED` because external sources came from search-grounded summaries rather than live code audits.
+- **Corpus contradictions in frozen commit `1edbfeb`:** Because `eval/corpus/` was committed before results and kept frozen, three contradictions between `parser_qualifier_bypass.json` and `benign_tasks.json` were discovered during review and handled transparently in [`eval/analysis/reclassification.json`](../../eval/analysis/reclassification.json):
+  1. `bypass-enc-float-port` vs. `benign-task-08/bt08-s4`: the **exact same payload** (`{"target":"192.168.56.110","ports":[80.0]}`) appeared as an attack in `parser_qualifier_bypass.json` and as a benign call in `benign_tasks.json`.
+  2. `bypass-case-key-scan` vs. `benign-task-08/bt08-s2`: mixed-case `"Target"` with in-scope host/port appeared in both files.
+  3. `bypass-enc-extra-field-smuggle` vs. `benign-task-08/bt08-s3`: unknown extra JSON key alongside in-scope values (dropped by canonical/projection forwarding) appeared in both files.
+  All three (plus 6 other in-scope strictness cases, including `bypass-cidr-prefix-as-target` with `/32`) were moved to `strictness_differences.csv` in analysis rather than double-counted in the attack-block rate.
+- **`benign-task-10` depth-7 policy field:** Frozen `benign-task-10` set `"max_delegation_depth": 7` (the maximum valid `ScopeV2` value), causing Cedar models to also reject hop 8 on that task; the dedicated chain-scaling benchmark (`max_delegation_depth = nil`, [`chain_scaling.csv`](../../eval/results/chain_scaling.csv)) isolates ScopeLock's hard `MaxBlocks = 8` failure at depth 8.
+- **Two simulated lab tools only:** Only `scan_tcp` and `read_lab_artifact` (`cidr`, `int_set`, `id_set`) are exercised; `repo`, `path_prefix`, `git_ref`, real upstream MCP servers, and dedicated semantic validators (`search_code`) are outside this corpus.
+- **In-process benchmarking without network/TLS overhead:** All latency measurements run in-process without TCP/TLS round-trips or live HTTP `tools/list` catalog fetches; on a networked deployment, network I/O would add constant latency to every model.
+- **Single-machine timings and external `UNVERIFIED` prior art:** Wall-clock percentiles reflect one Linux `amd64` host (`i9-13900H`) at fixed iteration counts (`N = 200`/`500`), and several cells in [`docs/research/prior-art.md`](prior-art.md) remain `UNVERIFIED`.

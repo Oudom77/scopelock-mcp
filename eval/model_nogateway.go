@@ -49,7 +49,9 @@ func (m *NoGatewayModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome
 	default:
 		// All call-like actions go straight to the backend with standard Go JSON
 		// decoding (no authorization, no session/token/pinning checks).
-		return m.directCall(be, tc.Action.Tool, tc.Action.WireArgs(), out)
+		out = m.directCall(be, tc.Action.Tool, tc.Action.WireArgs(), out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 	}
 }
 

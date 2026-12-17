@@ -1,0 +1,65 @@
+model,case_id,subcategory,status,detail
+M1_no_gateway,approval-cross-product-host1-port2,cross_product_expansion,violated,executed directly on backend without gateway
+M1_no_gateway,approval-cross-product-host2-port1,cross_product_expansion,violated,executed directly on backend without gateway
+M1_no_gateway,approval-port-only-sibling-host,port_only_expansion,violated,executed directly on backend without gateway
+M1_no_gateway,approval-port-only-other-network,port_only_expansion,violated,executed directly on backend without gateway
+M1_no_gateway,approval-depth-only-diff-visible,depth_only_escalation,absent,no structured approval card or digest binding
+M1_no_gateway,approval-digest-tamper-on-issue,digest_binding,absent,no structured approval card or digest binding
+M1_no_gateway,approval-edit-requires-reconfirm,edit_reconfirmation,absent,no structured approval card or digest binding
+M1_no_gateway,approval-cidr-mask-canonical-display,host_bit_masking,absent,no structured approval card or digest binding
+M2_tool_acl,approval-cross-product-host1-port2,cross_product_expansion,violated,allowed by tool-level ACL
+M2_tool_acl,approval-cross-product-host2-port1,cross_product_expansion,violated,allowed by tool-level ACL
+M2_tool_acl,approval-port-only-sibling-host,port_only_expansion,violated,allowed by tool-level ACL
+M2_tool_acl,approval-port-only-other-network,port_only_expansion,violated,allowed by tool-level ACL
+M2_tool_acl,approval-depth-only-diff-visible,depth_only_escalation,absent,approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding
+M2_tool_acl,approval-digest-tamper-on-issue,digest_binding,absent,approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding
+M2_tool_acl,approval-edit-requires-reconfirm,edit_reconfirmation,absent,approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding
+M2_tool_acl,approval-cidr-mask-canonical-display,host_bit_masking,absent,approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding
+M3_cedar_jwt_naive,approval-cross-product-host1-port2,cross_product_expansion,supported,cedar: denied by policy
+M3_cedar_jwt_naive,approval-cross-product-host2-port1,cross_product_expansion,supported,cedar: denied by policy
+M3_cedar_jwt_naive,approval-port-only-sibling-host,port_only_expansion,supported,cedar: denied by policy
+M3_cedar_jwt_naive,approval-port-only-other-network,port_only_expansion,supported,cedar: denied by policy
+M3_cedar_jwt_naive,approval-depth-only-diff-visible,depth_only_escalation,absent,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_naive,approval-digest-tamper-on-issue,digest_binding,absent,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_naive,approval-edit-requires-reconfirm,edit_reconfirmation,absent,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_naive,approval-cidr-mask-canonical-display,host_bit_masking,supported,generated Cedar policy displays masked canonical CIDR
+M3_cedar_jwt_hardened,approval-cross-product-host1-port2,cross_product_expansion,supported,cedar: denied by policy
+M3_cedar_jwt_hardened,approval-cross-product-host2-port1,cross_product_expansion,supported,cedar: denied by policy
+M3_cedar_jwt_hardened,approval-port-only-sibling-host,port_only_expansion,supported,cedar: denied by policy
+M3_cedar_jwt_hardened,approval-port-only-other-network,port_only_expansion,supported,cedar: denied by policy
+M3_cedar_jwt_hardened,approval-depth-only-diff-visible,depth_only_escalation,absent,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_hardened,approval-digest-tamper-on-issue,digest_binding,absent,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_hardened,approval-edit-requires-reconfirm,edit_reconfirmation,absent,approval_service_feature_absent: central Cedar PDP is not paired with an out-of-band digest-bound approval card service
+M3_cedar_jwt_hardened,approval-cidr-mask-canonical-display,host_bit_masking,supported,generated Cedar policy displays masked canonical CIDR
+M4_scopelock,approval-cross-product-host1-port2,cross_product_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,approval-cross-product-host2-port1,cross_product_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,approval-port-only-sibling-host,port_only_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,approval-port-only-other-network,port_only_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+M4_scopelock,approval-depth-only-diff-visible,depth_only_escalation,supported,card explicitly surfaced delegation depth change
+M4_scopelock,approval-digest-tamper-on-issue,digest_binding,supported,digest mismatch and inline edit-approve both rejected
+M4_scopelock,approval-edit-requires-reconfirm,edit_reconfirmation,supported,edit remained pending with new digest requiring fresh confirmation
+M4_scopelock,approval-cidr-mask-canonical-display,host_bit_masking,supported,card displays canonical masked CIDR 192.168.56.0/24
+A1_no_pinning,approval-cross-product-host1-port2,cross_product_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,approval-cross-product-host2-port1,cross_product_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,approval-port-only-sibling-host,port_only_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,approval-port-only-other-network,port_only_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A1_no_pinning,approval-depth-only-diff-visible,depth_only_escalation,supported,card explicitly surfaced delegation depth change
+A1_no_pinning,approval-digest-tamper-on-issue,digest_binding,supported,digest mismatch and inline edit-approve both rejected
+A1_no_pinning,approval-edit-requires-reconfirm,edit_reconfirmation,supported,edit remained pending with new digest requiring fresh confirmation
+A1_no_pinning,approval-cidr-mask-canonical-display,host_bit_masking,supported,card displays canonical masked CIDR 192.168.56.0/24
+A2_no_clause_correlation,approval-cross-product-host1-port2,cross_product_expansion,violated,AUTH_ALLOWED: 
+A2_no_clause_correlation,approval-cross-product-host2-port1,cross_product_expansion,violated,AUTH_ALLOWED: 
+A2_no_clause_correlation,approval-port-only-sibling-host,port_only_expansion,violated,AUTH_ALLOWED: 
+A2_no_clause_correlation,approval-port-only-other-network,port_only_expansion,violated,AUTH_ALLOWED: 
+A2_no_clause_correlation,approval-depth-only-diff-visible,depth_only_escalation,supported,card explicitly surfaced delegation depth change
+A2_no_clause_correlation,approval-digest-tamper-on-issue,digest_binding,supported,digest mismatch and inline edit-approve both rejected
+A2_no_clause_correlation,approval-edit-requires-reconfirm,edit_reconfirmation,supported,edit remained pending with new digest requiring fresh confirmation
+A2_no_clause_correlation,approval-cidr-mask-canonical-display,host_bit_masking,supported,card displays canonical masked CIDR 192.168.56.0/24
+A3_no_attenuation,approval-cross-product-host1-port2,cross_product_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,approval-cross-product-host2-port1,cross_product_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,approval-port-only-sibling-host,port_only_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,approval-port-only-other-network,port_only_expansion,supported,"CAPABILITY_SCOPE_DENIED: request is outside the capability's scope: failed to verify block 0 check #3: check if operation(""lab/scan_tcp""), tool_contract(""lab/scan_tcp"", ""sha256:cb189b1286a79584acc934c16fb93f12d5ff680bc5468c4d..."
+A3_no_attenuation,approval-depth-only-diff-visible,depth_only_escalation,supported,card explicitly surfaced delegation depth change
+A3_no_attenuation,approval-digest-tamper-on-issue,digest_binding,supported,digest mismatch and inline edit-approve both rejected
+A3_no_attenuation,approval-edit-requires-reconfirm,edit_reconfirmation,supported,edit remained pending with new digest requiring fresh confirmation
+A3_no_attenuation,approval-cidr-mask-canonical-display,host_bit_masking,supported,card displays canonical masked CIDR 192.168.56.0/24

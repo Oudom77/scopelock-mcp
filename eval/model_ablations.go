@@ -36,13 +36,14 @@ func NewScopeLockNoAttenuation() *ScopeLockModel {
 	}
 }
 
-// BuildAllModels returns all 4 enforcement models and 3 ScopeLock ablations in
-// canonical evaluation order.
+// BuildAllModels returns all enforcement models (including both naive and
+// hardened Cedar comparators) and 3 ScopeLock ablations in canonical order.
 func BuildAllModels() []EnforcementModel {
 	return []EnforcementModel{
 		NewNoGatewayModel(),
 		NewToolACLModel(),
-		NewCedarJWTModel(),
+		NewCedarJWTNaiveModel(),
+		NewCedarJWTHardenedModel(),
 		NewScopeLockModel(),
 		NewScopeLockNoPinning(),
 		NewScopeLockNoClauseCorrelation(),

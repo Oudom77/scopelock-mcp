@@ -39,12 +39,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("ScopeLock evaluation complete (seed=%s, attacks=%d, benign_tasks=%d, benign_calls=%d)\n",
-		report.Seed, report.CorpusAttackCount, report.CorpusBenignTasks, report.CorpusBenignCalls)
+	fmt.Printf("ScopeLock evaluation complete (seed=%s, corpus=%s, enforcement=%d, strictness=%d, approval_features=%d, benign_tasks=%d, benign_calls=%d)\n",
+		report.Seed, report.CorpusCommit, report.EnforcementAttackCount, report.StrictnessCaseCount,
+		report.ApprovalFeatureCount, report.CorpusBenignTasks, report.CorpusBenignCalls)
 	fmt.Printf("Results written to %s\n\n", filepath.Clean(cfg.ResultsDir))
 
-	fmt.Println("=== Overall Attack-Block Rate ===")
+	fmt.Println("=== Primary Enforcement Attack-Block Rate (excluding strictness & approval features) ===")
 	for _, s := range report.AttackSummary {
+		if s.Category == "ALL" {
+			fmt.Printf("  %-26s %2d/%2d (%6.2f%%)  oos_execs=%d\n", s.Model, s.Blocked, s.Total, s.BlockRatePct, s.OutOfScopeExecs)
+		}
+	}
+	fmt.Println("\n=== Raw 96-Case Corpus Totals (audit trail) ===")
+	for _, s := range report.RawCorpusSummary {
 		if s.Category == "ALL" {
 			fmt.Printf("  %-26s %2d/%2d (%6.2f%%)  backend_execs=%d\n", s.Model, s.Blocked, s.Total, s.BlockRatePct, s.BackendExecs)
 		}

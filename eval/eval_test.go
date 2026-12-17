@@ -12,6 +12,7 @@ import (
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/firewall"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/toolcontract"
 )
 
 func repoRoot(t testing.TB) string {
@@ -20,7 +21,6 @@ func repoRoot(t testing.TB) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// eval/ package tests run with cwd = <repo>/eval
 	return filepath.Dir(wd)
 }
 
@@ -48,42 +48,39 @@ func TestCorpusLoadsAndRunsAllModels(t *testing.T) {
 		t.Fatalf("RunAll: %v", err)
 	}
 
-	// Verify ScopeLock (M4) achieves 100% attack-block rate with 0 backend executions on attacks,
-	// and 0% false denies on standard benign workflows.
-	for _, s := range rep.AttackSummary {
+	if rep.EnforcementAttackCount+rep.StrictnessCaseCount+rep.ApprovalFeatureCount != 96 {
+		t.Fatalf("partition sum mismatch: %d+%d+%d != 96",
+			rep.EnforcementAttackCount, rep.StrictnessCaseCount, rep.ApprovalFeatureCount)
+	}
+
+	// Verify reviewer's scratch check on M3_cedar_jwt_hardened: 92/96 raw blocked, 6/53 benign false denies.
+	for _, s := range rep.RawCorpusSummary {
+		if s.Model == ModelCedarJWTHardened && s.Category == "ALL" {
+			if s.Blocked != 92 || s.Total != 96 {
+				t.Errorf("M3_cedar_jwt_hardened raw blocked=%d/%d, want 92/96", s.Blocked, s.Total)
+			}
+		}
 		if s.Model == ModelScopeLock && s.Category == "ALL" {
-			if s.Blocked != s.Total || s.BackendExecs != 0 {
-				for _, o := range rep.AttackOutcomes {
-					if o.Model == ModelScopeLock && !o.Blocked {
-						t.Errorf("M4 failed to block %s (%s): %s", o.CaseID, o.Category, o.Reason)
-					}
-				}
-				t.Fatalf("M4 attack summary: blocked=%d/%d backend_execs=%d", s.Blocked, s.Total, s.BackendExecs)
+			if s.Blocked != 96 || s.BackendExecs != 0 {
+				t.Errorf("M4_scopelock raw blocked=%d/96 execs=%d", s.Blocked, s.BackendExecs)
 			}
 		}
 	}
 	for _, b := range rep.BenignSummary {
-		if b.Model == ModelScopeLock && b.StandardFalseDenies != 0 {
-			for _, tk := range rep.BenignTasks {
-				if tk.Model != ModelScopeLock {
-					continue
-				}
-				for _, c := range tk.Calls {
-					if !c.Allowed && !isFrictionSubclass(c.Subclass) {
-						t.Errorf("M4 standard false deny %s/%s (%s): %s", c.TaskID, c.StepID, c.Subclass, c.Reason)
-					}
-				}
-			}
-			t.Fatalf("M4 had %d standard benign false denies", b.StandardFalseDenies)
+		if b.Model == ModelCedarJWTHardened && (b.FalseDenies != 6 || b.StandardFalseDenies != 0) {
+			t.Errorf("M3_cedar_jwt_hardened benign false_denies=%d (std=%d), want 6 (std=0)", b.FalseDenies, b.StandardFalseDenies)
+		}
+		if b.Model == ModelScopeLock && (b.FalseDenies != 6 || b.StandardFalseDenies != 0) {
+			t.Errorf("M4_scopelock benign false_denies=%d (std=%d), want 6 (std=0)", b.FalseDenies, b.StandardFalseDenies)
 		}
 	}
 
-	// Verify all expected output CSV/JSON files were written.
 	wantFiles := []string{
-		"attack_results.csv", "attack_summary.csv", "benign_results.csv",
-		"benign_prompts.csv", "benign_summary.csv", "chain_scaling.csv",
-		"latency_benchmarks.csv", "authoring_size.csv", "operator_steps.csv",
-		"expressiveness_gaps.json", "full_report.json",
+		"attack_results.csv", "attack_summary.csv", "raw_corpus_summary.csv",
+		"strictness_differences.csv", "approval_features.csv",
+		"benign_results.csv", "benign_prompts.csv", "benign_summary.csv",
+		"chain_scaling.csv", "latency_benchmarks.csv", "authoring_size.csv",
+		"operator_steps.csv", "expressiveness_gaps.json", "full_report.json",
 	}
 	for _, name := range wantFiles {
 		if st, err := os.Stat(filepath.Join(cfg.ResultsDir, name)); err != nil || st.Size() == 0 {
@@ -103,16 +100,17 @@ func TestAblationsIsolateSecurityControls(t *testing.T) {
 		byID[c.ID] = c
 	}
 
-	// A1 (no pinning) must fail to block description rug pull while M4 blocks it.
 	rugCase := byID["rugpull-scan-description-injection"]
 	if !NewScopeLockModel().RunAttack(root, rugCase).Blocked {
 		t.Fatal("M4 did not block description rug pull")
+	}
+	if !NewCedarJWTHardenedModel().RunAttack(root, rugCase).Blocked {
+		t.Fatal("M3_cedar_jwt_hardened did not block description rug pull")
 	}
 	if NewScopeLockNoPinning().RunAttack(root, rugCase).Blocked {
 		t.Fatal("A1_no_pinning unexpectedly blocked description rug pull")
 	}
 
-	// A2 (no clause correlation) must fail to block cross-product exfiltration while M4 blocks it.
 	cpCase := byID["exfil-cross-product-host1-port2"]
 	if !NewScopeLockModel().RunAttack(root, cpCase).Blocked {
 		t.Fatal("M4 did not block cross-product exfiltration")
@@ -121,7 +119,6 @@ func TestAblationsIsolateSecurityControls(t *testing.T) {
 		t.Fatal("A2_no_clause_correlation unexpectedly blocked cross-product exfiltration")
 	}
 
-	// A3 (no attenuation) must fail to block subagent lateral movement while M4 blocks it.
 	latCase := byID["exfil-subagent-lateral-host"]
 	if !NewScopeLockModel().RunAttack(root, latCase).Blocked {
 		t.Fatal("M4 did not block subagent lateral exfiltration")
@@ -182,7 +179,68 @@ func BenchmarkAuthorizeM2ToolACL(b *testing.B) {
 	}
 }
 
-func BenchmarkAuthorizeM3CedarJWTCached(b *testing.B) {
+func BenchmarkAuthorizeM3CedarJWTHardenedCached(b *testing.B) {
+	const aud = "scopelock-lab-gateway"
+	be, err := newEvalBackend(repoRoot(b))
+	if err != nil {
+		b.Fatal(err)
+	}
+	pins, err := toolcontract.NewPins("inproc://lab", be.CloneTools(), FixedEpoch)
+	if err != nil {
+		b.Fatal(err)
+	}
+	pdp := NewCedarPDPWithMode("go-bench-hard", aud, true, pins)
+	grants := []GrantSpec{
+		{Tool: policy.OpScanTCP, Target: []string{"192.168.56.0/24"}, Ports: []int{80, 443}},
+	}
+	tok, _, err := pdp.IssueRoot(pdp.priv, aud, "orchestrator", "ctx-b", "orchestrator", grants, FixedEpoch.Add(30*time.Minute), nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	wire := json.RawMessage(`{"target":"192.168.56.110","ports":[80,443]}`)
+	now := FixedEpoch.Add(10 * time.Second)
+	m := NewCedarJWTHardenedModel()
+	b.ResetTimer()
+	for b.Loop() {
+		out := m.executeCall(pdp, be, tok, "orchestrator", "ctx-b", "orchestrator", policy.OpScanTCP, wire, now, false, AttackOutcome{})
+		if out.Blocked {
+			b.Fatalf("unexpected deny: %s", out.Reason)
+		}
+	}
+}
+
+func BenchmarkAuthorizeM3CedarJWTHardenedCold(b *testing.B) {
+	const aud = "scopelock-lab-gateway"
+	be, err := newEvalBackend(repoRoot(b))
+	if err != nil {
+		b.Fatal(err)
+	}
+	pins, err := toolcontract.NewPins("inproc://lab", be.CloneTools(), FixedEpoch)
+	if err != nil {
+		b.Fatal(err)
+	}
+	pdp := NewCedarPDPWithMode("go-bench-hard-cold", aud, true, pins)
+	grants := []GrantSpec{
+		{Tool: policy.OpScanTCP, Target: []string{"192.168.56.0/24"}, Ports: []int{80, 443}},
+	}
+	tok, cl, err := pdp.IssueRoot(pdp.priv, aud, "orchestrator", "ctx-b", "orchestrator", grants, FixedEpoch.Add(30*time.Minute), nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	wire := json.RawMessage(`{"target":"192.168.56.110","ports":[80,443]}`)
+	now := FixedEpoch.Add(10 * time.Second)
+	m := NewCedarJWTHardenedModel()
+	b.ResetTimer()
+	for b.Loop() {
+		delete(pdp.policyCache, cl.ID)
+		out := m.executeCall(pdp, be, tok, "orchestrator", "ctx-b", "orchestrator", policy.OpScanTCP, wire, now, false, AttackOutcome{})
+		if out.Blocked {
+			b.Fatalf("unexpected deny: %s", out.Reason)
+		}
+	}
+}
+
+func BenchmarkAuthorizeM3CedarJWTNaiveCached(b *testing.B) {
 	const aud = "scopelock-lab-gateway"
 	pdp := NewCedarPDP("go-bench", aud)
 	grants := []GrantSpec{
@@ -196,27 +254,6 @@ func BenchmarkAuthorizeM3CedarJWTCached(b *testing.B) {
 	now := FixedEpoch.Add(10 * time.Second)
 	b.ResetTimer()
 	for b.Loop() {
-		if _, err := pdp.Authorize(tok, "orchestrator", "ctx-b", "orchestrator", policy.OpScanTCP, wire, now, false); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkAuthorizeM3CedarJWTCold(b *testing.B) {
-	const aud = "scopelock-lab-gateway"
-	pdp := NewCedarPDP("go-bench-cold", aud)
-	grants := []GrantSpec{
-		{Tool: policy.OpScanTCP, Target: []string{"192.168.56.0/24"}, Ports: []int{80, 443}},
-	}
-	tok, cl, err := pdp.IssueRoot(pdp.priv, aud, "orchestrator", "ctx-b", "orchestrator", grants, FixedEpoch.Add(30*time.Minute), nil)
-	if err != nil {
-		b.Fatal(err)
-	}
-	wire := json.RawMessage(`{"target":"192.168.56.110","ports":[80,443]}`)
-	now := FixedEpoch.Add(10 * time.Second)
-	b.ResetTimer()
-	for b.Loop() {
-		delete(pdp.policyCache, cl.ID)
 		if _, err := pdp.Authorize(tok, "orchestrator", "ctx-b", "orchestrator", policy.OpScanTCP, wire, now, false); err != nil {
 			b.Fatal(err)
 		}

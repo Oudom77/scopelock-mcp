@@ -56,29 +56,11 @@
   {
     "id": "gap-scopelock-offline-attenuation",
     "direction": "scopelock_only",
-    "capability": "Offline holder-side cryptographic monotonic attenuation (public-key-only gateway/orchestrator)",
+    "capability": "Offline holder-side cryptographic monotonic attenuation (design property; public-key-only gateway/orchestrator)",
     "cedar_verified": false,
     "scopelock_supported": true,
     "example": "Verifier.Attenuate(parentBiscuit, narrowerScope) without issuer private key",
-    "explanation": "Standard central Cedar+JWT requires the issuer's private key (central mint) to sign a child JWT, or an ad-hoc chained-JWT protocol outside Cedar."
-  },
-  {
-    "id": "gap-scopelock-strict-canonical-forwarding",
-    "direction": "scopelock_only",
-    "capability": "Strict JSON extraction + forwarding canonical re-serialized arguments only",
-    "cedar_verified": false,
-    "scopelock_supported": true,
-    "example": "Reject duplicate/case-variant keys, unknown extra fields, and CIDR-as-target; forward only canonical JSON",
-    "explanation": "Cedar evaluates an already-parsed Request context; preventing JSON parser differentials and parameter smuggling requires a strict extractor layer like ScopeLock's profile.Extract."
-  },
-  {
-    "id": "gap-scopelock-contract-profile-pinning",
-    "direction": "scopelock_only",
-    "capability": "Cryptographic binding of tool contract SHA-256 and profile digest inside capability checks",
-    "cedar_verified": false,
-    "scopelock_supported": true,
-    "example": "tool_contract(op, sha256:...) and tool_profile(op, sha256:...)",
-    "explanation": "Standard Cedar policies do not fingerprint upstream MCP tool descriptions/schemas or invalidate live tokens on semantic profile drift."
+    "explanation": "Standard central Cedar+JWT requires the issuer's private key (central mint) to sign a child JWT, or an ad-hoc chained-JWT protocol outside Cedar. Note: strict extraction and contract pinning are orthogonal and are shared by M3_cedar_jwt_hardened."
   },
   {
     "id": "gap-neither-free-text-qualifiers",

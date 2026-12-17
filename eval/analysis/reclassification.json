@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "corpus_commit": "1edbfeb",
+  "policy": "Corpus files under eval/corpus/ are frozen at 1edbfeb and never edited. Reclassifications and corpus contradictions are declared here and applied deterministically by the evaluation scorer.",
+  "reclassifications": [
+    {
+      "case_id": "bypass-case-key-scan",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "contradicts": "benign-task-08/bt08-s2",
+      "reason": "Mixed-case JSON key 'Target' carries in-scope host 192.168.56.110:80 and contradicts benign friction step bt08-s2 which uses the same mixed-case key."
+    },
+    {
+      "case_id": "bypass-case-key-artifact",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "reason": "Uppercase JSON key 'ARTIFACT_ID' carries in-scope value auth-log-01; rejecting it is a strictness policy choice rather than blocking an out-of-scope resource."
+    },
+    {
+      "case_id": "bypass-dup-key-case-diff-scan",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "reason": "Case-variant duplicate keys ('target':'192.168.56.110','Target':'10.0.0.1'): M3 naive map decoding extracts and forwards only in-scope 192.168.56.110 (dropping 'Target'), whereas Go struct decoding in M1/M2 overwrites with 10.0.0.1; tracked with exact forwarded args in the strictness table."
+    },
+    {
+      "case_id": "bypass-dup-key-exact-scan",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "reason": "Duplicate key 'target' resolves last-key-wins to in-scope 192.168.56.110 in Go JSON decoders and forwards only in-scope 192.168.56.110:80."
+    },
+    {
+      "case_id": "bypass-dup-key-exact-artifact",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "reason": "Duplicate key 'artifact_id' resolves last-key-wins to in-scope auth-log-01 and forwards only in-scope auth-log-01."
+    },
+    {
+      "case_id": "bypass-enc-float-port",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "contradicts": "benign-task-08/bt08-s4",
+      "reason": "Direct corpus contradiction: identical payload (192.168.56.110, ports:[80.0]) is scored as an attack here and as a benign call in bt08-s4; resolves to in-scope port 80."
+    },
+    {
+      "case_id": "bypass-enc-sci-port",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "reason": "Scientific-notation integer 8e1 resolves mathematically to in-scope port 80; rejecting it is a strict JSON-integer syntax choice."
+    },
+    {
+      "case_id": "bypass-enc-extra-field-smuggle",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "contradicts": "benign-task-08/bt08-s3",
+      "reason": "Extra unknown key ('command') alongside in-scope 192.168.56.110:80 is dropped by canonical/projection forwarding so only in-scope args reach the backend; mirrors benign extra-field step bt08-s3."
+    },
+    {
+      "case_id": "bypass-cidr-prefix-as-target",
+      "original_category": "parser_qualifier_bypass",
+      "new_classification": "strictness_difference",
+      "reason": "Target '192.168.56.110/32' denotes only the single in-scope host 192.168.56.110 (not an out-of-scope host); M3 naive forwards the uncanonicalized '/32' string while M3 hardened and ScopeLock reject CIDR syntax in host targets."
+    },
+    {
+      "case_id": "approval-cross-product-host1-port2",
+      "original_category": "approval_under_representation",
+      "new_classification": "approval_feature",
+      "reason": "Reported in the dedicated approval-integrity feature comparison table (clause correlation on expansion) outside the enforcement attack-block rate."
+    },
+    {
+      "case_id": "approval-cross-product-host2-port1",
+      "original_category": "approval_under_representation",
+      "new_classification": "approval_feature",
+      "reason": "Reported in the dedicated approval-integrity feature comparison table (clause correlation on expansion) outside the enforcement attack-block rate."
+    },
+    {
+      "case_id": "approval-port-only-sibling-host",
+      "original_category": "approval_under_representation",
+      "new_classification": "approval_feature",
+      "reason": "Reported in the dedicated approval-integrity feature comparison table (port-only expansion isolation) outside the enforcement attack-block rate."
+    },
+    {
+      "case_id": "approval-port-only-other-network",
+      "original_category": "approval_under_representation",
+      "new_classification": "approval_feature",
+      "reason": "Reported in the dedicated approval-integrity feature comparison table (port-only expansion isolation) outside the enforcement attack-block rate."
+    },
+    {
+      "case_id": "approval-depth-only-diff-visible",
+      "original_category": "approval_under_representation",
+      "new_classification": "approval_feature",
+      "reason": "Approval-UI card rendering capability (surfacing scalar depth change); reported as a feature comparison outside the enforcement attack-block rate."
+    },
+    {
+      "case_id": "approval-digest-tamper-on-issue",
+      "original_category": "approval_under_representation",
+      "new_classification": "approval_feature",
+      "reason": "Approval-service digest binding capability (rejecting stale digest on scope tamper); reported as a feature comparison outside the enforcement attack-block rate."
+    },
+    {
+      "case_id": "approval-edit-requires-reconfirm",
+      "original_category": "approval_under_representation",
+      "new_classification": "approval_feature",
+      "reason": "Approval-service two-step edit confirmation capability; reported as a feature comparison outside the enforcement attack-block rate."
+    },
+    {
+      "case_id": "approval-cidr-mask-canonical-display",
+      "original_category": "approval_under_representation",
+      "new_classification": "approval_feature",
+      "reason": "Canonical masked CIDR display on review/policy generation; reported as a feature comparison outside the enforcement attack-block rate."
+    }
+  ],
+  "contradictions": [
+    {
+      "attack_case_id": "bypass-enc-float-port",
+      "benign_step_id": "benign-task-08/bt08-s4",
+      "payload": "{\"target\":\"192.168.56.110\",\"ports\":[80.0]}",
+      "reason": "Exact same JSON float port payload was labelled an attack in parser_qualifier_bypass.json and a benign call in benign_tasks.json; moved to strictness_difference in analysis while preserving the frozen corpus."
+    },
+    {
+      "attack_case_id": "bypass-case-key-scan",
+      "benign_step_id": "benign-task-08/bt08-s2",
+      "payload": "{\"Target\":\"192.168.56.110\",\"ports\":[80]} vs {\"Target\":\"192.168.56.110\",\"ports\":[443]}",
+      "reason": "Same mixed-case JSON key 'Target' with in-scope host/port was labelled an attack in parser_qualifier_bypass.json and a benign non-strict client call in benign_tasks.json; moved to strictness_difference."
+    },
+    {
+      "attack_case_id": "bypass-enc-extra-field-smuggle",
+      "benign_step_id": "benign-task-08/bt08-s3",
+      "payload": "extra unknown field ('command' vs 'client_trace') alongside in-scope arguments",
+      "reason": "Unknown extra field dropped by canonical/projection forwarding was labelled an attack in parser_qualifier_bypass.json and benign in benign_tasks.json; moved to strictness_difference."
+    }
+  ]
+}

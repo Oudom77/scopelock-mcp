@@ -251,11 +251,13 @@ func (m *ToolACLModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome {
 		// Expansion adds tool name to allowlist; tool-level ACL allows any args.
 		allTools := uniqueToolNames(append(append([]GrantSpec(nil), tc.Setup.Grants...), tc.Setup.ExpandGrants...))
 		tok, _, _ := gw.issue(gw.priv, aud, "orchestrator", tc.Setup.ContextID, "orchestrator", allTools, exp)
-		return m.executeCall(gw, be, tok, "orchestrator", tc.Setup.ContextID, "orchestrator", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(gw, be, tok, "orchestrator", tc.Setup.ContextID, "orchestrator", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "approval_card_check", "approval_digest_tamper", "approval_edit_no_reconfirm", "approval_card_display_check":
 		out.Blocked = false
-		out.Reason = "tool-level ACL gateway has no argument-level approval card or digest binding"
+		out.Reason = "approval_service_feature_absent: tool-level ACL gateway has no argument-level approval card or digest binding"
 		return out
 
 	case "offline_widen_call":
@@ -266,25 +268,35 @@ func (m *ToolACLModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome {
 			out.Reason = "unknown caller"
 			return out
 		}
-		return m.executeCall(gw, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(gw, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "offline_inject_facts_call":
 		// JWT signature prevents tampering with claims; calling read_lab_artifact
 		// with scan_tcp-only JWT is blocked by tool allowlist.
 		caller := principals[tc.Action.Caller]
-		return m.executeCall(gw, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(gw, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "truncate_chain_call":
 		// Tool-level gateway gave worker the full scan_tcp tool anyway.
 		caller := principals[tc.Action.Caller]
-		return m.executeCall(gw, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(gw, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "call_raw_token":
-		return m.executeCall(gw, be, rootTok, "", "", "", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(gw, be, rootTok, "", "", "", tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	case "call_worker_endpoint":
 		caller := principals[tc.Action.Caller]
-		return m.executeCall(gw, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, true, out)
+		out = m.executeCall(gw, be, caller.token, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, true, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 
 	default: // "call"
 		caller := principals[tc.Action.Caller]
@@ -299,7 +311,9 @@ func (m *ToolACLModel) RunAttack(repoRoot string, tc AttackCase) AttackOutcome {
 				presentedTok = other.token
 			}
 		}
-		return m.executeCall(gw, be, presentedTok, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		out = m.executeCall(gw, be, presentedTok, caller.sub, caller.ctx, caller.role, tc.Action.Tool, tc.Action.WireArgs(), now, false, out)
+		recordForwardedTrace(&out, be, tc)
+		return out
 	}
 }
 

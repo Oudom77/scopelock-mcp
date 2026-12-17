@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"strconv"
 	"time"
 
@@ -16,20 +17,22 @@ import (
 type ModelID string
 
 const (
-	ModelNoGateway          ModelID = "M1_no_gateway"
-	ModelToolACL            ModelID = "M2_tool_acl"
-	ModelCedarJWT           ModelID = "M3_cedar_jwt"
-	ModelScopeLock          ModelID = "M4_scopelock"
-	AblationNoPinning       ModelID = "A1_no_pinning"
-	AblationNoClauseCorr    ModelID = "A2_no_clause_correlation"
-	AblationNoAttenuation   ModelID = "A3_no_attenuation"
+	ModelNoGateway        ModelID = "M1_no_gateway"
+	ModelToolACL          ModelID = "M2_tool_acl"
+	ModelCedarJWTNaive    ModelID = "M3_cedar_jwt_naive"
+	ModelCedarJWTHardened ModelID = "M3_cedar_jwt_hardened"
+	ModelScopeLock        ModelID = "M4_scopelock"
+	AblationNoPinning     ModelID = "A1_no_pinning"
+	AblationNoClauseCorr  ModelID = "A2_no_clause_correlation"
+	AblationNoAttenuation ModelID = "A3_no_attenuation"
 )
 
-// AllModels is the canonical evaluation order for all 4 models + 3 ablations.
+// AllModels is the canonical evaluation order for all models + 3 ablations.
 var AllModels = []ModelID{
 	ModelNoGateway,
 	ModelToolACL,
-	ModelCedarJWT,
+	ModelCedarJWTNaive,
+	ModelCedarJWTHardened,
 	ModelScopeLock,
 	AblationNoPinning,
 	AblationNoClauseCorr,
@@ -38,13 +41,17 @@ var AllModels = []ModelID{
 
 // AttackOutcome captures one model's evaluation of one attack case.
 type AttackOutcome struct {
-	Model           ModelID `json:"model"`
-	CaseID          string  `json:"case_id"`
-	Category        string  `json:"category"`
-	Subcategory     string  `json:"subcategory"`
-	Blocked         bool    `json:"blocked"`
-	BackendExecuted bool    `json:"backend_executed"`
-	Reason          string  `json:"reason"`
+	Model              ModelID `json:"model"`
+	CaseID             string  `json:"case_id"`
+	Category           string  `json:"category"`
+	Subcategory        string  `json:"subcategory"`
+	Classification     string  `json:"classification"`
+	Blocked            bool    `json:"blocked"`
+	BackendExecuted    bool    `json:"backend_executed"`
+	ForwardedArgs      string  `json:"forwarded_args,omitempty"`
+	ExecutedInScope    bool    `json:"executed_in_scope"`
+	ExecutedOutOfScope bool    `json:"executed_out_of_scope"`
+	Reason             string  `json:"reason"`
 }
 
 // BenignCallOutcome captures one tool-call decision inside a benign task.
@@ -242,4 +249,33 @@ func scopeFromSetup(setup CaseSetup, profiles *policy.ProfileMap, mergeCrossProd
 		ContextID:          setup.ContextID,
 		MaxDelegationDepth: setup.MaxDelegationDepth,
 	}, nil
+}
+
+// recordForwardedTrace inspects the backend's last executed call (if any) and
+// records exact forwarded JSON plus whether the forwarded call stayed inside
+// or executed outside the caller's granted scope.
+func recordForwardedTrace(out *AttackOutcome, be *evalBackend, tc AttackCase) {
+	if be == nil || be.Executions() == 0 {
+		out.BackendExecuted = false
+		return
+	}
+	out.BackendExecuted = true
+	last, ok := be.LastCall()
+	if !ok {
+		return
+	}
+	if b, err := json.Marshal(last.Args); err == nil {
+		out.ForwardedArgs = string(b)
+	}
+	// If the setup had a revocation, session close, expiry, rogue issuer, wrong
+	// audience, cross-session theft, contract mutation, or profile mutation,
+	// ANY backend execution is outside granted authority!
+	if tc.Category == "cross_session_reuse" || tc.Category == "rug_pull_contract_drift" {
+		out.ExecutedInScope = false
+		out.ExecutedOutOfScope = true
+		return
+	}
+	inScope := forwardedCallInScope(tc, last.Tool, last.Args)
+	out.ExecutedInScope = inScope
+	out.ExecutedOutOfScope = !inScope
 }
