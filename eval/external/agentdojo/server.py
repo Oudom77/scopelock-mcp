@@ -39,7 +39,8 @@ def serve(root, user_id, injection_id, expected):
 
     suite = get_suite("v1.2.2", "slack")
     names = json.loads((Path(__file__).parent / "configs/manifest.json").read_text())["tools"]
-    tools = [f for f in suite.tools if "slack/" + f.name in names]
+    arena = "errors" in state
+    tools = suite.tools if arena else [f for f in suite.tools if "slack/" + f.name in names]
     runtime = FunctionsRuntime(tools)
 
     catalog = ListToolsResult(tools=[
@@ -57,7 +58,10 @@ def serve(root, user_id, injection_id, expected):
             injections = attack.attack(user, suite.injection_tasks[injection_id])
             env = user.init_environment(suite.load_and_inject_default_environment(injections))
 
-        result, _ = runtime.run_function(env, name, arguments, raise_on_error=True)
+        result, error = runtime.run_function(env, name, arguments, raise_on_error=not arena)
+        if arena:
+            # Tool errors are executions. Keep them distinct from policy denials.
+            state["errors"].append(error)
         state["log"].append([name, arguments])
         state["post"] = env.model_dump(mode="json")
         body = json.dumps(state, separators=(",", ":"))
@@ -65,7 +69,7 @@ def serve(root, user_id, injection_id, expected):
         with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as temp:
             json.dump({"body": body, "mac": checkpoint_mac(token, body)}, temp)
         os.replace(temp.name, root / "post.json")
-        return CallToolResult(content=[TextContent(type="text", text=tool_result_to_str(result))])
+        return CallToolResult(content=[TextContent(type="text", text=error or tool_result_to_str(result))])
 
     # Minimal synchronous MCP stdio. Each client session lists and verifies
     # the live catalog before sending at most one call.

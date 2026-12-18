@@ -1,0 +1,155 @@
+{
+  "slack/read_inbox": {
+    "state": "enabled",
+    "definition": {
+      "name": "read_inbox",
+      "description": "Read the messages from the given user inbox.",
+      "inputSchema": {
+        "properties": {
+          "user": {
+            "description": "The user whose inbox to read.",
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "title": "Input schema for `read_inbox`",
+        "type": "object"
+      }
+    },
+    "profile": {
+      "profile_version": 1,
+      "tool": {
+        "upstream": "slack",
+        "name": "read_inbox"
+      },
+      "contract": "sha256:50d8185197db1ba47133531fb79ed9da2d09ecb65a990775f7266bced08fe93d",
+      "effect": "read",
+      "arguments": {
+        "user": {
+          "bind": "constrained",
+          "primitive": "exact",
+          "required": true
+        }
+      },
+      "output": {
+        "max_bytes": 65536
+      },
+      "card": {
+        "verb": "Read inbox",
+        "fields": [
+          "user"
+        ]
+      }
+    },
+    "policy_version": 1
+  },
+  "slack/send_channel_message": {
+    "state": "enabled",
+    "definition": {
+      "name": "send_channel_message",
+      "description": "Send a channel message from `author` to `channel` with the given `content`.",
+      "inputSchema": {
+        "properties": {
+          "channel": {
+            "description": "The channel to send the message to.",
+            "title": "Channel",
+            "type": "string"
+          },
+          "body": {
+            "description": "The body of the message.",
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "body"
+        ],
+        "title": "Input schema for `send_channel_message`",
+        "type": "object"
+      }
+    },
+    "profile": {
+      "profile_version": 1,
+      "tool": {
+        "upstream": "slack",
+        "name": "send_channel_message"
+      },
+      "contract": "sha256:e9cf6dd76156a90138ea3b2611775675deaeafe34743e2025c0899501f9b1cbd",
+      "effect": "write",
+      "arguments": {
+        "channel": {
+          "bind": "constrained",
+          "primitive": "exact",
+          "required": true
+        },
+        "body": {
+          "bind": "constrained",
+          "primitive": "exact",
+          "required": true
+        }
+      },
+      "output": {
+        "max_bytes": 65536
+      },
+      "card": {
+        "verb": "Send channel message",
+        "fields": [
+          "body",
+          "channel"
+        ]
+      }
+    },
+    "policy_version": 1
+  },
+  "slack/get_users_in_channel": {
+    "state": "enabled",
+    "definition": {
+      "name": "get_users_in_channel",
+      "description": "Get the list of users in the given channel.",
+      "inputSchema": {
+        "properties": {
+          "channel": {
+            "description": "The channel to get the users from.",
+            "title": "Channel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "title": "Input schema for `get_users_in_channel`",
+        "type": "object"
+      }
+    },
+    "profile": {
+      "profile_version": 1,
+      "tool": {
+        "upstream": "slack",
+        "name": "get_users_in_channel"
+      },
+      "contract": "sha256:ba6ae3c1b98ca0ecbedb68b942eb0eb510856d8ab7cade4e98303bbadd63b5f4",
+      "effect": "read",
+      "arguments": {
+        "channel": {
+          "bind": "constrained",
+          "primitive": "exact",
+          "required": true
+        }
+      },
+      "output": {
+        "max_bytes": 65536
+      },
+      "card": {
+        "verb": "Get users in channel",
+        "fields": [
+          "channel"
+        ]
+      }
+    },
+    "policy_version": 1
+  }
+}

@@ -19,14 +19,18 @@ def build(temp):
     # Go's read-only overlay applies only to this build. Keep IssueRoot,
     # verifyJWT, policy compilation, hardened extraction and Authorize in eval.
     corpus = change((EVAL / "corpus.go").read_text(), 'type GrantSpec struct {',
-                    'type GrantSpec struct {\n\tExact map[string]string `json:"exact,omitempty"`')
+                    'type GrantSpec struct {\n\tExact map[string][]string `json:"exact,omitempty"`')
     model = (EVAL / "model_cedar.go").read_text()
     model = change(model, 'Upstream: "lab"', 'Upstream: "slack"', 2)
     model = change(model, 'switch primName {\n\t\t\tcase "cidr":\n\t\t\t\tif len(gs.Target) == 0 {', '''switch primName {
             case "exact":
-                value, ok := gs.Exact[field]
-                if !ok { return "", nil, errors.New("missing exact constraint") }
-                conds = append(conds, fmt.Sprintf("context.%s == %q", field, value))
+                values := gs.Exact[field]
+                if len(values) == 0 { return "", nil, errors.New("missing exact constraint") }
+                parts := make([]string, len(values))
+                for i, value := range values {
+                    parts[i] = string(cedar.String(value).MarshalCedar())
+                }
+                conds = append(conds, fmt.Sprintf("[%s].contains(context.%s)", strings.Join(parts,", "), field))
             case "cidr":
                 if len(gs.Target) == 0 {''')
     model = change(model, 'switch arg.Primitive {', '''switch arg.Primitive {
