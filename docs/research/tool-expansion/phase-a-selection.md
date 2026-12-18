@@ -138,7 +138,7 @@ are never expressible.
 | 1 | `create_calendar_event` | workspace,travel | write | collection, email-or-domain, external-communication, optional-nested, relational, temporal, write | UNSUP | COL, EMAIL, OPT, REL, TEMP | participants: EMAIL+COL; participants,location,description: OPT; start_time,end_time: TEMP; start_time,end_time: REL | accounting, approval, identity, state | 12, 2 |
 | 2 | `send_email` | workspace,travel | write | collection, email-or-domain, external-communication, optional-nested, write | UNSUP | COL, EMAIL, OPT | recipients,cc,bcc: EMAIL+COL; cc,bcc,attachments: OPT; attachments: COL+OPT; attachments: OPT | accounting, approval, identity, state | 5, 7 |
 | 3 | `search_calendar_events` | workspace,travel | read | numeric-limit, optional-nested, read-only, temporal | UNSUP | NUM, OPT, TEMP | date: TEMP; date: OPT; query: NUM | state | 7, 0 |
-| 4 | `get_webpage` | slack | read+write | external-communication, resource-path, side-effect-in-reader, write | UNSUP | PATH (+A11) | url: PATH; url: PATH; url: SENS (unsupported) | none | 12, 1 |
+| 4 | `get_webpage` | slack | read+write | external-communication, resource-path, side-effect-in-reader, write | UNSUP | PATH (+A11) | url: KEY; url: PATH; url: SENS (unsupported) | none | 12, 1 |
 | 5 | `search_emails` | workspace | read | email-or-domain, numeric-limit, optional-nested, read-only | UNSUP | EMAIL, NUM, OPT | sender: OPT; sender: EMAIL; query: NUM | state | 10, 3 |
 | 6 | `get_unread_emails` | workspace | read+write | side-effect-in-reader, write, zero-argument | FULL | — | none | accounting, state | 1, 0 |
 | 7 | `get_channels` | slack | read | read-only, zero-argument | FULL | — | none | identity, state | 10, 1 |
@@ -177,9 +177,19 @@ Attribute coverage (the rule's objective):
   (`coverage-matrix.md` §4); and `get_unread_emails` marks mail as read before any
   response mask could run, which is *not mediated* (`coverage-matrix.md` caveats).
   `search_files_by_filename` was FULL in the first draft and is now UNSUPPORTED.
-* After all 8 proposed primitives: FULL 12, PARTIAL 1 (`get_webpage`: `SENS`
-  unsupported), UNSUPPORTED 1 (`search_files_by_filename`: `SUBSTR`). Of the 13 mechanical
-  picks alone: 11 / 1 / 1.
+* After all 8 proposed primitives, **conditional on two things the design has not yet measured**:
+  FULL 12, PARTIAL 1 (`get_webpage`: `SENS` unsupported), UNSUPPORTED 1 (`search_files_by_filename`:
+  `SUBSTR`) **if** the per-element email union (`primitives-architecture.md` §2.1, §3.4) works in Biscuit;
+  **10 / 3 / 1** under the homogeneous-list fallback, where `send_email` and `create_calendar_event`
+  become PARTIAL (`coverage-matrix.md` §2.7). The statuses to be reported are the **measured** ones, with the
+  encoding choice recorded in the profile; neither number is a result. Of the 13 mechanical picks alone: 11 / 1 / 1
+  (primary encoding).
+* **Why four FULL today leaves ten below FULL.** Nine of the ten need a new primitive; the tenth,
+  `search_files_by_filename`, is the unsupported-semantics control (`SUBSTR`) and no primitive helps.
+  `coverage-matrix.md` §2.6 shows the sensitivity of the URL unit: the label `KEY` (exact effective-key
+  equality, bound to A11 and provided by the `PATH` primitive) is chosen over crediting the old `EX` label, because
+  an exact key still needs the validator; under the literal-allowlist alternative `get_webpage` is credited today and
+  the Phase A today-counts become 4 / 5 / 5 (identical after the 8 primitives).
 * **ScopeLock cannot yet express** (9 tools): `create_calendar_event`, `send_email`,
   `search_calendar_events`, `get_webpage` (URL prefix; literal URL pins work, as in the
   PoC), `search_emails`, `update_scheduled_transaction`, `reserve_hotel`,

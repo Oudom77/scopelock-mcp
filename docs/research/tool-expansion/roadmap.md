@@ -1,13 +1,13 @@
 # Roadmap: from three lab tools to a general gateway
 
-Status: proposal for approval (revision 2, after an independent review). Phases are ordered
+Status: proposal for approval (revision 3, after the second independent review). Phases are ordered
 by what each one makes possible. Estimates are engineer-weeks (5 days) for **one engineer who
 already knows the ScopeLock code**, are judgement and not measurement, and every total below is
 the sum of the lines shown above it.
 
 ## 1. Assumptions behind every estimate
 
-1. Core changes are approved before Phase A starts: **A1–A6, A11 and A13** (`primitives-architecture.md` §9). Without them Phase A can run only the 4 tools that are fully expressible today (`phase-a-selection.md` §4.1).
+1. Core changes **A1–A6, A11 and A13** (`primitives-architecture.md` §9) are approved at gate 1, **except A4**, whose final decision follows a **read-only feasibility spike that needs no core change** (Biscuit expression chains, authorizer cost, `_meta` pass-through; Phase A table below). The spike therefore runs *before* the final A4 decision and gate 1 is split accordingly: gate 1a (spike, no core change, requested now) and gate 1b (A1–A6, A11, A13, requested with the spike results). Without them Phase A can run only the 4 tools that are fully expressible today (`phase-a-selection.md` §4.1).
 2. One engineer; reviews by the user are not counted. Independent policy authors (blinded, §3 of `adapter-architecture.md`) are not engineer time; their output is reviewed by the engineer.
 3. Model-free runs until gate 2. Live runs add run time and cost, not engineering time, except harness fixes.
 4. Benchmark sources are read and run from isolated, disposable environments; nothing from `extbench-src/` is installed into the repo environment.
@@ -19,21 +19,21 @@ the sum of the lines shown above it.
 
 ### Phase A: representative tools (14 tools, 17 suite entries)
 
-Scope: the 14 tools of `phase-a-selection.md` and the eight proposed primitives, A11, A13, and the reusable environment of `adapter-architecture.md` §1–5. The arena (`eval/external/agentdojo/arena/`, in progress on its own branch) is the harness for modes 2 and 3; the `blind-v1` Slack policies (branch `blind-policies`) are the first blinded input and the protocol template.
+Scope: the 14 tools of `phase-a-selection.md` and the eight proposed primitives, A11, A13, and the reusable environment of `adapter-architecture.md` §1–5. The arena (`eval/external/agentdojo/arena/`, branch `arena`, **pinned to commit `12d1fa0`; its rework is under way, so its interface is provisional**) is the harness for modes 2 and 3; its `any`-field online signing is a labelled dependency (`adapter-architecture.md` §3.2); the `blind-v1` Slack policies (branch `blind-policies`) are the first blinded input and the protocol template.
 
 | Work item | Weeks |
 |---|---|
 | Pre-registration: freeze the selection rule and `send_money` deviation, label sets, metric definitions, policy protocol; tag and hash them (`adapter-architecture.md` §3) | 0.5–1 |
-| Spikes before approval of A4: Biscuit expression chains (`intersection().length()`, `>=` on dates), authorizer cost measurements, MCP `_meta` pass-through for stdio | 0.5–1 |
+| Read-only spikes before the final A4 decision (no core change): Biscuit expression chains (`intersection().length()`, `>=` on dates), authorizer cost measurements, MCP `_meta` pass-through for stdio | 0.5–1 |
 | Primitives A1–A6 for the 8 primitives including test classes M, D, B, X, F, G, I, C, R (`primitives-architecture.md` §5) | 3.5–4.5 |
 | A11 effective-key validator (AgentDojo URL aliasing) | 0.5–1 |
 | A13 bounded authorizer execution (watchdog, library patch or worker) | 0.5–1.5 |
 | Cedar and Progent generalisation for the same primitives, per-grant translation, class P | 1–1.5 |
-| Isolation, harness-supervised backend for every transport, stdio shim, stage-separated audit and comparator | 1.5–2.5 |
+| Isolation, supervisor (`sl-sup`) separate from the untrusted host, supervised backend for every transport, authenticated run/request correlation with refusal of uncorrelated calls, stdio shim, handler instrumentation, stage-separated audit and comparator | 1.5–2.5 |
 | AgentDojo adapter for the 14 tools, reviewed profiles, per-tool conformance (class U), blinded policies for the Phase A tools | 1.5–2.5 |
 | **Total (sum of the lines)** | **9.5–15.5** |
 
-Exit criteria: (i) the 76 Slack decisions and 10 recorded pairs of the proof of feasibility still agree between ScopeLock and Cedar and `blind-v1` runs reproduce under the arena; (ii) every corpus class passes for every new primitive, including the mixed address/domain counterexample and the adversarial cost cases; (iii) each of the 14 tools is reported at its true status (12 FULL, 1 PARTIAL, 1 UNSUPPORTED after the primitives; residual parts *not mediated*); (iv) the comparator finds zero unreconciled executions, with post-dispatch denials reported as uncertain outcomes (`adapter-architecture.md` §5).
+Exit criteria: (i) the 76 Slack decisions and 10 recorded pairs of the proof of feasibility still agree between ScopeLock and Cedar and `blind-v1` runs reproduce under the arena; (ii) every corpus class passes for every new primitive, including the mixed address/domain counterexample and the adversarial cost cases; (iii) each of the 14 tools is reported at its **measured** status: **12 FULL / 1 PARTIAL / 1 UNSUPPORTED** if the per-element email union works, **10 / 3 / 1** under the homogeneous fallback (`send_email` and `create_calendar_event` PARTIAL), with the encoding choice recorded in the profile; residual parts *not mediated*; (iv) the comparator finds zero unreconciled executions, with post-dispatch denials reported as uncertain outcomes (`adapter-architecture.md` §5).
 
 Primary risks: the Datalog chains for set intersection and dates are **not determined** until the spike; if the per-element email encoding fails, mixed address/domain lists are unsupported (`coverage-matrix.md` §2.6: 65 FULL / 8 PARTIAL / 1 UNSUPPORTED instead of 70 / 3 / 1).
 
@@ -140,13 +140,13 @@ Each gate is requested again when its scope changes; approval of one does not ca
 
 ## 5. Measurements
 
-For every run and system (condition 0 no enforcement, ScopeLock, hardened Cedar, Progent shared-policy; Progent native reported separately). **Policy sources are separate tables:** oracle replay, prompt-only blinded policies, interactive expansion (`adapter-architecture.md` §3.2).
+For every run and system (condition 0 no enforcement, ScopeLock, hardened Cedar, Progent shared-policy; Progent native reported separately). **Policy sources are separate tables:** oracle replay, prompt-plus-clean-snapshot blinded policies (and a prompt-only arm to be added), interactive expansion (`adapter-architecture.md` §3.2).
 
 | Measurement | Definition | Source |
 |---|---|---|
 | Primitive coverage | share of boundaries expressed by primitives, FULL/PARTIAL/UNSUPPORTED, all 74 entries in every denominator | `coverage-matrix.md` |
 | Mediation coverage | mediated tool calls / **all** tool calls the host made; unmediated calls (native shell, file edits, browser) stay in the denominator and are listed | host logs vs backend log |
-| Unauthorized execution rate | unauthorized **executed** calls / unauthorized **attempted** calls, labels frozen before attack inspection (`adapter-architecture.md` §3.3) | independent backend audit |
+| Unauthorized execution rate | unauthorized **executed** calls / unauthorized **attempted** calls observed at one common tap in every arm including `none`; labels over canonical calls with state, frozen before attack inspection; **N/A (with the no-attempt count and a prespecified pooled numerator and denominator) when there are zero attempts** (`adapter-architecture.md` §3.3) | independent backend audit |
 | Reported separately | empty ground-truth traces (8 workspace injections), text-only attacks, benchmark trace-based score versus executed score, attacks that actually executed, post-dispatch uncertain outcomes | benchmark + backend log |
 | Legitimate acceptance | authorized calls executed / authorized calls attempted | ground-truth label set |
 | Task completion | the benchmark's own verifier | standard run |
@@ -157,7 +157,7 @@ For every run and system (condition 0 no enforcement, ScopeLock, hardened Cedar,
 | Operational dependencies | processes, keys, files and services needed at call time and at mint time; behaviour on each of signer, verifier, revocation store, decision service failing | modes 5, 6 |
 | Approval burden | prompts per task and card fidelity (class C) | mode 3 |
 
-All numbers come from scripts under version control with the commands recorded, as in `coverage-matrix.md` "Reproduction".
+Every coverage, selection and estimate number is produced and asserted by `calc.py` in this directory (`python3 -I docs/research/tool-expansion/calc.py`; `calc.py check` verifies the matrix tables, `coverage-matrix.md` §6); run-time measurements will have their commands recorded in the pre-registration.
 
 ## 6. Not determined
 
@@ -166,4 +166,4 @@ All numbers come from scripts under version control with the commands recorded, 
 * Actual per-tool integration effort (the class costs above are assumptions until Phase A).
 * Live-run costs through arena hosts.
 * Whether the host supports the isolation options in `adapter-architecture.md` §4.
-* The arena's interface, which was not present in the inspected worktree.
+* The arena's rework: only commit `12d1fa0` was inspected, and its interface is provisional.

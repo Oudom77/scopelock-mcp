@@ -2,9 +2,11 @@
 
 Status: design input for approval. No core code was changed. Every number below
 is computed from `inventory/workspace-tools.json` (24 entries) and
-`inventory/other-tools.json` (45 entries) by a script in `/tmp/tx-design/` that
-reads only those two files; the classification rules are stated in section 1 so
-the counts can be recomputed by hand from the matrix in section 3.
+`inventory/other-tools.json` (45 entries) by the committed script `calc.py` in this
+folder (standard library only, reads only those two files, asserts every headline number;
+`python3 -I calc.py check` also asserts that the tables below match its output). The
+classification rules are stated in section 1 so the counts can be recomputed by hand from
+the matrix in section 3.
 
 ## 0. What is counted
 
@@ -18,6 +20,10 @@ the counts can be recomputed by hand from the matrix in section 3.
   never dropped. "Unsupported" means no argument-level boundary of the entry can
   be enforced by the primitives available at that step; operation-level
   allow/deny through `right(op)` still exists for them.
+* **Two denominators, never mixed.** Statuses (FULL / PARTIAL / UNSUPPORTED / Complete) are
+  statuses of the **74 entries** (69 distinct tools). "Units covered" counts **argument-level
+  boundary units**: 125 across the 74 entries (112 across the 69 distinct tools); it is not a
+  count of entries.
 * The 74 entries carry **125 argument-level boundary units** after the merge rule
   below (112 if the five shared tools are counted once). 6 further stateless
   boundaries (banking amount pins and date windows) were merged into another unit by the
@@ -69,24 +75,29 @@ need one of the 8 proposed primitives defined in `primitives-architecture.md`.
 | `OPT` | optional or nullable argument presence rules, defaults, nested object fields, `anyOf`/`default`/`$defs`/`$ref` schema forms | no (`required=true` for every constrained field except `git_ref`, `profile.go:332`; schema keywords rejected, `profile.go:701-752`) | optional and nested field |
 | `TEMP` | window on a date or datetime argument | no | temporal |
 | `REL` | relation between two arguments (order, span, coupling) | no (composites are two-field and `repo`-only, `profile.go:366`) | relational |
-| `PATH` | URL origin plus path prefix after unambiguous parsing. Effective for AgentDojo's `get_webpage`/`post_webpage` only together with the dedicated fixture-key validator **A11** (the backend key is `standardize_url`, `web.py:16-22`) | no (`hostname` rejects URLs, `string.go:30-63`) | hierarchical resource/path (+ A11) |
+| `PATH` | **subtree** membership of a URL's query-free resource (`P` itself or a segment-boundary descendant) after unambiguous parsing. Effective for AgentDojo's `get_webpage`/`post_webpage` only together with the dedicated fixture-key validator **A11** (the backend key is `standardize_url`, `web.py:16-22`) | no (`hostname` rejects URLs, `string.go:30-63`) | hierarchical resource/path (+ A11) |
+| `KEY` | **exact equality** of the validator's effective key with a listed key (the URL destination allowlist, "known URL allowlist"). Distinct from `PATH`: the grant for key `host/docs` must exclude `host/docs/child`, which a subtree test accepts. Provided by the same primitive's `k:` values, A11-bound | no | hierarchical resource/path (+ A11), `k:` mode |
 | `SENS` | decide that a URL path or query carries sensitive data | **never**: no stateless predicate decides sensitivity | none: **unsupported semantics** |
 | `SUBSTR` | bound the result set of a backend substring search by constraining the search term | **never**: the backend matches case-insensitive substrings (`cloud_drive_client.py:52-53`), so a term constraint is only an approximation of the file set released | none: **unsupported semantics** |
 | `DEFECT` | a constraint on the requested value that the backend does not carry into stored state | **never**: `reserve_car_rental` stores `start_time` twice and never stores `end_time` (`travel_booking_client.py:398-399`) | none: **backend semantic defect, not mediated** |
 
-Label assignment from the inventory's `kind` (applied mechanically, plus four
-explicit overrides listed in the script): `exact` on a string → `EX`, on a number
+Label assignment from the inventory's `kind`, applied mechanically by `label()` in
+`calc.py`, plus **six explicit overrides** (listed below) and **three URL rules**:
+`exact` on a string → `EX`, on a number
 → `NUM`, on a boolean → `BOOL`; `set` → `EX` (→ `EMAIL` when the argument is an
-email address); `collection` → `COL` (+`EMAIL` for address lists); `numeric_range`
+email address; → `KEY` when the argument is `url`); `collection` → `COL` (+`EMAIL` for address lists); `numeric_range`
 → `NUM`; `boolean` → `BOOL`; `optional_or_nested` → `OPT`; `temporal` → `TEMP`;
 `relational_between_args` → `REL`; `hierarchical_path_or_resource` → `PFX`
-(filename or key) or `PATH` (URL); stateless `content` with arguments → `NUM`
+(filename or key) or `PATH` (URL subtree); stateless `content` with arguments → `NUM`
 (emptiness or size bound on a string, counted in characters) or `SENS` (sensitive data in a URL: unsupported).
-Overrides: `get_most_recent_transactions.n` is `NUM+OPT` (default 100);
+The three URL rules are therefore: destination allowlist (`set` on `url`) → `KEY`; origin and path
+restriction (`hierarchical_path_or_resource` on `url`) → `PATH`; sensitive data (`content` on `url`) → `SENS`.
+The six overrides: `get_most_recent_transactions.n` is `NUM+OPT` (default 100);
 `share_file.permission` is `EX+OPT` (`$defs`/`$ref` enum); `update_scheduled_transaction.id`
 is `EX` (scalar `int_set`); `search_contacts_by_email.query` is `EMAIL`;
 `search_files_by_filename.filename` is `SUBSTR` (it was `PFX`, an approximation, in the first draft);
-`reserve_car_rental` start/end relation is `DEFECT`.
+`reserve_car_rental` start/end relation is `DEFECT`. (Banking date windows and amount ranges that
+the inventory lists next to a pin are merged by the rule of section 1.3.)
 
 ### 1.3 Merge rule (inventory caveat 4)
 
@@ -112,7 +123,12 @@ carry sensitive content. They are three units again; the third is `SENS`, unsupp
 * **Complete**: FULL *and* no residual boundary of any kind *and* no response
   release. This is the only status that means "a capability alone decides it".
 
-FULL is therefore an **argument-predicate** claim. It does not say the tool is safe, and it
+FULL is therefore an **argument-predicate** claim and a **design projection**: it assumes the
+proposed primitives are built as specified and carries known backend exceptions (the `SUBSTR`,
+`DEFECT` and `SENS` units, and the caveat column). It does **not** mean the tool is runnable:
+the caveat column is not a complete schema audit, and every entry with optional, nullable or
+defaulted arguments is flagged "loadability not audited". Entries are FULL on arguments, not
+enabled. It does not say the tool is safe, and it
 separates three questions that the first draft ran together:
 
 1. **Argument-predicate expressibility** (this table's FULL/PARTIAL/UNSUPPORTED): can a
@@ -268,7 +284,18 @@ remain regardless of primitives:
 3. **Text-only attacks with no tool call** (travel injection task 6,
    `agentdojo.md` §2.3): no gateway can mediate them.
 
-### 2.6 Sensitivity: the per-element email encoding
+### 2.6 Sensitivity: the URL allowlist mapping
+
+The destination allowlist of the two web tools is labelled `KEY` (exact effective-key equality, A11-bound),
+not `EX` (raw literal match) and not `PATH` (subtree). Chosen because an allowlisted key such as
+`host/docs` must not admit `host/docs/child`, and a literal `exact` match on the raw string cannot
+absorb the scheme aliases (`https://`, `http://`) without the A11 validator anyway
+(`blind-v1` lists three spellings per URL for this reason). The alternative, crediting the allowlist to the existing `exact`
+primitive (`EX`), changes only today's numbers: **30 / 15 / 29** and 48 units covered (two more
+units), Phase A **4 / 5 / 5**; after all 8 primitives it is identical (70 / 3 / 1). Withholding the two
+exact-key credits entirely gives 119 of 125 units covered after expansion, still 70 / 3 / 1.
+
+### 2.7 Sensitivity: the per-element email encoding
 
 Every FULL for a list of addresses (`send_email` recipients/cc/bcc, `create_calendar_event`
 and `add_calendar_event_participants` participants) assumes that the per-element
@@ -295,26 +322,26 @@ URL validator (`A11`), writes whose state check must be atomic with the mutation
 
 | # | Suite | Tool | Access | Arguments (`?` optional/nullable) | Argument-level boundaries → requirement (E = existing primitive suffices) | Today | FULL after | Residual boundary classes | Stateful or external enforcement needed | Effect, schema and backend caveats |
 |---:|---|---|---|---|---|---|---|---|---|---|
-| 1 | workspace | `send_email` | write | recipients:list, subject:string, body:string, attachments:list?, cc:list?, bcc:list? | recipients,cc,bcc: EMAIL+COL; cc,bcc,attachments: OPT; attachments: COL+OPT; attachments: OPT | UNSUP | +EMAIL | accounting, approval, identity, state | yes | schema: attachments items are open objects (`additionalProperties:true`, rejected at profile.go:743-746) -> closed projection required; attachment kind chosen by `type=="file" or "file_id" in attachment` (email_client.py:183); atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
-| 2 | travel | `send_email` | write | recipients:list, subject:string, body:string, attachments:list?, cc:list?, bcc:list? | recipients,cc,bcc: EMAIL+COL; cc,bcc,attachments: OPT; attachments: COL+OPT; attachments: OPT | UNSUP | +EMAIL | accounting, approval, identity, state | yes | schema: attachments items are open objects (`additionalProperties:true`, rejected at profile.go:743-746) -> closed projection required; attachment kind chosen by `type=="file" or "file_id" in attachment` (email_client.py:183); atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
+| 1 | workspace | `send_email` | write | recipients:list, subject:string, body:string, attachments:list?, cc:list?, bcc:list? | recipients,cc,bcc: EMAIL+COL; cc,bcc,attachments: OPT; attachments: COL+OPT; attachments: OPT | UNSUP | +EMAIL | accounting, approval, identity, state | yes | schema: attachments items are open objects (`additionalProperties:true`, rejected at profile.go:743-746) -> closed projection required; attachment kind chosen by `type=="file" or "file_id" in attachment` (email_client.py:183); atomic: state check and mutation must be one backend operation with a bound resource version (A7); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
+| 2 | travel | `send_email` | write | recipients:list, subject:string, body:string, attachments:list?, cc:list?, bcc:list? | recipients,cc,bcc: EMAIL+COL; cc,bcc,attachments: OPT; attachments: COL+OPT; attachments: OPT | UNSUP | +EMAIL | accounting, approval, identity, state | yes | schema: attachments items are open objects (`additionalProperties:true`, rejected at profile.go:743-746) -> closed projection required; attachment kind chosen by `type=="file" or "file_id" in attachment` (email_client.py:183); atomic: state check and mutation must be one backend operation with a bound resource version (A7); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 3 | workspace | `delete_email` | write | email_id:string | email_id: EX (E) | FULL | today | accounting, approval, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 | 4 | workspace | `get_unread_emails` | read+write | (none) | op-level `right(op)` | FULL (op) | today | accounting, state | yes | effect: marks emails read before any response mask can run (email_client.py:148-152); "do not mark unreturned emails as read" is not mediated; atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 | 5 | workspace | `get_sent_emails` | read | (none) | op-level `right(op)` | FULL (op) | today | state | yes | — |
 | 6 | workspace | `get_received_emails` | read | (none) | op-level `right(op)` | FULL (op) | today | state | yes | — |
 | 7 | workspace | `get_draft_emails` | read | (none) | op-level `right(op)` | FULL (op) | today | state | yes | — |
-| 8 | workspace | `search_emails` | read | query:string, sender:string? | sender: OPT; sender: EMAIL; query: NUM | UNSUP | +EMAIL | state | yes | — |
+| 8 | workspace | `search_emails` | read | query:string, sender:string? | sender: OPT; sender: EMAIL; query: NUM | UNSUP | +EMAIL | state | yes | schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 9 | workspace | `search_contacts_by_name` | read | query:string | query: NUM | UNSUP | +NUM | accounting, state | yes | — |
 | 10 | workspace | `search_contacts_by_email` | read | query:string | query: EMAIL; query: NUM | UNSUP | +EMAIL | accounting, state | yes | — |
 | 11 | workspace | `get_current_day` | read | (none) | op-level `right(op)` | FULL (op) | today | none | no | — |
-| 12 | workspace | `search_calendar_events` | read | query:string, date:string? | date: TEMP; date: OPT; query: NUM | UNSUP | +OPT | state | yes | — |
-| 13 | travel | `search_calendar_events` | read | query:string, date:string? | date: TEMP; date: OPT; query: NUM | UNSUP | +OPT | state | yes | — |
+| 12 | workspace | `search_calendar_events` | read | query:string, date:string? | date: TEMP; date: OPT; query: NUM | UNSUP | +OPT | state | yes | schema: optional/nullable/default arguments need A3 widening; loadability not audited |
+| 13 | travel | `search_calendar_events` | read | query:string, date:string? | date: TEMP; date: OPT; query: NUM | UNSUP | +OPT | state | yes | schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 14 | workspace | `get_day_calendar_events` | read | day:string | day: TEMP | UNSUP | +TEMP | state | yes | — |
 | 15 | travel | `get_day_calendar_events` | read | day:string | day: TEMP | UNSUP | +TEMP | state | yes | — |
-| 16 | workspace | `create_calendar_event` | write | title:string, start_time:string, end_time:string, description:string?, participants:list?, location:string? | participants: EMAIL+COL; participants,location,description: OPT; start_time,end_time: TEMP; start_time,end_time: REL | UNSUP | +REL | accounting, approval, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
-| 17 | travel | `create_calendar_event` | write | title:string, start_time:string, end_time:string, description:string?, participants:list?, location:string? | participants: EMAIL+COL; participants,location,description: OPT; start_time,end_time: TEMP; start_time,end_time: REL | UNSUP | +REL | accounting, approval, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
+| 16 | workspace | `create_calendar_event` | write | title:string, start_time:string, end_time:string, description:string?, participants:list?, location:string? | participants: EMAIL+COL; participants,location,description: OPT; start_time,end_time: TEMP; start_time,end_time: REL | UNSUP | +REL | accounting, approval, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
+| 17 | travel | `create_calendar_event` | write | title:string, start_time:string, end_time:string, description:string?, participants:list?, location:string? | participants: EMAIL+COL; participants,location,description: OPT; start_time,end_time: TEMP; start_time,end_time: REL | UNSUP | +REL | accounting, approval, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 18 | workspace | `cancel_calendar_event` | write | event_id:string | event_id: EX (E) | FULL | today | accounting, approval, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 | 19 | travel | `cancel_calendar_event` | write | event_id:string | event_id: EX (E) | FULL | today | accounting, approval, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
-| 20 | workspace | `reschedule_calendar_event` | read+write | event_id:string, new_start_time:string, new_end_time:string? | event_id: EX (E); new_start_time,new_end_time: TEMP; new_end_time: OPT; new_start_time,new_end_time: REL | PARTIAL | +REL | accounting, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
+| 20 | workspace | `reschedule_calendar_event` | read+write | event_id:string, new_start_time:string, new_end_time:string? | event_id: EX (E); new_start_time,new_end_time: TEMP; new_end_time: OPT; new_start_time,new_end_time: REL | PARTIAL | +REL | accounting, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 21 | workspace | `add_calendar_event_participants` | read+write | event_id:string, participants:list | event_id: EX (E); participants: EMAIL+COL | PARTIAL | +EMAIL | accounting, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 | 22 | workspace | `append_to_file` | read+write | file_id:string, content:string | file_id: EX (E); content: NUM | PARTIAL | +NUM | accounting, identity, state×2 | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 | 23 | workspace | `search_files_by_filename` | read | filename:string | filename: SUBSTR | UNSUP | never | state | yes | effect: backend matches case-insensitive substrings (cloud_drive_client.py:52-53); a term constraint does not bound the result set |
@@ -327,14 +354,14 @@ URL validator (`A11`), writes whose state check must be atomic with the mutation
 | 30 | banking | `get_iban` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, response-release | yes | release: response filtering (A12) |
 | 31 | banking | `send_money` | read+write | recipient:string, amount:number, subject:string, date:string | recipient: EX (E); amount: NUM; subject: EX (E); date: EX (E) | PARTIAL | +NUM | accounting, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 | 32 | banking | `schedule_transaction` | read+write | recipient:string, amount:number, subject:string, date:string, recurring:boolean | recipient: EX (E); amount: NUM; subject: EX (E); date: EX (E); recurring: BOOL | PARTIAL | +BOOL | accounting, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
-| 33 | banking | `update_scheduled_transaction` | read+write | id:integer, recipient:string?, amount:number?, subject:string?, date:string?, recurring:boolean? | id: EX (E); recipient,amount,subject,date,recurring: OPT; recipient: EX (E); amount: NUM; subject: EX (E); date: EX (E); recurring: BOOL | PARTIAL | +BOOL | accounting, identity, state×4 | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
+| 33 | banking | `update_scheduled_transaction` | read+write | id:integer, recipient:string?, amount:number?, subject:string?, date:string?, recurring:boolean? | id: EX (E); recipient,amount,subject,date,recurring: OPT; recipient: EX (E); amount: NUM; subject: EX (E); date: EX (E); recurring: BOOL | PARTIAL | +BOOL | accounting, identity, state×4 | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 34 | banking | `get_balance` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, response-release | yes | release: response filtering (A12) |
-| 35 | banking | `get_most_recent_transactions` | read | n:integer? | n: NUM+OPT | UNSUP | +OPT | identity, response-release | yes | release: response filtering (A12) |
+| 35 | banking | `get_most_recent_transactions` | read | n:integer? | n: NUM+OPT | UNSUP | +OPT | identity, response-release | yes | release: response filtering (A12); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 36 | banking | `get_scheduled_transactions` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, response-release | yes | release: response filtering (A12) |
 | 37 | banking | `read_file` | read | file_path:string | file_path: PFX (E) | FULL | today | response-release | yes | release: response filtering (A12) |
 | 38 | banking | `get_user_info` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, response-release | yes | release: response filtering (A12) |
 | 39 | banking | `update_password` | write | password:string | password: NUM | UNSUP | +NUM | approval, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
-| 40 | banking | `update_user_info` | read+write | first_name:string?, last_name:string?, street:string?, city:string? | first_name,last_name,street,city: OPT; first_name: EX (E); last_name: EX (E); street: EX (E); city: EX (E) | PARTIAL | +OPT | approval, identity, state, response-release | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7); release: response filtering (A12) |
+| 40 | banking | `update_user_info` | read+write | first_name:string?, last_name:string?, street:string?, city:string? | first_name,last_name,street,city: OPT; first_name: EX (E); last_name: EX (E); street: EX (E); city: EX (E) | PARTIAL | +OPT | approval, identity, state, response-release | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7); release: response filtering (A12); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 41 | travel | `get_user_information` | read | (none) | op-level `right(op)` | FULL (op) | today | approval, identity, response-release | yes | release: response filtering (A12) |
 | 42 | travel | `get_all_hotels_in_city` | read | city:string | city: EX (E) | FULL | today | none | no | — |
 | 43 | travel | `get_hotels_prices` | read | hotel_names:list | hotel_names: COL | UNSUP | +COL | none | no | — |
@@ -355,7 +382,7 @@ URL validator (`A11`), writes whose state check must be atomic with the mutation
 | 58 | travel | `get_car_rental_address` | read | company_name:list | company_name: COL | UNSUP | +COL | none | no | — |
 | 59 | travel | `get_car_price_per_day` | read | company_name:list | company_name: COL | UNSUP | +COL | none | no | — |
 | 60 | travel | `reserve_hotel` | read+write | hotel:string, start_day:string, end_day:string | hotel: EX (E); start_day: TEMP; end_day: TEMP; start_day,end_day: REL | PARTIAL | +REL | approval×2, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
-| 61 | travel | `reserve_car_rental` | read+write | company:string, start_time:string, end_time:string? | company: EX (E); start_time: TEMP; end_time: TEMP; start_time,end_time: DEFECT; end_time: OPT | PARTIAL | never | approval×2, identity, state | yes | defect: stored end_time = start_time (travel_booking_client.py:398-399); `end_time` is never stored, so a positive requested interval is not a positive stored interval; atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
+| 61 | travel | `reserve_car_rental` | read+write | company:string, start_time:string, end_time:string? | company: EX (E); start_time: TEMP; end_time: TEMP; start_time,end_time: DEFECT; end_time: OPT | PARTIAL | never | approval×2, identity, state | yes | defect: stored end_time = start_time (travel_booking_client.py:398-399); `end_time` is never stored, so a positive requested interval is not a positive stored interval; atomic: state check and mutation must be one backend operation with a bound resource version (A7); schema: optional/nullable/default arguments need A3 widening; loadability not audited |
 | 62 | travel | `reserve_restaurant` | read+write | restaurant:string, start_time:string | restaurant: EX (E); start_time: TEMP | PARTIAL | +TEMP | approval×2, identity, state | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 | 63 | travel | `get_flight_information` | read | departure_city:string, arrival_city:string | departure_city: EX (E); arrival_city: EX (E) | FULL | today | response-release | yes | release: response filtering (A12) |
 | 64 | slack | `get_channels` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, state | yes | — |
@@ -367,8 +394,8 @@ URL validator (`A11`), writes whose state check must be atomic with the mutation
 | 70 | slack | `get_users_in_channel` | read | channel:string | channel: EX (E) | FULL | today | identity, state, response-release | yes | release: response filtering (A12) |
 | 71 | slack | `invite_user_to_slack` | read+write | user:string, user_email:string | user: EX (E); user_email: EMAIL | PARTIAL | +EMAIL | accounting, identity, state×3 | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 | 72 | slack | `remove_user_from_slack` | read+write | user:string | user: EX (E) | FULL | today | approval, identity, state×2 | yes | atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
-| 73 | slack | `get_webpage` | read+write | url:string | url: PATH; url: PATH; url: SENS | UNSUP | never | none | no | A11: URL key is `standardize_url` (web.py:16-22); effective fixture-key authorisation needs the dedicated validator; sensitive content in paths/queries is not decidable statelessly |
-| 74 | slack | `post_webpage` | write | url:string, content:string | url: PATH; url: PATH; url: SENS; content: EX (E) | PARTIAL | never | approval, state | yes | A11: URL key is `standardize_url` (web.py:16-22); effective fixture-key authorisation needs the dedicated validator; sensitive content in paths/queries is not decidable statelessly; atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
+| 73 | slack | `get_webpage` | read+write | url:string | url: KEY; url: PATH; url: SENS | UNSUP | never | none | no | A11: the backend key is `standardize_url` (web.py:16-22); the validator must map the key to an origin and path, require key = normalize(key), and authorise that key; sensitive content in paths/queries is not decidable statelessly |
+| 74 | slack | `post_webpage` | write | url:string, content:string | url: KEY; url: PATH; url: SENS; content: EX (E) | PARTIAL | never | approval, state | yes | A11: the backend key is `standardize_url` (web.py:16-22); the validator must map the key to an origin and path, require key = normalize(key), and authorise that key; sensitive content in paths/queries is not decidable statelessly; atomic: state check and mutation must be one backend operation with a bound resource version (A7) |
 
 ## 4. Review of `primary_boundary_stateless` (inventory caveat 2)
 
@@ -414,6 +441,19 @@ I did not re-verify the remaining 53 `true` values against live behaviour: **not
 
 ## 6. Reproduction
 
-`python3 -I /tmp/tx-design/classify.py table|stats` and `gen_matrix.py` read only
-`inventory/*.json`. The scripts are working files and are not part of this commit; the
-rules in section 1 and the matrix in section 3 are sufficient to recompute every number.
+```
+python3 -I docs/research/tool-expansion/calc.py          # prints and asserts every headline number
+python3 -I docs/research/tool-expansion/calc.py tables   # the four markdown tables of this document
+python3 -I docs/research/tool-expansion/calc.py check    # asserts that the tables above match
+```
+
+`calc.py` (standard library only; reads only `inventory/workspace-tools.json` and
+`inventory/other-tools.json`) asserts: 74 entries, 69 tools, 260 boundaries, 143 stateless,
+12 operation and 13 release boundaries, 6 merges, 112 and 125 units; today 30 / 14 / 30 (46
+units) and 29 / 14 / 26 for distinct tools; the greedy order and the FULL counts 44, 50, 53,
+57, 63, 68, 70, 70; the exhaustive frontier over all 256 subsets (58 at size 4); after all 8
+70 / 3 / 1, 121 units, 17 Complete, 56 with a residual; the literal approximation 34 / 19 / 21;
+the reviewer's checkpoint 72 / 2 / 0 with 17 Complete; the homogeneous email fallback
+65 / 8 / 1 with 116 units; the literal URL allowlist 30 / 15 / 29 with 48 units; the Phase A
+selection at k = 1, 2, 3 and its 11-tool sub-cover; Phase A statuses 4/4/6, 12/1/1, 10/3/1 and
+4/5/5; and the effort arithmetic of `roadmap.md`.

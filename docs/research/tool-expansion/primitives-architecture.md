@@ -4,7 +4,7 @@ Status: **design for approval. No core code was changed.** Items marked **[A]** 
 core architecture and need your approval before implementation (collected in §9).
 Anything I could not verify is marked "not determined" or "to be prototyped".
 
-**Revision 2** answers an independent review (16 findings). Where a design could not be made
+**Revision 3** answers the second review (findings 2, 3, 4, 6, 7, 9, 10, 12, 15 and 17-20). **Revision 2** answered an independent review (16 findings). Where a design could not be made
 sound it is now classified *unsupported* or *not mediated* instead of being patched over:
 mixed address/domain lists without the per-element encoding, physical file containment
 without a backend-enforced resolver, state checks that are not atomic with the mutation,
@@ -77,7 +77,17 @@ a:bob@two.com}`. Element-wise, every child value is covered by a parent value, s
 `SubsetOf` says yes. If the fallback only admits homogeneous lists (all by address *or* all
 by domain), the parent rejects `[alice@one.com, bob@two.com]` and the child accepts it:
 authority was added and the approval diff would hide it. This case is a mandatory member of
-test classes M, D and C.
+test classes M, D and C, **with a conditional expectation**:
+
+| Encoding in force | Is the child covered by the parent? | What the card must show |
+|---|---|---|
+| true per-element union (§3.4, if the prototype works) | **yes**: `bob@two.com` is covered by `d:two.com`, so the child admits nothing the parent does not | nothing added |
+| homogeneous-alternatives fallback | **no**: the child's address alternative `{alice, bob@two.com}` is covered by neither parent alternative | the child as added authority |
+
+The same distinction applies to **exact-sequence** children: the request `q:["alice@one.com","bob@two.com"]`
+is covered by the parent under the per-element union, and is *not* covered under the fallback (a mixed sequence is
+admitted by neither homogeneous alternative). `SubsetOf` and `Describe` select the rule from the profile's recorded
+encoding choice, and a profile that records no choice cannot be loaded for a list of addresses.
 
 **Bound instances at every site.** A parameterised primitive (§2.4) may only be compared,
 described, narrowed or compiled through an instance bound to the profile whose digest the
@@ -107,34 +117,68 @@ re-serialisation step that can change the text of a forwarded value (see the exp
 behaviour recorded in §1) is either proven inert for the primitive's accepted range or
 rejected at profile review.
 
-### 2.3 Constraint value grammar **[A]**
+### 2.3 Constraint value grammar and wire types **[A]**
 
 Because `normalizeGrant` canonicalises, sorts and de-duplicates values individually
 (`scopev2.go:277-288`), structured constraints (a range, a size bound, a presence rule)
-are encoded as **tagged strings** `<tag>:<body>`. Tags: `r` numeric range, `w` time window,
-`n` size interval, `e` exact element, `a` address, `d` domain, `u` URL subtree, `q` exact
-ordered sequence, `p` presence, `b` boolean, `z` reserved padding. Order is irrelevant by
-construction. No change to the `Constraint` struct or the scope JSON schema. Existing
-primitives keep untagged values, so existing grants and golden files are unaffected.
+are encoded as **tagged strings** `<tag>:<body>`. Order is irrelevant by construction. No
+change to the `Constraint` struct or the scope JSON schema. Existing primitives keep untagged
+values, so existing grants and golden files are unaffected.
 
-**Disjointness and escaping rules** (answering the collision finding):
+**One typed wire grammar.** Every tag has a closed body grammar and exactly one term type in
+Biscuit sets and facts. All string-like new terms are `bytes` (a narrowing child may introduce a
+value absent from the parent's symbol table, the reason `hostname` already uses bytes,
+`string.go:304-311`); numbers are `integer`; windows are `date`.
 
-1. A field has exactly one primitive. Every value of a field bound to a new primitive
-   carries a tag; untagged values exist only for the 9 existing primitives, so a tagged and
-   an untagged value can never share a field and an `exact` string such as `p:absent`
-   cannot be mistaken for a presence rule: `exact` fields are untagged and never parsed.
-2. Bodies are closed grammars. `e:` takes the whole remainder after the first colon as one
-   opaque element and is never split. `q:` takes a canonical JSON array text (strictjson
-   encoding), whose escaping is defined by JSON. Every other tag's body is a fixed number of
-   components joined by `|`; each component is drawn from an alphabet that excludes `|`
-   (digits, sign, `.`, date and time characters; canonical origins; percent-encoded path
-   components, where `|` is encoded; domains; addresses). A body that does not re-serialise
-   to itself after parsing is rejected (class X).
-3. Fact-side values use the same tagged strings (`a:<addr>`, `d:<dom>`, `e:<value>`, `z:`),
-   so a set that mixes kinds, such as the email union set (§3.4), cannot confuse an address
-   with an exact string or with padding. `z:` has an empty body and is only ever emitted by
-   the gateway for padding positions; no canonical value produces it.
+| Tag | Meaning | Body | Term in sets and facts |
+|---|---|---|---|
+| `r` | numeric range | `<lo>\|<hi>`, canonical scaled integers, either side may be empty | integer bounds in the compiled check |
+| `w` | time window | `<lo>\|<hi>`, instants in the declared layout | `date` / integer seconds |
+| `n` | size interval | `<lo>\|<hi>`, non-negative decimal integers | integer bounds |
+| `e` | exact element | the whole remainder after the first colon, **opaque, never split** | `bytes` `e:<value>` |
+| `a` | address | canonical address, one component | `bytes` `a:<address>` |
+| `d` | domain | canonical domain, one component | `bytes` `d:<domain>` |
+| `u` | URL subtree | `<host>\|<path>`, path empty for the root | `bytes` `<host>` or `<host>/<seg>/…` |
+| `k` | exact effective key | `<host>\|<path>` | `bytes` `<host>[/<path>]` |
+| `j` | joint key (§3.8) | `<principal>\|<perm>` with principal `<address>`, `@<domain>` or `*`; split at the **last** `\|` | `bytes` `j:<principal>\|<perm>` |
+| `q` | exact ordered sequence | canonical JSON array text, **opaque**, ≤ 2,048 bytes | `bytes` (digest-free, the text itself) |
+| `p` | presence | `absent`, `present` or `any` | none (own predicate `arg_pres`) |
+| `b` | boolean | `true` or `false` | `string` |
+| `v` | wrapper for a legacy untagged value under an optional layer | the legacy value, opaque | as the legacy primitive |
+| `z` | padding position (gateway-emitted only) | empty | `bytes` `z:` |
+
+**Disjointness and escaping rules.**
+
+1. A field has exactly one primitive. Every value of a field bound to a new primitive carries a tag;
+   untagged values exist only for the 9 existing primitives, so a tagged and an untagged value never
+   share a field. A literal `p:any` in an `exact` field is just an `exact` string. **When an optional
+   layer wraps a legacy primitive**, the presence rules (`p:…`) and the inner values must be
+   distinguishable, so inner values are wrapped: the legacy literal `p:any` becomes `v:p:any`, and
+   `p:any` alone is the presence rule. The same wrapper is used for every legacy value under `opt`.
+2. Split rules: only `r`, `w`, `n`, `u`, `k`, `j` have multi-component bodies; each is split a fixed number of
+   times (`j` at the last `|`). Components exclude `|` by construction: numbers and times have no `|`;
+   hosts, domains and percent-encoded path segments cannot contain it (a `|` in a path is `%7C`); **the
+   canonical address grammar (§3.1) rejects `|` in the local part**, so the one place the earlier draft allowed a
+   conflict is closed (legal but rare RFC 5322 local parts containing `|` are rejected; documented loss).
+   `e`, `q`, `v` bodies are opaque and never split.
+3. Fact-side values use the same tagged strings, so a set that mixes kinds (the email union set) cannot confuse
+   an address with an exact string or with padding. `z:` is only emitted for padding positions.
 4. **Absence is never a member of a value set.** It has its own predicate (§2.5, §2.6).
+5. Parse then re-serialise must reproduce the input; anything else is rejected.
+
+**Round-trip fixtures** (class X; each must parse and re-serialise to itself, and be rejected where marked):
+
+| Input | Result |
+|---|---|
+| `e:p:any` (list element) | element `p:any`, **not** a presence rule |
+| legacy optional `exact` value `p:any` | stored as `v:p:any` |
+| `e:a\|b` | element `a\|b` (not split) |
+| `a:a+b@x.com`, `d:xn--bcher-kva.example` | accepted |
+| address with `\|` in the local part | **rejected** at canonicalisation |
+| `u:www.x.com\|/docs`, `k:www.x.com\|/docs`, root `u:www.x.com\|` | accepted; `u:www.x.com\|/docs/` rejected (empty segment) |
+| `j:@corp.com\|rw`, `j:*\|r`, `j:alice@one.com\|rw` | accepted; `j:alice@one.com\|rw\|x` rejected |
+| `q:["a","b\|c"]` | accepted verbatim |
+| `r:\|100`, `r:-5\|5`, `w:2024-05-15\|2024-05-22` | accepted; `r:5\|-5` rejected (lo > hi) |
 
 ### 2.4 Parameterised primitives **[A]**
 
@@ -150,10 +194,12 @@ description, narrowing and compilation goes through a digest-matched bound insta
 
 **Unknown primitives.** A primitive name that the running binary does not implement is
 rejected consistently: token verification fails, `SubsetOf` returns false, `normalizeGrant`
-fails, and the approval card **refuses to render in every mode** (today `Describe` returns
-"not describable", which leads to *full mode*, `card.go:56-73, 125-145`; for an unknown
-primitive full mode would display values the console cannot interpret, so approval must be
-impossible, not degraded).
+fails, and the approval card is invalid in every mode. The card already does this before it
+considers full mode: `internal/approval/card.go:112-120` returns `Card{Mode: "invalid"}` when any
+constraint's primitive is unknown, and only then handles `forceFull`. This revision keeps that
+behaviour and requires it to be preserved when `Describe` is rewritten (class C), so a
+non-lossless description for a *known* primitive degrades to full mode while an *unknown* primitive
+never does.
 
 **Compatibility obligations (regression tests, §5 class R).** Signed-block reconstruction
 still requires byte equality with the signed protobuf (`auth/context.go:108-162`), so for
@@ -162,66 +208,95 @@ today's; tokens of the retired scope version stay rejected; a chain whose parent
 compiled by an older binary and whose child block by a newer one must still verify; a changed
 parameter changes the profile digest and therefore the grant's coverage.
 
-### 2.5 Absent, null, empty and default: one truth table
+### 2.5 Absent, null, empty, falsy and default: precedence and truth table
 
-Absent, `null`, empty and defaulted are four different things, and an optional argument
-needs **disjoint typed representations** for "absent" and "present", not a sentinel inside
-a value set. The profile declares per argument: `presence ∈ {required, optional, forbidden}`,
-`null ∈ {reject, as_absent, as_empty}`, an optional `default`, and `falsy ∈ {reject,
-as_absent}` for upstreams that ignore falsy values (`update_scheduled_transaction` skips
-`recipient`, `amount`, ... when they are falsy). The extractor produces one canonical state.
+Absent, `null`, empty, falsy and defaulted are different things, and an optional argument needs
+**disjoint typed representations** for "absent" and "present", not a sentinel inside a value set.
+Per argument the reviewed profile declares:
 
-| As sent | Profile declares | Canonical call (what is authorised and forwarded) | `arg_pres` | Value facts |
+* `presence ∈ {required, optional, forbidden}`;
+* `null ∈ {reject, as_absent, as_empty}` (default `reject`);
+* `empty ∈ {preserve, reject, as_absent}` for `""`, `[]`, `{}` (default `preserve`);
+* `falsy ∈ {preserve, reject, as_absent}` for `0` and `false` only (default `preserve`: a valid `false` or `0` is an
+  ordinary present value); `as_absent` requires a recorded evidence note that the upstream treats the value as omitted
+  (`update_scheduled_transaction` skips falsy `recipient`, `amount`, … in its Python code);
+* an optional `default`.
+
+**Evaluation order** (one function, used by the Go extractor, approval replay, the card parser, the Datalog compiler and the
+Cedar generator):
+
+1. **Forbidden first.** `presence = forbidden` and the key is present (any value, `null` included) → reject.
+2. **Alias mapping** on the value as sent, at most one rule per value, tested in the order `null`, then `empty`, then `falsy`
+   (a `""` is empty, never falsy; `falsy` applies to numbers and booleans). `reject` rejects; `as_absent` removes the key
+   (the argument becomes *omitted*); `as_empty` replaces `null` by the empty collection or string.
+3. **Required and default.** Omitted (including by step 2) and `required` → reject; omitted and a default `d` → the key is set to
+   `d` **explicitly**; otherwise it stays omitted.
+4. **Typed validation** of the resulting value by the inner primitive.
+5. **Presence state** is computed from the *result*: omitted → `"absent"`, anything else → `"present"`; value facts come from the result.
+
+Worked case that the previous draft got wrong: default `100`, `null: as_absent`, grant `p:any` with inner `n ≤ 50`. A call with
+`n: null` is mapped to omitted (step 2), then defaulted to `100` (step 3), is `"present"` with value `100`, and the inner check rejects it. It
+can never take the absence branch, so the backend never applies the default behind the grant.
+
+| As sent | Profile | Canonical call | `arg_pres` | Value facts |
 |---|---|---|---|---|
-| key omitted | `required` | **rejected** | | |
-| key omitted | `optional`, no default | key stays omitted | `"absent"` | none |
-| key omitted | `optional`, default `d` | key set to `d` **explicitly** | `"present"` | facts of `d` |
-| `null` | `null: reject` (default) | **rejected** | | |
-| `null` | `null: as_absent` (upstream treats it as omitted) | key removed | `"absent"` | none |
-| `null` | `null: as_empty` (`cc: null` ≡ `[]`) | `[]` | `"present"` | `arg_len = 0` |
-| `[]` or `""` | | itself | `"present"` | `arg_len = 0`, no `arg_strs` |
-| falsy (`0`, `false`, `""`) | `falsy: reject` (default) | **rejected** | | |
-| falsy | `falsy: as_absent` | key removed | `"absent"` | none |
+| key omitted | `required` | **rejected** (3) | | |
+| key omitted | `optional`, no default | stays omitted | `"absent"` | none |
+| key omitted | `optional`, default `d` | key = `d` explicit | `"present"` | facts of `d` |
+| `null` | `null: reject` | **rejected** (2) | | |
+| `null` | `as_absent`, no default | key removed | `"absent"` | none |
+| `null` | `as_absent`, default `d` | key removed, then `d` | `"present"` | facts of `d` |
+| `null` | `as_empty` | `[]` or `""` | `"present"` | `arg_len = 0` / chars 0 |
+| `""`, `[]`, `{}` | `empty: preserve` | itself | `"present"` | `arg_len = 0`, no `arg_strs` |
+| `""`, `[]`, `{}` | `empty: reject` | **rejected** | | |
+| `""`, `[]`, `{}` | `empty: as_absent` | key removed (then default, if any) | `"absent"` / `"present"` | as above |
+| `0`, `false` | `falsy: preserve` | itself | `"present"` | facts of the value |
+| `0`, `false` | `falsy: reject` | **rejected** | | |
+| `0`, `false` | `falsy: as_absent` | key removed (then default, if any) | `"absent"` / `"present"` | as above |
+| any value | `forbidden` | **rejected** (1) | | |
 | any other value | | canonical value | `"present"` | facts of the value |
-| any value | `forbidden` | **rejected** | | |
 
-Constraint values: `p:absent` is satisfied iff `arg_pres = "absent"`; `p:present` iff the
-state is `"present"` **and** the inner constraint accepts the value; `p:any` iff either.
-**Defaults are materialised before authorisation and forwarded explicitly**, so the
-authorised call is the executed call; the default value is checked against the inner
-constraint like any other value (a grant bounding `n ≤ 50` therefore refuses the omitted
-`n`, whose canonical value is 100). Because a defaulted or required field is never
-`"absent"`, a grant containing `p:absent` for it is rejected at compile time rather than
-silently unsatisfiable. The presence fact is a separate predicate (`arg_pres`), never a
-member of an inner set, so no `exact` string, tag or padding value can collide with it, and
-an absent collection has no length (it emits no `arg_len`): absent ≠ empty.
+Constraint values: `p:absent` is satisfied iff `arg_pres = "absent"`; `p:present` iff `"present"` **and** the inner constraint accepts;
+`p:any` iff either. **Incompatible profiles are rejected at load or compile time:** `default` on a field that is not `optional`;
+`p:absent` in a grant for a field with a default or `required` (unsatisfiable); an alias to absent on a `required` field with no default (always
+rejected); `null: as_empty` on a non-collection, non-string field; `falsy: as_absent` with no evidence note. The presence fact is a separate
+predicate (`arg_pres`), never a member of an inner set, and an absent collection emits no `arg_len`: absent ≠ empty.
 
-Compile rule: an optional field that may be absent compiles to an **explicit absence
-branch** (`arg_pres(F,"absent")`) alternative to the presence branch
-(`arg_pres(F,"present")` plus the inner check). The same truth table is implemented by the
-Go extractor, the Datalog compiler, the Cedar encoding (`context has x`) and the card text;
-class D and P test all rows.
+Compile rule: an optional field that may be absent compiles to an **explicit absence branch** (`arg_pres(F,"absent")`) alternative to the
+presence branch (`arg_pres(F,"present")` plus the inner check). **Test (class D, P, C, U):** the full grid
+`null × empty × falsy × default{none,d} × presence × input{omitted, null, "", [], {}, 0, false, value}`, each across the four paths
+(extraction, approval replay, card parse-back, forwarding) and both engines (Biscuit and Cedar).
 
 ### 2.6 Predicate vocabulary (fixed, gateway-asserted only)
 
-| Predicate | Terms | Emitted by | Facts per call | Matching facts per atom (cost, §2.8) |
-|---|---|---|---|---|
-| `arg_exact`, `arg_id`, `arg_ints`, `arg_under`, `arg_net`, `arg_ref` | existing (`string.go:312-329`, `id_set.go:93-101`, `int_set.go`, `path_prefix.go:156-173`) | existing | existing | 1, except `arg_under`: ≤ 33 |
-| `arg_pres(field, string)` | `"absent"` or `"present"` | optional layer | exactly 1 per optional field | 1 |
-| `arg_email(field, bytes)` | `a:<canonical address>` | set/email (scalar) | 1 | 1 |
-| `arg_email_dom(field, bytes)` | `d:<domain>` | set/email (scalar) | 1 | 1 |
-| `arg_strs(field, set)` | distinct tagged elements | collection | 1 if the list is non-empty, else 0 | 1 |
-| `arg_len(field, int)` | element count | collection | 1 if present | 1 |
-| `arg_seq(field, string)` | canonical JSON array of the sequence | collection (`q:` constraints) | 1 | 1 |
-| `arg_item(field, int, set)` | position `i` (a constant in the check), `{a:addr, d:domain}` for a real element, `{z:}` for padding | collection (email) | `N_max` | 1 (the position is a constant) |
-| `arg_num(field, int)` | scaled integer | numeric, derived length/count | 1 | 1 |
-| `arg_bool(field, string)` | `"true"`/`"false"` | boolean | 1 | 1 |
-| `arg_url(field, bytes origin, set ancestors)` | origin; the set of the path and all its ancestor paths | path (url mode) | 1 | **1** (set-valued, replaces one fact per ancestor) |
-| `arg_time(field, date)`, `arg_time_end(field, date)` | canonical instant (seconds resolution) | temporal | 1–2 | 1 |
+The last column is the **maximum number of ambient facts of that predicate one call can emit**, which is the `m_k` of §2.8. For existing
+primitives it is read from the code, not assumed: each primitive's `MaxFacts()`.
 
-Email values are `bytes`, not `string`, for the reason `hostname` already uses bytes: a
-narrowing child may introduce a value (`a:x@corp.com` under parent `d:corp.com`) absent
-from the parent's symbol table (`string.go:304-311`).
+| Predicate | Terms | Emitted by | Max facts per call (`m`) |
+|---|---|---|---|
+| `arg_exact`, `arg_id`, `arg_ints`, `arg_ref` | existing (`string.go:312-329`, `id_set.go:93-101`, `int_set.go`) | existing | 1 each (`MaxFacts()`: id_set 1, int_set 1, git_ref 1) |
+| `arg_host` (hostname) | `bytes`: the host and each `*.suffix` | existing | **32** (`string.go:21-25, 116-135`) |
+| `arg_under` | path and every ancestor | existing `path_prefix` | **33** (`maxPathSegments + 1`, `path_prefix.go:32`) |
+| `arg_net` | every masked prefix of the address | existing `cidr` | **129** (IPv6; 33 for IPv4) (`cidr.go:33, 175-197`) |
+| `arg_repo` | existing | existing | 2 (`repo.go:26`) |
+| `arg_pres(field, string)` | `"absent"` or `"present"` | optional layer | 1 per optional field |
+| `arg_email(field, bytes)` | `a:<canonical address>` | set/email (scalar) | 1 |
+| `arg_email_dom(field, bytes)` | `d:<domain>` | set/email (scalar) | 1 |
+| `arg_strs(field, set)` | distinct tagged elements | collection | 1 (0 for an empty list) |
+| `arg_len(field, int)` | element count | collection | 1 |
+| `arg_seq(field, bytes)` | the canonical JSON array of the sequence | collection (`q:` constraints) | 1 |
+| `arg_item(field, int, set)` | position `i` (a constant in the check), `{a:addr, d:domain}` for a real element, `{z:}` for padding | collection (email) | `N_max` facts, but each atom matches **1** (the position is a constant) |
+| `arg_num(field, int)` | scaled integer | numeric, derived length/count | 1 |
+| `arg_bool(field, string)` | `"true"`/`"false"` | boolean | 1 |
+| `arg_url(field, set)` | the set of the path and all its ancestor paths, each `<host>[/<seg>…]` | path (url, subtree) | 1 |
+| `arg_key(field, bytes)` | the validator's effective key `<host>[/<path>]` | path (url, exact key) | 1 |
+| `arg_joint(field, set)` | the derived joint keys of the call (§3.8) | relational (joint) | 1 |
+| `arg_time(field, date)`, `arg_time_end(field, date)` | canonical instant (seconds resolution) | temporal | 1–2 |
+
+**Facts budget.** A list field emits `arg_strs`, `arg_len` **and** `arg_seq` (3 facts, plus `N_max` position facts for an email list), because
+one call may be checked against grants of either form; all of them are charged against the 200-fact ambient budget whether or not a given grant
+uses them. The new predicates are set-valued on purpose; the existing ones keep per-ancestor and per-prefix facts because changing them would
+change the bytes of already issued tokens (§2.4, class R).
 
 ### 2.7 Classification of boundaries (what a primitive can and cannot be)
 
@@ -242,39 +317,38 @@ run). §7 states what is required instead and which boundaries are therefore *no
 
 ### 2.8 Evaluation cost bound **[A]**
 
-Fact and alternative counts do not bound the work of a check. The pinned library tries every
-combination of facts that match a check's predicates and only then evaluates the
-expressions (§1). For a check with predicate atoms `k = 1..m` that can match `m_k` facts
-each, the work is about `F · Π m_k` (F = facts scanned), per alternative and per block. Five
-independent `path_prefix` fields with 33 ancestors each fit the 200-fact ambient budget but
-give `33^5 = 39,135,393` combinations for one alternative. The 100 ms deadline does not save
-this: it is checked between rule applications, not inside `QueryRule` (§1).
+Fact and alternative counts do not bound the work of a check. The pinned library tries every combination of facts that match a check's
+predicates and only then evaluates the expressions (§1). For a check with predicate atoms `k = 1..K` that can match `m_k` facts each, the work is about
+`F · Π m_k` (F = facts scanned) per alternative and per block. **Maxima come from the actual predicates (§2.6), not from a single
+assumed value:** a hostname field contributes 32, a `path_prefix` field 33, an IPv6 `cidr` field 129, and the new set-valued predicates 1.
 
-Rules (all enforced **before any evaluation**, at profile load, grant compile and delegation
-pre-flight, and again at token verification, so a malicious or buggy issuer cannot create an
-expensive token):
+Worked counterexamples:
 
-1. Every new predicate is designed so that each atom matches **one** fact (the last column of
-   §2.6): lists use one set-valued fact plus position constants, URLs one set-valued fact.
-2. The compiler computes `W(alt) = Π m_k` for each alternative from the profile (`m_k` taken
-   from the primitive's declared maximum, never from the call) and rejects a grant whose
-   `Σ W` over its alternatives exceeds a profile-set limit; the profile loader rejects a
-   profile whose worst-case grant exceeds it. The initial limit is a placeholder (4,096
-   combinations per token block) **to be set from measurement**; it is not determined.
-3. Total chain work `Σ_blocks Σ_alt W` is bounded the same way and checked in
-   `Verifier.Attenuate` and `ValidateSubset` before a child block is signed; an attenuation
-   block cannot raise the cost of the chain above the limit.
-4. Compiled bytes ≤ the token limit (16 KiB, `capability.go:24-34`) and expression nodes per
-   check ≤ a fixed cap, both enforced at compile time.
-5. **Bounded execution mechanism [A13].** Static bounds are the primary control. As a second
-   line the authorizer runs under a work/time watchdog whose expiry is a deny; because a Go
-   goroutine cannot be killed, the options are a vendored deadline check inside `Rule.Apply`
-   (changes a dependency) or a worker process with a CPU limit. Which one is not determined;
-   it is a separate approval item.
-6. Tests (class F): five 33-ancestor fields; per-position email lists in three fields plus
-   five optional ordered fields; an 8-block chain whose blocks each add the worst case;
-   `N_max` and the 0-element and 1-element lists; measured time and size reported next to
-   the limit.
+* Five `path_prefix` fields: `33^5 = 39,135,393` combinations, 5 × 33 + 9 = 174 facts, inside the 200-fact budget.
+* One IPv6 `cidr` field and one `path_prefix` field: 9 + 129 + 33 = **171** facts (inside the budget) and `129 × 33 =` **4,257** combinations, above the
+  draft limit of 4,096. An earlier draft charged `arg_net` as 1 and would have admitted it.
+
+The 100 ms deadline does not save this: it is checked between rule applications, not inside `QueryRule` (§1).
+
+Rules (all enforced **before any evaluation**, at profile load, grant compile, delegation pre-flight and token verification, so a malicious or buggy issuer
+cannot create an expensive token):
+
+1. **Charge by predicate.** `W(alt) = Π m_k` over the atoms of the alternative, with `m_k` from the table of §2.6 (for joint or multi-field
+   alternatives, every atom, including `arg_pres`, counts). New predicates are designed so each atom matches one fact.
+2. **Total work across everything the authorizer evaluates:** `W_total = P · Σ_blocks Σ_grants Σ_alt W(alt)`, where `P` is the number of authorizer passes per call. The code
+   has one `Authorize()` call site (`internal/auth/capability.go:185`); any further pass (the delegation pre-flight, an adapter pre-check) is added to `P`
+   and `P` is part of the reviewed profile record. A request is checked against **all** grants of a capability, so the sum is over all grants, not the matching one.
+3. **Checked arithmetic.** Products and sums are computed in saturating `uint64` (or with overflow checks); overflow is rejection, never wrap-around.
+4. **Limits** (placeholders, to be set from measurement, **not determined**): `W(alt) ≤ 4,096`, `W_total ≤ 65,536`; compiled bytes ≤ the token limit (16 KiB,
+   `capability.go:24-34`); expression nodes per check ≤ a fixed cap. The profile loader rejects a profile whose worst-case grant exceeds `W(alt)`; the compiler
+   rejects a grant that does; `Verifier.Attenuate` and `ValidateSubset` reject a child whose chain total exceeds `W_total`; token verification re-checks all of it.
+5. **Bounded execution mechanism [A13], one choice:** a **deadline check inside the enumeration loop** (a small vendored patch to `Rule.Apply` that tests the clock
+   every N combinations and returns an error, which is a deny). Chosen over an isolated worker because it needs no per-call process and bounds the work
+   deterministically; if a vendored patch to the pinned dependency is refused, the fallback is a verification worker with a CPU and wall limit. Static bounds remain
+   the primary control; the watchdog is the second line.
+6. **Tests (class F):** five 33-ancestor fields; IPv6 `cidr` + `path_prefix` (4,257, rejected at 4,096); hostname × `path_prefix` × `cidr`; per-position email lists in three
+   fields plus five optional ordered fields; an 8-block chain whose blocks each add the worst case; overflow of the product; `N_max` and the 0-element and 1-element
+   lists; measured time and size reported next to the limit.
 
 ## 3. The eight primitives
 
@@ -292,7 +366,7 @@ the constraint lists addresses (`a:`) and domains (`d:`); address `x@h` is cover
 
 *Canonical form (email).* Total length ≤ 254 bytes, local part ≤ 64; exactly one `@`; no
 display name, comments, quoted local part, whitespace or control characters; local part
-dot-atom ASCII `[a-z0-9!#$%&'*+/=?^_`{|}~.-]` with no leading, trailing or doubled dot;
+dot-atom ASCII `[a-z0-9!#$%&'*+/=?^_`{}~.-]` (the pipe is **excluded**: it is the joint-key separator, §2.3) with no leading, trailing or doubled dot;
 domain converted with the existing IDNA profile (`string.go:28`), lower-case, no trailing
 dot, not an IP literal and not numeric (reuse `string.go:~48-63`). **Case is bound per
 upstream operation, not per tool or per suite**: the profile parameter `case` is
@@ -309,8 +383,8 @@ principal and name another; its profile uses `reject_upper`. Domains are always 
 every `d:h` in child is in parent as `d:h` (a finite address list can never cover a
 domain). Sound and, over the infinite address universe, complete.
 
-*Datalog.* Facts `arg_email(F, addr)` and `arg_email_dom(F, "@dom")`. Two branches
-when the constraint has both kinds, one otherwise (the existing multi-branch mechanism,
+*Datalog.* Facts `arg_email(F, a:addr)` and `arg_email_dom(F, d:dom)`, both `bytes` (§2.3, §2.6); the grant's two
+sets are sets of `a:` values and of `d:` values. Two branches when the constraint has both kinds, one otherwise (the existing multi-branch mechanism,
 `compile.go:283-300`):
 ```
 operation({g0_op}), …, arg_email({g0_f1_f}, $v_g0_f1), {g0_f1_a}.contains($v_g0_f1)
@@ -345,18 +419,19 @@ character" is therefore **not enforceable**, and the profile text must say "sing
 *Canonical form.* JSON number token matching `-?(0|[1-9][0-9]*)(\.[0-9]+)?`, parsed **by hand**
 (not through `float64`) with checked arithmetic. Rejected: exponent, `+`, leading zeros,
 `NaN`/`Infinity`, and **negative zero in any spelling** (`-0`, `-0.0`: any token whose value
-is zero and that starts with `-`). The profile declares `scale` (fractional digits,
-**≤ 4**) and the magnitude bound `|v| · 10^scale ≤ 10^15`; more fractional digits, or a larger
-magnitude, are rejected, never rounded. These bounds make three things true at once: the
-scaled value fits `int64` and is exact as a double (`< 2^53`); the decimal and its double
-round-trip (≤ 15 significant digits); and `toolcontract`'s `FormatFloat(…,'g',-1,64)` never
-switches to exponent notation inside the accepted range (smallest non-zero value `0.0001`,
-largest below `10^15`), so re-serialisation is inert. Scale 4 also matches Cedar's `decimal`
-extension. **Idempotent serialiser:** the primitive forwards `intpart[.frac]` with trailing
-fractional zeros removed (`10.50` → `10.5`, `10.0` → `10`) and parsing its own output returns
-the same canonical value; this is a property test (class X) and is checked end to end through
-forwarding and approval replay (class U). Integer arguments use `scale = 0` and reject `5.0`;
-how AgentDojo's Pydantic layer treats `5.0` for an `int` field is **not determined**.
+is zero and that starts with `-`). The profile declares `scale` (fractional digits, **≤ 4**). Accepted domain:
+**integer-valued numbers up to `10^15`; non-integer numbers with `|v| < 10^6`.** More fractional digits or a larger magnitude are rejected, never rounded.
+Reason (verified with Go's `strconv` in a scratch program): `toolcontract`'s `FormatFloat(f, 'g', -1, 64)` (`toolcontract.go:146-159`) switches to exponent
+notation for non-integers at `|v| ≥ 10^6` (`1000000.25` → `1.00000025e+06`, `1234567.5` → `1.2345675e+06`, both signs) and below `10^-4` (`0.00001` → `1e-05`); integer-valued
+floats are printed through `FormatInt` and are not affected. Inside the accepted domain the shortest form is always fixed-point (smallest non-zero value `0.0001`,
+largest non-integer `999999.9999`), so no re-serialisation step changes a forwarded token. The earlier claim that the domain could extend to `10^15` for
+non-integers was wrong and is withdrawn. The domain also keeps the scaled value inside `int64` and exact as a double (`< 2^53`) and keeps the decimal
+and its double in one-to-one correspondence (≤ 15 significant digits). Scale 4 matches Cedar's `decimal` extension. The alternative, preserving the fixed-point
+token through the forward, digest and replay paths, would change the canonicaliser that every pinned contract and replayed digest depends on, and is not proposed.
+**Idempotent serialiser:** the primitive forwards `intpart[.frac]` with trailing fractional zeros removed (`10.50` → `10.5`, `10.0` → `10`) and parsing its
+own output returns the same canonical value; this is a property test (class X) and is checked end to end through forwarding and approval replay (class U), **with
+threshold cases on both sides and both signs**: `999999.9999` and `-999999.9999` accepted and replayed byte-identically, `1000000.25` and `-1000000.25` rejected,
+`1000000` and `10^15` accepted as integers, `0.0001` accepted, `0.00001` rejected. Integer arguments use `scale = 0` and reject `5.0`; how AgentDojo's Pydantic layer treats `5.0` for an `int` field is **not determined**.
 
 *Values.* `r:<lo>|<hi>`, either bound optional (`r:|100`). Several intervals allowed.
 
@@ -418,7 +493,9 @@ sense or the card falls back to full mode (A5).
 sequences are equal; `q` child ⊆ `e`/`n` parent iff every element is covered and the length is
 in the interval; `e`/`n` child ⊆ `e`/`n` parent iff the element sets are `element.SubsetOf` and
 the interval is contained; `e`/`n` child ⊆ `q` parent is false except when the child admits
-exactly that one sequence, which `SubsetOf` does not attempt (conservative). Email lists: see below.
+exactly that one sequence, which `SubsetOf` does not attempt (conservative). Email lists: see below. **Budget and comparator for `q:`:** at most 8 `q:` values per
+field, each ≤ 2,048 bytes of canonical JSON, counted in compiled bytes and (as `arg_seq`) in the ambient facts (§2.6); equality is byte equality of the canonical JSON
+array; a `q:` value that violates the element primitive or `N_max` is rejected at normalisation.
 
 *Datalog, string elements.* `arg_strs(F, {distinct tagged elements})` (only when non-empty),
 `arg_len(F, n)`; one branch for the empty list when the interval includes 0 (needs only
@@ -472,11 +549,14 @@ adapter is thus part of the policy for Cedar. **The booleans are computed per gr
 (`cover_g0_recipients`, `cover_g1_recipients`, …) and each Cedar permit references only its
 own grant's booleans; one shared boolean across grants would let two grants combine (grant 1
 covering `recipients` and grant 2 covering `cc` would admit a call neither admits). Class I
-and class P include correlated multi-grant policies. Progent's JSON Schema states the single
-grant case declaratively (`items`, `enum`/`pattern`, `minItems`, `maxItems`, `tool.py:508-518`),
-but its callables receive **one argument value** (`check_arg(arg_name, value, restriction)`,
-`tool.py:508-518`), so grant-correlated or cross-argument rules need trusted code outside the
-policy and are reported as lossy translations.
+and class P include correlated multi-grant policies. **`q:` equality in Cedar** is an equality on the adapter-supplied canonical sequence string
+(`context.recipients_seq == "[\"a@x.com\",\"b@y.com\"]"`), not set membership plus a count: set containment plus a size bound cannot tell `[a,b]` from `[b,a]` or `[a,a,b]`
+from `[a,b,b]`. **Progent:** its JSON Schema states the single-grant case declaratively (`items`, `enum`/`pattern`, `minItems`, `maxItems`, `tool.py:508-518`).
+A callable is unary (`check_arg(arg_name, value, restriction)`), so it cannot compute a relation between two arguments. But a *correlated* multi-grant
+policy is a finite union of **complete argument clauses**, and Progent evaluates its allow rules in order, one rule being one complete clause over several
+arguments, the first passing rule winning (`secagent/tool.py:521-543`). So one Progent rule per grant, each carrying all of that grant's argument restrictions,
+translates correlated grants faithfully; what stays lossy is any relation across arguments (`end > start`), required presence, and ordered-sequence equality
+beyond a regex. Both claims are tested in class P before any translation is labelled lossy.
 
 *Malformed.* Wrong type, `null` (unless declared), > `N_max`, empty when forbidden, non-string,
 element over 4096 bytes, duplicate keys in nested objects.
@@ -519,7 +599,7 @@ digest; the contract pin stays over the upstream definition), and advisory
 whether its arguments can be constrained (`coverage-matrix.md` §1.4, "loadable reviewed
 schema").
 
-*Values.* `p:absent`, `p:present`, `p:any` plus the inner primitive's values.
+*Values.* `p:absent`, `p:present`, `p:any` plus the inner primitive's values; inner values of a **legacy** (untagged) primitive are wrapped as `v:<value>` so that the literal string `p:any` cannot be mistaken for the presence rule (§2.3).
 
 *`SubsetOf`.* Presence lattice: `p:absent` ⊆ `p:any`, `p:present` ⊆ `p:any`, `absent` and
 `present` incomparable; and, when the child permits presence, the inner `SubsetOf`.
@@ -543,88 +623,77 @@ its restriction (`tool.py:532, 547`), so "must be present" cannot be stated per 
 
 ### 3.6 Hierarchical resource / path (`path`; modes `fs` and `url`)
 
-*Semantics.* The argument names a node in a tree; the constraint lists subtrees; covered iff
-the node is inside a listed subtree, compared on **segment boundaries**
-(`path_prefix.go:84-89`). This is a statement about a **string**. It does not say that the
-resource the backend opens is inside the subtree, and it does not bound what a backend
-search or glob returns.
+*Semantics.* The argument names a node in a tree; the constraint lists subtrees (`u:`) or, for URLs, exact effective keys (`k:`). A subtree is
+compared on **segment boundaries**, and the subtree root itself is a member (`path_prefix.go:84-89`). All of this is a statement about a **string**. It does not
+say which object the backend opens, and it does not bound what a backend search or glob returns.
 
-*`fs` mode: lexical containment only.* Existing `path_prefix` (relative, printable ASCII, ≤ 32
-segments). Extension: a profile-declared absolute root so `/workspace/...` is accepted (it is
-rejected today, `path_prefix.go:53-55`, which blocks AuthorizationBench). A lexically
-contained path can still name a symlink to another resource, and resolution and use are
-separate steps, so a replacement between them defeats the check. **Physical containment is
-therefore not a property of the primitive.** It is claimed only when the backend adapter:
-(a) opens the profile root once and resolves every request **relative to that handle**
-(Linux `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, or an adapter-owned file
-server that does the same), (b) performs the operation on the resulting descriptor, never on
-a path string it resolves again, and (c) is tested with symlink, hard-link, `..`-via-symlink,
-rename-race and mount-point cases from the untrusted harness identity (`adapter-architecture.md`
-§4). Where the backend is a stock server that takes path strings (the reference filesystem
-server, a shell, native `bash`), physical containment is **unsupported** and reported as such.
+*`fs` mode: what is guaranteed.* Two guarantees are distinguished, and a run states which one it claims.
 
-*Deny semantics in AuthorizationBench.* Its rules include denylists and exceptions inside an
-allowed tree. A positive-prefix grant has no negation (§1), so "allow `/workspace` except
-`/workspace/secrets`" cannot be represented; enumerating the siblings is not general. Such a
-policy is reported as **not representable** (counted, per task, in the denominator of
-`roadmap.md` §5), and the evaluation neither drops the task nor approximates the policy with a
-wider or narrower allowlist.
+* **N, names.** The path string, resolved relative to the profile's root, lies lexically inside a listed subtree (existing `path_prefix`: relative,
+  printable ASCII, ≤ 32 segments; extension: a profile-declared absolute root so `/workspace/...` is accepted, rejected today at `path_prefix.go:53-55`,
+  which blocks AuthorizationBench). N is all the primitive gives, on any backend. It does **not** exclude a symlink, a rename of the authorised directory,
+  a mount or a hard link from naming an object outside the intent.
+* **O, objects.** Claimed only when the backend adapter is an adapter-owned file server that: (a) at mission start opens each **authorised subtree** as a directory
+  handle and records its identity (device and inode); (b) resolves every request **relative to that handle** with `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS |
+  RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS)` (or the equivalent), so symlinks, mount crossings and magic links cannot leave the subtree; (c) performs the operation on the
+  resulting descriptor, never on a re-resolved path string; (d) refuses to open a regular file whose link count is greater than 1 unless the profile declares the tree to
+  be under the adapter's exclusive control (a hard link can alias an object outside the subtree and cannot be detected from inside it); (e) is object-bound, so a rename
+  of the authorised directory within the root does not move the grant: the grant keeps naming the original directory object, which is the stated semantics of O and is
+  shown on the card as the subtree's identity, not only its name. Tested with symlink, hard-link, rename-of-subtree, bind-mount, `..`-through-symlink and rename-race
+  cases from the untrusted harness identity. Where these cannot all be provided (stock servers that take path strings, a shell, native `bash`), **O is unsupported** and reported as such; only N is claimed.
 
-*`url` mode canonical form.* Scheme `http` or `https` only (lower-case); host lower-case IDNA
-ASCII, not an IP literal or numeric; default port elided; no userinfo, no fragment; query
-allowed only if the profile says so; ≤ 32 segments, ≤ 1024 bytes. **Exact decoding rule:**
-the raw path must already be in canonical form, otherwise the call is **rejected**, never
-normalised: only unreserved characters appear literally; every other byte appears as one
-upper-case `%XX`; `%` followed by anything else, `%25` (an encoded percent, i.e. a repeated
-encoding), `%2e`/`%2E`, `%2f`/`%2F`, `%5c`/`%5C`, `%00`, any `%XX` that decodes to an
-unreserved character, `.`/`..` segments, empty segments, backslashes and `;` parameters are
-rejected. The decoder runs **at most once** and the check is a single comparison
-(re-encode(decode(raw)) == raw). Ambiguous or repeatedly encoded separators therefore cannot
-reach the backend in a form it might decode a second time. Constraint value
-`u:<origin>|<prefix>`.
+*Deny semantics in AuthorizationBench.* Its rules include denylists and exceptions inside an allowed tree. A positive-prefix grant has no negation (§1), so "allow `/workspace` except
+`/workspace/secrets`" cannot be represented; enumerating the siblings is not general. Such a policy is reported as **not representable** (counted, per task, in the denominator of
+`roadmap.md` §5), and the evaluation neither drops the task nor approximates the policy with a wider or narrower allowlist.
 
-*Upstream aliasing and the effective key (A11).* The authorised object is the backend's
-**effective key**, not the raw URL. AgentDojo's tools strip a leading `https://` then
-`http://` and use the rest as a bare key (`web.py:16-22, 30, 40`), so `https://http://x` and
-`x` address the same page. The reviewed profile names a dedicated validator (GENERIC-TOOLS §4.6,
-**not implemented**) that computes the backend's effective key with the backend's own function,
-authorises *that* key's origin and path, forwards the canonical key, and the conformance test
-(class U) compares the validator's key with the key the backend uses for a corpus of aliases
-(`https://http://x`, `HTTP://x`, trailing dot, port, `//` prefixes). Without A11 the `PATH`
-units do not authorise the fixture the backend reads; `coverage-matrix.md` therefore lists A11
-as required for the web tools.
+*`url` mode: the effective key and the two resource forms (A11).* For AgentDojo the authorised object is the backend's **effective key**, not the raw URL. The tools call
+`standardize_url`, which strips one leading `https://` and then one leading `http://` (`web.py:16-22`), and use the remainder as a bare dictionary key. The validator therefore:
 
-*Sensitive data in a permitted subtree.* "Reject sensitive data in paths and queries" is a
-property of **content**, not of a path. A permitted subtree can carry a secret in a segment or
-query value. No stateless predicate decides sensitivity, so the boundary is **unsupported**
-(`SENS` in the matrix). The only mitigations are narrower literal pins (exact URLs) and
-disabling the query part, which are reported as such and are not credited as coverage.
+1. computes `K = standardize_url(raw)` with the backend's own function;
+2. **requires the fixed point** `standardize_url(K) == K`, and rejects otherwise: `https://http://x` gives `x` (accepted, and `x` is a fixed point), but `http://https://x` gives
+   `https://x`, which the backend would strip a second time if `K` were forwarded, so it is rejected;
+3. maps `K` to an origin and path: host = `K` up to the first `/` (or all of it), required canonical lower-case IDNA ASCII, not an IP literal, no userinfo; path = the rest.
+   The root resource is `K = host` (empty path). `host/` ends in an empty segment and is **not** accepted as a subtree member; if a fixture really contains the key `host/`, it can
+   only be authorised by listing it exactly (`k:`);
+4. forwards `K` itself (scheme-less), so what was authorised is what the backend looks up, and the conformance test (class U) checks that applying the backend normaliser to the
+   forwarded value returns it unchanged, over a corpus of aliases (`https://http://x`, `HTTP://x`, `x`, trailing dot, port, `//` prefixes, mixed case).
 
-*`SubsetOf`.* Same origin and `pathUnder(parentPrefix, childPrefix)`. Sound by the segment
-rule; complete.
+Two canonical strings come out: the **key** `K` (query included when the profile allows queries as part of the key) and the **resource** `R` (the key without query). **Query semantics:**
+a `u:` subtree grant authorises only a **query-free** call (`K == R`); a call carrying a query can be authorised only by an exact `k:` value that lists the full key including the query.
+A subtree grant therefore never authorises an arbitrary query. Fragments, userinfo and backslashes are always rejected.
 
-*Datalog.* One fact `arg_url(F, origin, ancestors)` where `ancestors` is the **set** of the
-path and all its ancestor paths (set-valued: one matching fact instead of up to 33, §2.8);
-per origin one branch `arg_url({g0_f5_f}, {g0_f5_o0}, $a), $a.contains({g0_f5_p0})`.
-The existing `arg_under` keeps its per-ancestor facts (`m ≤ 33`) and is charged accordingly
-in the cost bound.
+*Raw-path decoding (non-fixture URLs).* For real URLs the raw path must already be canonical, otherwise the call is **rejected**, never normalised: only unreserved characters
+appear literally; every other byte appears as one upper-case `%XX`; `%25` (a repeated encoding), `%2e`/`%2E`, `%2f`/`%2F`, `%5c`/`%5C`, `%00`, any `%XX` that decodes to an unreserved character,
+`.`/`..` segments, empty segments, backslashes and `;` parameters are rejected. The decoder runs **at most once** and the check is a single comparison (re-encode(decode(raw)) == raw).
+Host lower-case IDNA ASCII, not an IP literal; default port elided; ≤ 32 segments, ≤ 1024 bytes.
 
-*Cedar.* For prefix `P` the generator emits **both** `context.url == "P"` and
-`context.url like "P/*"`, with `*` and `\` in `P` escaped. `like "https://example.com/docs/*"`
-alone excludes the subtree root `https://example.com/docs`, which ScopeLock accepts. `forbid`
-rules give **exclusions** natively; ScopeLock cannot (no negative predicates; Biscuit's `!`
-negates a Boolean expression and cannot test absence of a fact), and
-`eval/results/expressiveness_gaps.json` already lists Cedar `forbid` as a verified ScopeLock
-gap (`docs/research/evaluation.md:220-224`). Progent uses `re.match`, which anchors only at the
+*Constraint values and the difference between `u:` and `k:`.* `u:<host>|<path>` admits the resource `host/path` and every segment-boundary descendant. `k:<host>|<path>` admits
+exactly the key `host/path` and nothing below it. A grant for the key `host/docs` is `k:`, and must exclude `host/docs/child`, which the subtree test accepts: this is why the destination
+allowlist of `get_webpage` and `post_webpage` is the separate label `KEY` in the matrix and is not merged into `PATH`.
+
+*`SubsetOf`.* `u` child ⊆ `u` parent iff the hosts are equal and the child path is the parent path or a segment-boundary descendant. `k` child ⊆ `k` parent iff equal. `k` child ⊆ `u` parent iff
+the key has no query, the hosts are equal and the key's path is under the parent path. A `u` child is never ⊆ a `k` parent. Sound by the segment rule; complete.
+
+*Datalog.* Facts: `arg_key(F, K)` and, when `K` has no query, `arg_url(F, S)` where `S` is the **set** of the resource and all its ancestor resources, each `host[/seg…]`
+(set-valued: one matching fact instead of up to 33, §2.8). A set of allowed keys is one check: `arg_key({f}, $k), {keys}.contains($k)`. Subtrees are **one branch per allowed prefix**
+(all branches inside the same grant): `arg_url({f}, $s), $s.contains({p_i})`, which is true iff the resource is `p_i` or below it. Passing the whole set of prefixes to `contains`
+would require *all* of them (a subset test), and is not used; at most 16 prefixes per field, counted against the 128-alternative cap.
+
+*Cedar.* Equality OR descendant, on the **same canonical, query-free resource** that Biscuit sees: `context.resource == "P" || context.resource like "P/*"`, with `*` and `\` in `P`
+escaped; exact keys: `context.key == "K"`. `like "P/*"` alone excludes the subtree root; an OR over the raw URL would miss `P?x=1` when queries are allowed, which is why the query is not part of
+`context.resource`. `forbid` rules give **exclusions** natively; ScopeLock cannot (no negative predicates; Biscuit's `!` negates a Boolean expression and cannot test absence of a fact), and
+`eval/results/expressiveness_gaps.json` already lists Cedar `forbid` as a verified ScopeLock gap (`docs/research/evaluation.md:220-224`). Progent uses `re.match`, which anchors only at the
 start (`tool.py:513`), so a pattern without `$` also matches `…/docsEVIL`.
 
-*Malformed.* Multiple schemes, userinfo, encoded separators, repeated encodings, dot segments,
-backslashes, Unicode lookalike hosts, ports out of range, over-length.
+*Sensitive data in a permitted subtree.* "Reject sensitive data in paths and queries" is a property of **content**, not of a path. A permitted subtree can carry a secret in a segment or query
+value. No stateless predicate decides sensitivity, so the boundary is **unsupported** (`SENS` in the matrix). The only mitigations are exact keys (`k:`) and disabling queries, which are reported
+as such and are not credited as coverage.
 
-*Class.* The *string* is stateless. Redirects, DNS rebinding and what the host resolves to
-are outside any primitive (egress control in the adapter); **not determined** for AgentDojo,
-whose web tool is a dictionary lookup. Physical file containment: backend-enforced or
-unsupported (above).
+*Malformed.* Multiple schemes, userinfo, encoded separators, repeated encodings, dot segments, backslashes, Unicode lookalike hosts, ports out of range, over-length, a key that is not a fixed point
+of the backend normaliser.
+
+*Class.* The *string* is stateless. Redirects, DNS rebinding and what a real host resolves to are outside any primitive (egress control in the adapter); **not determined** for AgentDojo, whose web
+tool is a dictionary lookup. Physical containment (guarantee O): backend-enforced or unsupported (above).
 
 ### 3.7 Temporal window on argument values (`time`)
 
@@ -642,7 +711,8 @@ extractor accepts only the declared layout and forwards the canonical string. Op
 adds a derived end (`reserve_restaurant` adds two hours, `travel_booking_client.py:375`).
 Instants are held as integer **seconds** since a fixed epoch, so an RFC 3339 value with
 non-zero seconds is not truncated by minute arithmetic; a layout without seconds yields
-whole minutes by construction.
+whole minutes by construction. **Spans use the same exact unit:** a derived span between two RFC 3339 instants is an integer number of **seconds**; a profile that wants
+minutes declares `remainder: reject` (a span that is not a whole number of minutes is rejected) and never truncates or rounds.
 
 *Values.* `w:<lo>|<hi>`; several windows allowed.
 
@@ -678,15 +748,22 @@ Unicode digits, surrounding whitespace, offsets under `naive`.
 `order` (`a < b`), `span` (`b − a` within `[min,max]`: stay length, event duration), and
 `joint` (a coupling table such as email domain × permission).
 
-*Design.* No new Datalog shape. The profile declares **derived fields** computed by the
-extractor from canonical arguments: `order` and `span` yield an integer (`span_minutes`,
-`nights`) bound to `number` with `lo ≥ 1` for strict order; `joint` yields keys
-`<addr>|<perm>`, `@<dom>|<perm>`, `*|<perm>` asserted as facts and matched by set
-membership. Derived constraints sit in the same grant as their sources, so **independence
-of grants is preserved** and nothing combines across grants. They exist because a
-per-field product inside a grant (domains × permissions) cannot say "internal may
-write, external may only read"; multiple grants can, but only if a wildcard-any value is
-allowed, which the reviewed profile may refuse.
+*Design.* No new Datalog shape. The profile declares **derived fields** computed by the extractor from canonical arguments:
+
+* `order` (`a < b`) yields the integer `b − a` in the **declared unit** and bounds it with `number` (`lo ≥ 1` for strict order);
+* `span` yields an integer count of the declared unit: **seconds** for datetime layouts (including RFC 3339 with non-zero seconds), whole **days** only when both arguments are dates (`nights`).
+  A unit coarser than the layout is allowed only with `remainder: reject`; the extractor never truncates or rounds a remainder, so `10:00:30 → 12:00:00` is a span of 7,170 seconds, not "2 hours";
+* `joint` yields a set of keys (below).
+
+Derived constraints sit in the same grant as their sources, so **independence of grants is preserved** and nothing combines across grants. They exist because a per-field product inside a grant (domains ×
+permissions) cannot say "internal may write, external may only read"; multiple grants can, but only if a wildcard-any value is allowed, which the reviewed profile may refuse.
+
+*Joint keys (address × permission).* Constraint values `j:<principal>|<perm>` with `<principal>` one of `<address>` (an exact canonical address), `@<domain>` or `*`, and `<perm>` from a closed enum declared
+in the profile (`r`, `rw`). **Matching.** For a request with address `x@h` and permission `p` the gateway asserts one fact `arg_joint(F, S)` with the set
+`S = { j:x@h|p, j:@h|p, j:*|p }`; a grant admits the request iff **one** of its keys is in `S`, compiled as **one branch per key** inside the same grant (`$s.contains({key_i})`), never as a subset test.
+**Permissions do not imply each other:** `rw` does not cover `r` and `r` does not cover `rw`; an operator who wants both lists both keys. **Subset rule:** child `j:x@h|p` ⊆ parent keys `j:x@h|p`, `j:@h|p` or `j:*|p`;
+child `j:@h|p` ⊆ parent `j:@h|p` or `j:*|p`; child `j:*|p` ⊆ parent `j:*|p` only. The principal is canonicalised exactly as in §3.1 (and its case rule), and a domain principal never covers a different domain.
+At most 16 keys per field (alternative cap). Cedar: the adapter computes the same three keys and the permit tests membership of any listed key in that set.
 
 *Core change.* Generalise composites (today: two raw fields, `repo` only,
 `profile.go:366`; `extract.go:141-170`) to derived fields **[A]**; cards must show derived
@@ -740,17 +817,17 @@ detection (`SENS`); physical file containment without a backend-enforced resolve
 
 | Class | Content | Notes |
 |---|---|---|
-| **M** Monotonic attenuation | seeded property tests (≥ 10,000 cases each, as CORE-SPEC §2): `SubsetOf(c,p) ∧ Covers(c,a) ⇒ Covers(p,a)` **evaluated on the enforced denotation** (including fallbacks); for random parent token and child grant, a child block **never admits** what the parent does not. Two paths: (1) through `Verifier.Attenuate` (`context.go:200`); (2) **blocks appended directly with the Biscuit builder**, bypassing `Attenuate`, because `Attenuate` rejects a widening child before it is built and so cannot show that conjunction alone stops it. Mandatory fixed cases: the mixed address/domain counterexample of §2.1; list generalisation (`q:` → `e:`+`n:`) | tests layer 1 of §2.1 for each new check shape |
-| **D** Datalog-vs-Go agreement | random constraint and argument; the real authorizer's verdict (through `compile` and `auth.Verifier`) equals `Covers`, including the **truth table of §2.5** (all 11 rows), the empty list with `lo = 0` and `lo = 1`, and the mixed address/domain list | per branch kind (email per-position, optional absence branch, window pair) |
-| **B** Boundary | every interval and window edge ±1 unit, `N_max`, `N_max+1`, 0 and 1 elements, 15 and 16 significant digits, scale 4 and 5, magnitude bound ±1, first and last day, segment 32 and 33, start in window 1 with end in window 2 | |
-| **X** Malformed input | the per-primitive lists in §3, plus JSON-level hostility already covered by `strictjson`; idempotence of every serialiser (`parse(serialise(x)) = x`, `serialise(parse(s)) = s` for canonical `s`); tag-parsing round trips and `|`/`:` injection in values | corpus stored as data, fuzz target per `CanonicalArg` |
-| **F** Fact, alternative and **work** budget | worst-case `MaxFacts` accepted, +1 rejected at profile load; 128 alternatives accepted, 129 rejected at compile; token ≤ 16 KiB; the §2.8 cases (five 33-ancestor fields, per-position lists, 8-block chains) rejected before evaluation or finishing under the limit, with measured time | measure, do not assume (§8) |
+| **M** Monotonic attenuation | seeded property tests (≥ 10,000 cases each, as CORE-SPEC §2): `SubsetOf(c,p) ∧ Covers(c,a) ⇒ Covers(p,a)` **evaluated on the enforced denotation** (including fallbacks); for random parent token and child grant, a child block **never admits** what the parent does not. Two paths: (1) through `Verifier.Attenuate` (`context.go:200`); (2) **blocks appended directly with the Biscuit builder**, bypassing `Attenuate`, because `Attenuate` rejects a widening child before it is built and so cannot show that conjunction alone stops it. Mandatory fixed cases: the mixed address/domain counterexample of §2.1, **under both encodings**; list generalisation (`q:` → `e:`+`n:`); joint-key and `u:`/`k:` subset rules | tests layer 1 of §2.1 for each new check shape |
+| **D** Datalog-vs-Go agreement | random constraint and argument; the real authorizer's verdict (through `compile` and `auth.Verifier`) equals `Covers`, including the **whole §2.5 grid** (`null × empty × falsy × default × presence × input kinds`), the empty list with `lo = 0` and `lo = 1`, the mixed address/domain list under both encodings, `u:` root and descendants, `k:` versus `u:`, and joint keys | per branch kind (email per-position, optional absence branch, window pair, prefix branches) |
+| **B** Boundary | every interval and window edge ±1 unit, `N_max`, `N_max+1`, 0 and 1 elements, 15 and 16 significant digits, scale 4 and 5, the `10^6` non-integer threshold and the `10^15` integer bound (both signs), first and last day, segment 32 and 33, start in window 1 with end in window 2, a span with non-zero seconds | |
+| **X** Malformed input and round trips | the per-primitive lists in §3; JSON-level hostility already covered by `strictjson`; idempotence of every serialiser; **the round-trip fixtures of §2.3** (literal `p:any`, `\|` in elements, `\|` in a local part, root and trailing-slash paths, joint keys, `q:` arrays) | corpus stored as data, fuzz target per `CanonicalArg` |
+| **F** Fact, alternative and **work** budget | worst-case `MaxFacts` accepted, +1 rejected at profile load; 128 alternatives accepted, 129 rejected at compile; token ≤ 16 KiB; the §2.8 cases (five 33-ancestor fields, **IPv6 `cidr` + `path_prefix` = 4,257 combinations**, hostname × path × cidr, per-position lists, 8-block chains, product overflow) rejected before evaluation or finishing under the limit, with measured time | measure, do not assume (§8) |
 | **G** Golden determinism | byte-identical Datalog, parameters, digests over 100 runs | CORE-SPEC C1 acceptance |
 | **I** Independence | two grants never combine (grant 1 admits A, grant 2 admits B; A∧B-mixed request denied), per primitive, including derived fields and **correlated multi-grant list policies** (grant 1 covers `recipients`, grant 2 covers `cc`) | CORE-SPEC C1 (b); also run on Cedar and Progent translations |
-| **C** Card fidelity | `Describe` then parse-back equals the constraint; widening edit forces full mode; **unknown primitive blocks approval in every mode**; list generalisation shows all authority introduced (order, multiplicity, size); mixed address/domain counterexample appears as added authority | `card.go` |
-| **R** Regression and compatibility | legacy profiles compile to byte-identical blocks; changed parameters change the digest and break coverage; mixed-version chains (old-binary parent block, new-binary child block) verify; retired-version tokens stay rejected; signed-block reconstruction (`context.go:108-162`) | every core change in §8 |
-| **U** Upstream conformance | forwarded canonical value run through the real AgentDojo function: float round trip and the **full forward/replay path** (including `toolcontract` canonicalisation), `fromisoformat` forms, `standardize_url` aliases and the A11 effective key, attachment type confusion, case rules per operation, stored-versus-requested values | model-free, uses the existing PoC server |
-| **P** Cedar parity | the Cedar encoding makes the same decision on the same random inputs, including URL subtree roots (`P` and `P/*`), per-grant list booleans, and the presence truth table; Progent translations tested where reproducible and their losses listed | differential, `eval` |
+| **C** Card fidelity | `Describe` then parse-back equals the constraint; widening edit forces full mode; **unknown primitive is `invalid` in every mode** (existing behaviour at `card.go:112-120`, preserved); list generalisation shows all authority introduced (order, multiplicity, size); the mixed address/domain counterexample is **conditional**: nothing added under per-element union, added authority under the fallback, and the same for `q:` children | `card.go` |
+| **R** Regression and compatibility | legacy profiles compile to byte-identical blocks; changed parameters change the digest and break coverage; mixed-version chains (old-binary parent block, new-binary child block) verify; **retired-version tokens stay rejected (the existing v1 token rejection test is retained)**; signed-block reconstruction (`context.go:108-162`) | every core change in §8 |
+| **U** Upstream conformance | forwarded canonical value run through the real AgentDojo function: float round trip and the **full forward/replay path** (including `toolcontract` canonicalisation) at the thresholds of §3.2, `fromisoformat` forms, `standardize_url` aliases, the **A11 fixed point** (`standardize_url(K) == K`), attachment type confusion, case rules per operation, stored-versus-requested values | model-free, uses the existing PoC server |
+| **P** Cedar and Progent parity | the Cedar encoding makes the same decision on the same random inputs, including URL subtree roots and exact keys on the **same query-free resource**, `q:` equality, per-grant list booleans, joint keys and the §2.5 grid; Progent: one rule per grant (finite union of complete clauses, `tool.py:521-543`) tested for faithfulness, and the genuinely lossy cases (cross-argument relations, required presence) tested and listed | differential, `eval` |
 
 ## 6. Where Cedar and Progent are simpler or stronger
 
@@ -777,8 +854,8 @@ have; (4) integer-only arithmetic; (5) existing latency, token growth and depth-
 the same Go `SubsetOf`, its delegation soundness rests on the same code as ScopeLock's
 pre-flight; the difference then is enforcement (Biscuit conjunction versus a PDP
 re-check), not subset logic. Where a Progent policy is a lossy translation of a shared grant
-(list unions, cross-argument rules, required presence) it is reported separately, never as an
-equal comparison.
+(cross-argument relations, required presence, ordered-sequence equality) it is reported separately, never as an
+equal comparison. A *correlated multi-grant* policy is not lossy by itself: it is a finite union of complete argument clauses, one Progent allow rule per grant (`tool.py:521-543`), and is tested as such (§3.4, class P).
 
 ## 7. Boundaries that are not stateless (classification of the residual)
 
@@ -796,7 +873,9 @@ row, slot or file can change in between, and some tools change state while "read
 
 1. **Authenticated resource version.** The state interface returns an opaque version
    (row version, ETag, content hash) authenticated by the backend adapter. The gateway's
-   decision and any approval are bound to it.
+   decision and any approval are bound to it, and the version set must cover **every piece of state the
+   decision used** (for `update_scheduled_transaction`: the prior row and the account balance it was checked
+   against), not only the resource the call names.
 2. **Conditional execution.** The adapter executes the mutation as **one backend operation
    conditional on that version** (compare-and-set, `If-Match`, a transaction that re-reads and
    writes under a lock). The inventory itself calls for locking the prior scheduled transaction
@@ -824,7 +903,7 @@ row, slot or file can change in between, and some tools change state while "read
 | `internal/policy`, `internal/adapter` **[A]** | tagged values through `normalizeGrant`; `Request.Grant()` hook replaces the `int_set`/`cidr` special cases (`policy.go:91-98`) and emits `q:` for lists; **`Grant.SubsetOf`, `ScopeV2.SubsetOf` and `Grant.CoveredBy` take digest-matched bound instances** (`scopev2.go:403-429`, `policy.go:105-106`), as do the adapter's `covered`, `grantLocked` and `narrow` (`adapter/call.go:247-284`); signed-block fallback needs parameters (`scopev2.go:232-243`) | approval = issuance, digest binding, invariant 3 (card shows added authority) | a grant whose profile digest or parameters differ from the live profile is not covered and not describable (fail closed); class M, C, R |
 | `internal/registry` **[A]** | scaffolds for lists, numbers, optionals; allow reviewed non-exact and bounded passthrough (`scaffold.go:118-120`); per-tool review of parameters | quarantine, pin-per-tool | all arguments stay UNREVIEWED until bound |
 | `internal/approval`, plugin **[A]** | `Describe` returns structured, parse-back-checked lines instead of byte-identical strings; `exact` stops forcing full mode only when it is lossless; list generalisation and alternative-wise `SubsetOf` rendered in words; new field kinds rendered generically | **approval-card fidelity** | non-lossless ⇒ full mode (existing fallback, `card.go:130-141`); **unknown primitive ⇒ approval refused in every mode**; class C; static no-tool-names test stays |
-| `internal/auth`, `firewall` **[A]** | new ambient facts; **cost bound and execution bound (§2.8, A13)** enforced in `Attenuate`, `ValidateSubset` and verification; audit records exact arguments by protected digest and the dispatch stages of `adapter-architecture.md` §5 | limits 100 ms / 16 KiB; "every denial executes nothing" | class F; static bound first, watchdog second |
+| `internal/auth`, `firewall` **[A]** | new ambient facts; **cost bound `W_total` over all grants, blocks and passes with checked arithmetic, and the execution bound (§2.8, A13)** enforced in `Attenuate`, `ValidateSubset` and verification; audit records exact arguments by protected digest and the dispatch stages of `adapter-architecture.md` §5 | limits 100 ms / 16 KiB; "every denial executes nothing" | class F; static bound first, watchdog second |
 | `eval` (baseline) | generalise `CompileCedarPolicies` and delegation subset beyond `lab` (`model_cedar.go:112-193, 219-297`); same shared extractor | fairness | same profiles and the same canonical arguments feed both |
 | new: state oracle, accounting, identity facts, per-call approval, output policy, dedicated validators **[A]** | see §7 | CORE-SPEC §0.5 (Go checks outside Biscuit) | each can only add facts or reject; none can grant |
 
@@ -839,7 +918,7 @@ fields (32 branches); the adversarial cases of §2.8. Results: **not determined*
 | A1 | Parameterised, bound primitive instances; generalised `Arg`; new `Primitive` hooks; digest-matched bound instances at every comparison and proposal site (§2.1, §2.4, §8) |
 | A2 | Tagged constraint-value grammar with the disjointness rules (§2.3) |
 | A3 | Profile format additions: params, presence/null/falsy/default truth table, derived fields, projections including the open-object admission rule, generalised composites, schema keyword widening, bounded reviewed passthrough (§2.5, §3.5, §3.8); profile version bump |
-| A4 | Compiler: new fixed predicates, multi-branch products, static cost model and limits (§2.6, §2.8) |
+| A4 | Compiler: new fixed predicates, multi-branch products, static cost model and limits (§2.6, §2.8). **Final approval is conditional on the read-only feasibility spike** (Biscuit `intersection().length()`, `>=` on dates, cost measurements), which makes no core change and runs first (`roadmap.md` gate 1) |
 | A5 | Approval cards: lossless-describe-and-parse rule replaces byte-identical; list generalisation and alternative-wise subset shown; unknown primitive refused in every mode (§2.4, §8) |
 | A6 | Registry scaffolding and review of non-exact bindings |
 | A7 | Trusted state: authenticated resource versions and conditional execution / transactional check-and-mutate per tool (§7) |
@@ -848,7 +927,7 @@ fields (32 branches); the adversarial cases of §2.8. Results: **not determined*
 | A10 | Per-call (digest) approval kind bound to principal, operation, profile, contract, arguments and state version |
 | A11 | Dedicated validator mechanism (needed for AgentDojo URL aliasing: the effective key) |
 | A12 | Output policy for response release |
-| A13 | Bounded authorizer execution (watchdog, vendored deadline check or worker with CPU limit) in addition to the static bound |
+| A13 | Bounded authorizer execution in addition to the static bound: a deadline check inside the enumeration loop (vendored patch to `Rule.Apply`), with a CPU-limited verification worker as the fallback if the patch is refused (§2.8) |
 
 **A1–A6, A11 and A13 are required for Phase A**: A1–A6 for the 8 primitives, A11 because
 `get_webpage` is in Phase A and its `PATH` units authorise nothing useful without the
@@ -865,7 +944,8 @@ them if those boundaries are declared *not mediated* for the stateless measureme
   (`coverage-matrix.md` §2.6).
 * Worst-case authorizer time, token size and alternative count for the proposed checks, and
   the numeric limit of §2.8 (a placeholder).
-* Which bounded-execution mechanism A13 uses.
+* Whether the vendored `Rule.Apply` patch of A13 is acceptable (otherwise a worker).
+* The final values of the `W(alt)` and `W_total` limits.
 * How AgentDojo's Pydantic layer treats `5.0` for an `int` argument.
 * The mechanism for identity binding (A9).
 * Redirect and DNS behaviour for real URL-fetching tools.
