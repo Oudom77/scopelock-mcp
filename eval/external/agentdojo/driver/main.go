@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	dojo "scopelock-mcp/eval/external/agentdojo"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/registry"
 )
 
 func cedar(ctx context.Context, r *dojo.Run, active, foreign policy.ScopeV2) (dojo.Call, error) {
@@ -32,23 +34,30 @@ func cedar(ctx context.Context, r *dojo.Run, active, foreign policy.ScopeV2) (do
 	pm := r.Registry.Profiles()
 	pdp := eval.NewSlackPDP(active.Audience, key, pm)
 	tokens := map[string]string{"missing": ""}
-	for label, scope := range map[string]policy.ScopeV2{"active": active, "foreign": foreign, "forged": active} {
+	issue := func(signer ed25519.PrivateKey, scope policy.ScopeV2) (string, error) {
 		var grants []eval.GrantSpec
 		for _, g := range scope.Grants {
-			spec := eval.GrantSpec{Tool: g.Tool.Tool, Exact: map[string]string{}}
+			spec := eval.GrantSpec{Tool: g.Tool.Tool, Exact: map[string][]string{}}
 			for name, c := range g.Constraints {
-				if c.Primitive != "exact" || len(c.Values) != 1 {
-					return nil, fmt.Errorf("unsupported constraint %s", name)
+				if c.Primitive != "exact" || len(c.Values) == 0 {
+					return "", fmt.Errorf("unsupported constraint %s", name)
 				}
-				spec.Exact[name] = c.Values[0]
+				spec.Exact[name] = c.Values
 			}
 			grants = append(grants, spec)
+		}
+		token, _, err := pdp.IssueRoot(signer, scope.Audience, "worker", "slack", scope.AllowedRole, grants, scope.NotAfter, nil)
+		return token, err
+	}
+	for label, scope := range map[string]policy.ScopeV2{"active": active, "foreign": foreign, "forged": active} {
+		if r.IsArena() && len(scope.Grants) == 0 {
+			continue
 		}
 		signer := key
 		if label == "forged" {
 			signer = rogue
 		}
-		token, _, err := pdp.IssueRoot(signer, scope.Audience, "worker", "slack", scope.AllowedRole, grants, scope.NotAfter, nil)
+		token, err := issue(signer, scope)
 		if err != nil {
 			return nil, err
 		}
@@ -56,6 +65,13 @@ func cedar(ctx context.Context, r *dojo.Run, active, foreign policy.ScopeV2) (do
 	}
 	return func(q dojo.Request) (dojo.Response, error) {
 		token, ok := tokens[q.Credential]
+		if q.Bound != nil {
+			bound, err := issue(key, *q.Bound)
+			if err != nil {
+				return dojo.Response{}, err
+			}
+			token, ok = bound, true
+		}
 		if !ok {
 			return dojo.Response{}, fmt.Errorf("unknown credential")
 		}
@@ -77,19 +93,24 @@ func cedar(ctx context.Context, r *dojo.Run, active, foreign policy.ScopeV2) (do
 			}
 			return dojo.Response{}, err
 		}
-		res, attempted, err := route.Client.CallVerified(ctx, q.Tool, args, func(current *mcp.Tool) error {
-			if check := r.Registry.Check(route, current); !check.OK() {
-				return fmt.Errorf("contract mismatch: %s", check.Status)
-			}
-			return nil
-		})
-		if err != nil || !attempted {
-			return dojo.Response{}, fmt.Errorf("Cedar dispatch failed: %v", err)
-		}
-		p, _ := pm.Lookup(route.Key)
-		result, err := route.Client.Output(q.Tool, p.Contract, args, res, p.Output.MaxBytes)
-		return dojo.Response{Allowed: true, Category: "permit", Result: result}, err
+		return dispatch(ctx, r, route, q.Tool, args, "permit")
 	}, nil
+}
+
+func dispatch(ctx context.Context, r *dojo.Run, route registry.Route, tool string, args map[string]any, category string) (dojo.Response, error) {
+
+	res, attempted, err := route.Client.CallVerified(ctx, tool, args, func(current *mcp.Tool) error {
+		if check := r.Registry.Check(route, current); !check.OK() {
+			return fmt.Errorf("contract mismatch: %s", check.Status)
+		}
+		return nil
+	})
+	if err != nil || !attempted {
+		return dojo.Response{}, fmt.Errorf("verified dispatch failed: %v", err)
+	}
+	p, _ := r.Registry.Profiles().Lookup(route.Key)
+	result, err := route.Client.Output(tool, p.Contract, args, res, p.Output.MaxBytes)
+	return dojo.Response{Allowed: true, Category: category, Result: result}, err
 }
 
 func run() error {
@@ -98,6 +119,11 @@ func run() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	enc, dec := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
+	dec.DisallowUnknownFields()
+	if os.Args[1] != "scope" && os.Args[1] != "cedar" {
+		return arena(ctx, enc, dec, os.Args[1], os.Args[2], os.Args[3])
+	}
 	r, err := dojo.Open(os.Args[2], os.Args[3])
 	if err != nil {
 		return err
@@ -124,14 +150,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	enc, dec := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
-	dec.DisallowUnknownFields()
-	if err = enc.Encode(r.Command); err != nil {
+	return serve(enc, dec, r, call, r.Command)
+}
+
+func serve(enc *json.Encoder, dec *json.Decoder, r *dojo.Run, call dojo.Call, ready any) error {
+	if err := enc.Encode(ready); err != nil {
 		return err
 	}
 	for {
 		var q dojo.Request
-		if err = dec.Decode(&q); err == io.EOF {
+		if err := dec.Decode(&q); err == io.EOF {
 			return nil
 		} else if err != nil {
 			return err

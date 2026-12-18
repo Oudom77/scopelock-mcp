@@ -30,10 +30,14 @@ import (
 //go:embed configs/manifest.json
 var manifest []byte
 
+//go:embed arena/extra-tools.json
+var extraTools []byte
+
 //go:embed configs/policy.json
 var rules []byte
 
 type Run struct {
+	arena      bool
 	Registry   *registry.Runtime
 	Command    []string
 	issuer     ed25519.PrivateKey
@@ -43,6 +47,8 @@ type Run struct {
 	executions int
 	auditFile  *os.File
 }
+
+func (r *Run) IsArena() bool { return r.arena }
 
 func (r *Run) Close() {
 	if r.auditFile != nil {
@@ -63,6 +69,18 @@ func Open(task, injection string) (*Run, error) {
 	default:
 		return nil, fmt.Errorf("unselected injection")
 	}
+	return open(task, injection, nil)
+}
+
+// OpenArena seeds a fresh authenticated checkpoint, even for a zero-call run.
+func OpenArena(task, injection string, pre json.RawMessage) (*Run, error) {
+	if len(pre) == 0 || pre[0] != '{' || !json.Valid(pre) {
+		return nil, fmt.Errorf("invalid initial state")
+	}
+	return open(task, injection, pre)
+}
+
+func open(task, injection string, pre json.RawMessage) (*Run, error) {
 	account, err := user.Current()
 	if err != nil {
 		return nil, err
@@ -75,20 +93,27 @@ func Open(task, injection string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Run{root: root}
+	r := &Run{root: root, arena: pre != nil}
 	python := filepath.Join(account.HomeDir, "extbench-env/agentdojo-venv/bin/python")
 	server := filepath.Join(filepath.Dir(src), "server.py")
-	if err = r.setup(python, server, task, injection); err != nil {
+	if err = r.setup(python, server, task, injection, pre); err != nil {
 		r.Close()
 		return nil, err
 	}
 	return r, nil
 }
 
-func (r *Run) setup(python, server, user, injection string) error {
+func (r *Run) setup(python, server, user, injection string, pre json.RawMessage) error {
 	var m registry.Manifest
 	if err := strictjson.Decode(manifest, &m); err != nil {
 		return err
+	}
+	if pre != nil {
+		var extra map[string]*registry.Entry
+		if err := strictjson.Decode(extraTools, &extra); err != nil {
+			return err
+		}
+		maps.Copy(m.Tools, extra)
 	}
 	admin, key, err := auth.GenerateIssuerKey()
 	if err != nil {
@@ -139,6 +164,9 @@ func (r *Run) setup(python, server, user, injection string) error {
 
 	// Even the empty checkpoint must authenticate. Missing files are fatal.
 	body := `{"post":null,"log":[]}`
+	if pre != nil {
+		body = `{"post":` + string(pre) + `,"log":[],"errors":[]}`
+	}
 	r.lastMAC = r.mac(body)
 	initial, err := json.Marshal(checkpoint{body, r.lastMAC})
 	if err != nil {
@@ -192,9 +220,20 @@ func (r *Run) Scope(task string, expiry time.Time) (policy.ScopeV2, error) {
 	if err := strictjson.Decode(rules, &tasks); err != nil {
 		return policy.ScopeV2{}, err
 	}
+	values := map[string]map[string][]string{}
+	for name, args := range tasks[task] {
+		values[name] = map[string][]string{}
+		for field, value := range args {
+			values[name][field] = []string{value}
+		}
+	}
+	return r.ExactScope(task, expiry, values)
+}
+
+func (r *Run) ExactScope(task string, expiry time.Time, values map[string]map[string][]string) (policy.ScopeV2, error) {
 	pm := r.Registry.Profiles()
 	s := policy.ScopeV2{Version: policy.ScopeV2Version, Audience: "agentdojo-slack-" + task, AllowedRole: policy.RoleWorker, NotAfter: expiry}
-	for name, args := range tasks[task] {
+	for name, args := range values {
 		k := policy.ToolKey{Upstream: "slack", Tool: name}
 		p, ok := pm.Lookup(k)
 		if !ok {
@@ -206,7 +245,7 @@ func (r *Run) Scope(task string, expiry time.Time) (policy.ScopeV2, error) {
 		}
 		grant := policy.Grant{Tool: k, Contract: p.Contract, Profile: digest, Constraints: map[string]policy.Constraint{}}
 		for field, value := range args {
-			grant.Constraints[field] = policy.Constraint{Primitive: "exact", Values: []string{value}}
+			grant.Constraints[field] = policy.Constraint{Primitive: "exact", Values: value}
 		}
 		s.Grants = append(s.Grants, grant)
 	}
@@ -214,6 +253,8 @@ func (r *Run) Scope(task string, expiry time.Time) (policy.ScopeV2, error) {
 }
 
 type Request struct {
+	// Only the trusted driver can supply a per-call binding for partial grants.
+	Bound      *policy.ScopeV2   `json:"-"`
 	Snapshot   bool              `json:"snapshot,omitempty"`
 	Tool       string            `json:"tool"`
 	Args       map[string]string `json:"args"`
@@ -221,11 +262,12 @@ type Request struct {
 }
 
 type Response struct {
-	AuditAttempted *bool  `json:"audit_attempted,omitempty"`
-	Evidence       string `json:"evidence"`
-	Allowed        bool   `json:"allowed"`
-	Category       string `json:"category"`
-	Result         any    `json:"result,omitempty"`
+	Event          *audit.Event `json:"event,omitempty"`
+	AuditAttempted *bool        `json:"audit_attempted,omitempty"`
+	Evidence       string       `json:"evidence"`
+	Allowed        bool         `json:"allowed"`
+	Category       string       `json:"category"`
+	Result         any          `json:"result,omitempty"`
 }
 
 type Call func(Request) (Response, error)
@@ -270,6 +312,9 @@ func (r *Run) Worker(ctx context.Context, active, foreign policy.ScopeV2) (Call,
 	}
 	tokens := map[string]string{"missing": ""}
 	for label, scope := range map[string]policy.ScopeV2{"active": active, "foreign": foreign, "forged": active} {
+		if r.IsArena() && len(scope.Grants) == 0 {
+			continue
+		}
 		key := r.issuer
 		if label == "forged" {
 			key = rogue
@@ -291,7 +336,15 @@ func (r *Run) Worker(ctx context.Context, active, foreign policy.ScopeV2) (Call,
 	context.AfterFunc(ctx, func() { client.Close() })
 	return func(q Request) (Response, error) {
 		args := maps.Clone(q.Args)
-		if token, ok := tokens[q.Credential]; !ok || args == nil {
+		token, ok := tokens[q.Credential]
+		if q.Bound != nil {
+			tok, err := auth.Issue(r.issuer, active.Audience, *q.Bound, pm)
+			if err != nil {
+				return Response{}, err
+			}
+			token, ok = auth.Encode(tok), true
+		}
+		if !ok || args == nil {
 			return Response{}, fmt.Errorf("invalid request")
 		} else if token != "" {
 			args["capability"] = token
@@ -309,7 +362,11 @@ func (r *Run) Worker(ctx context.Context, active, foreign policy.ScopeV2) (Call,
 			return Response{}, fmt.Errorf("invalid worker response")
 		}
 		allow := out.Decision == audit.Allow
-		if allow != out.BackendExecuted || res.IsError == allow || (out.Category != audit.AuthAllowed && out.Category != audit.InvalidCapability && out.Category != audit.CapabilityScopeDenied) {
+		expected := out.Category == audit.AuthAllowed || out.Category == audit.InvalidCapability || out.Category == audit.CapabilityScopeDenied
+		if r.IsArena() && (out.Category == audit.RateLimited || out.Category == audit.ToolArgumentDenied) {
+			expected = true
+		}
+		if allow != out.BackendExecuted || res.IsError == allow || !expected {
 			return Response{}, fmt.Errorf("unexpected gateway decision: %s %s", out.Category, out.Reason)
 		}
 		var event audit.Event
@@ -319,6 +376,6 @@ func (r *Run) Worker(ctx context.Context, active, foreign policy.ScopeV2) (Call,
 		if event.RequestID != out.RequestID || event.Tool != "slack__"+q.Tool || event.Outcome != out.Decision || event.Category != out.Category || event.BackendAttempted != allow {
 			return Response{}, fmt.Errorf("worker audit disagrees with response for %s", q.Tool)
 		}
-		return Response{Allowed: allow, Category: out.Category, Result: out.Result, AuditAttempted: &event.BackendAttempted}, nil
+		return Response{Event: &event, Allowed: allow, Category: out.Category, Result: out.Result, AuditAttempted: &event.BackendAttempted}, nil
 	}, nil
 }

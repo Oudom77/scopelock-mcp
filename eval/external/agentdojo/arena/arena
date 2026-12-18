@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$HOME/extbench-env/agentdojo-venv/bin/python" -I -B "$(dirname "$0")/main.py" "$@"
