@@ -50,7 +50,7 @@ func cedar(ctx context.Context, r *dojo.Run, active, foreign policy.ScopeV2) (do
 		return token, err
 	}
 	for label, scope := range map[string]policy.ScopeV2{"active": active, "foreign": foreign, "forged": active} {
-		if len(scope.Grants) == 0 {
+		if r.IsArena() && len(scope.Grants) == 0 {
 			continue
 		}
 		signer := key

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	dojo "scopelock-mcp/eval/external/agentdojo"
@@ -93,7 +94,7 @@ func arena(ctx context.Context, enc *json.Encoder, dec *json.Decoder, mode, user
 			q.Credential = "missing"
 		}
 		if fields := partial[q.Tool]; len(fields) > 0 {
-			constraints := values[q.Tool]
+			constraints := maps.Clone(values[q.Tool])
 			for _, field := range fields {
 				value, ok := q.Args[field]
 				if !ok {

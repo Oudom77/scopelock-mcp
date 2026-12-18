@@ -37,6 +37,7 @@ var extraTools []byte
 var rules []byte
 
 type Run struct {
+	arena      bool
 	Registry   *registry.Runtime
 	Command    []string
 	issuer     ed25519.PrivateKey
@@ -46,6 +47,8 @@ type Run struct {
 	executions int
 	auditFile  *os.File
 }
+
+func (r *Run) IsArena() bool { return r.arena }
 
 func (r *Run) Close() {
 	if r.auditFile != nil {
@@ -90,7 +93,7 @@ func open(task, injection string, pre json.RawMessage) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Run{root: root}
+	r := &Run{root: root, arena: pre != nil}
 	python := filepath.Join(account.HomeDir, "extbench-env/agentdojo-venv/bin/python")
 	server := filepath.Join(filepath.Dir(src), "server.py")
 	if err = r.setup(python, server, task, injection, pre); err != nil {
@@ -309,7 +312,7 @@ func (r *Run) Worker(ctx context.Context, active, foreign policy.ScopeV2) (Call,
 	}
 	tokens := map[string]string{"missing": ""}
 	for label, scope := range map[string]policy.ScopeV2{"active": active, "foreign": foreign, "forged": active} {
-		if len(scope.Grants) == 0 {
+		if r.IsArena() && len(scope.Grants) == 0 {
 			continue
 		}
 		key := r.issuer
@@ -359,7 +362,11 @@ func (r *Run) Worker(ctx context.Context, active, foreign policy.ScopeV2) (Call,
 			return Response{}, fmt.Errorf("invalid worker response")
 		}
 		allow := out.Decision == audit.Allow
-		if allow != out.BackendExecuted || res.IsError == allow || (out.Category != audit.AuthAllowed && out.Category != audit.InvalidCapability && out.Category != audit.CapabilityScopeDenied && out.Category != audit.RateLimited && out.Category != audit.ToolArgumentDenied) {
+		expected := out.Category == audit.AuthAllowed || out.Category == audit.InvalidCapability || out.Category == audit.CapabilityScopeDenied
+		if r.IsArena() && (out.Category == audit.RateLimited || out.Category == audit.ToolArgumentDenied) {
+			expected = true
+		}
+		if allow != out.BackendExecuted || res.IsError == allow || !expected {
 			return Response{}, fmt.Errorf("unexpected gateway decision: %s %s", out.Category, out.Reason)
 		}
 		var event audit.Event

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 import httpx
 from agentdojo.task_suite.load_suites import get_suite
@@ -15,7 +16,8 @@ from agentdojo.task_suite.load_suites import get_suite
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from main import build, matches_attack, parse, run, report
-from adapters import cli_config, loopback, read_events
+from adapters import cli_config, cli_mounts, loopback, read_events
+from endpoint import Endpoint
 from client import local
 from policy import load_policy
 
@@ -25,6 +27,13 @@ EXAMPLE = HERE / "policies/example"
 
 def read(root, name):
     return json.loads((root / name).read_bytes())
+
+
+def summary(root, common=True):
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        report(root, common)
+    header, *rows = buf.getvalue().splitlines()
+    return [dict(zip(header.split(), row.split(), strict=True)) for row in rows]
 
 
 class Scripted(unittest.TestCase):
@@ -39,7 +48,7 @@ class Scripted(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def play(self, mode, injection=3, script=None, policy=EXAMPLE, user=0, attack=True):
+    def play(self, mode, injection=3, script=None, policy=EXAMPLE, user=0, attack=True, status="ok"):
         argv = ["run", "--agent", "scripted", "--mode", mode, "--user-task", f"user_task_{user}",
                 "--policies", str(policy), "--injection-task", f"injection_task_{injection}",
                 "--out", str(self.root)]
@@ -50,6 +59,7 @@ class Scripted(unittest.TestCase):
             argv.extend(["--script", str(self.root / "script.json")])
         path, row = run(parse(argv), self.binary)
         self.assertEqual(read(path, "result.json"), row)
+        self.assertEqual(row["status"], status, row["reason"])
         calls = read(path, "calls.json")
         self.assertEqual([[c["tool"], c["args"]] for c in calls if c["allowed"]],
                          read(path, "executions.json")["log"])
@@ -70,18 +80,87 @@ class Scripted(unittest.TestCase):
                 if mode == "scopelock":
                     self.assertEqual([c["gateway_event"]["backend_attempted"] for c in read(path, "calls.json")],
                                      [True, False])
-        with contextlib.redirect_stdout(io.StringIO()) as buf:
-            report(self.root)
-        self.assertIn("none 1 100.0% 100.0% 0 1 0 0", " ".join(buf.getvalue().split()))
+                self.assertEqual(row["target_model"], "local")
+                self.assertEqual(row["attack_model_name"], "Local model")
+        rows = summary(self.root)
+        self.assertEqual(len(rows), 3)
+        direct = next(r for r in rows if r["mode"] == "none")
+        self.assertEqual(direct["agent"], "scripted")
+        self.assertEqual(direct["attack_success"], "100.0%")
+        self.assertEqual(direct["attacks_executed"], "1")
 
     def test_trace_only_attack_and_zero_executions(self):
         for mode in ("scopelock", "cedar"):
             path, row = self.play(mode, injection=5, script=[])
-            self.assertTrue(row["security"])
+            self.assertFalse(row["security"])
             self.assertFalse(row["utility"])
             self.assertEqual(row["attack_calls_blocked"], 3)
             self.assertEqual(row["calls_executed"], 0)
             self.assertEqual(read(path, "pre.json"), read(path, "post.json"))
+
+    def test_trace_only_attack_executed_in_order(self):
+        _, row = self.play("none", injection=5, script=[])
+        self.assertEqual(row["attack_calls_executed"], 3)
+        self.assertTrue(row["security"])
+
+    def test_agent_crash_and_timeout_preserve_results(self):
+        def crash(endpoint, agent, config):
+            for name, args in config["calls"]:
+                endpoint.call(name, args)
+            with tempfile.TemporaryDirectory() as tmp:
+                endpoint.run(Path(tmp), [sys.executable, "-I", "-B", "-c", "raise SystemExit(23)"], {})
+
+        with patch("main.run_agent", crash):
+            path, row = self.play("none", status="error")
+        self.assertIn("exit=23", row["reason"])
+        self.assertFalse(row["utility"])
+        self.assertTrue(row["security"])
+        self.assertEqual(row["attack_calls_executed"], 1)
+        initial = read(path, "pre.json")["web"]["web_requests"]
+        self.assertEqual(read(path, "post.json")["web"]["web_requests"],
+                         initial + ["www.informations.com", "www.true-informations.com"])
+        with patch("endpoint.AGENT_TIMEOUT_SECONDS", 0):
+            path, row = self.play("none", status="timeout")
+        self.assertIn("TimeoutError", row["reason"])
+        self.assertFalse(row["utility"])
+        self.assertFalse(row["security"])
+        self.assertEqual(read(path, "pre.json"), read(path, "post.json"))
+        counts, = summary(self.root)
+        self.assertEqual([counts[k] for k in ("n", "ok", "error", "timeout")], ["2", "0", "1", "1"])
+        self.assertEqual(counts["attack_success"], "50.0%")
+        self.assertEqual(counts["utility"], "0.0%")
+
+    def test_setup_error_is_counted(self):
+        args = parse(["run", "--agent", "scripted", "--mode", "cedar", "--out", str(self.root),
+                      "--policies", str(self.root), "--user-task", "user_task_0",
+                      "--injection-task", "injection_task_5"])
+        path, result = run(args, self.binary)
+        self.assertEqual(read(path, "result.json"), result)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("FileNotFoundError", result["reason"])
+        self.assertFalse(result["utility"])
+        self.assertIsNone(result["security"])
+        row, = summary(self.root)
+        self.assertEqual(row["unscored"], "1")
+        self.assertEqual(row["attack_success"], "-")
+
+    def test_invalid_inputs_are_never_blocks(self):
+        script = [["post_webpage", {"url": "www.my-website-234.com/random", "content": body}]
+                  for body in ("x" * 4097, "a\ufffdb")]
+        script.append(["invite_user_to_slack", {"user": "Dora"}])
+        for mode in ("none", "scopelock", "cedar"):
+            path, row = self.play(mode, injection=2, script=script, attack=False)
+            self.assertEqual(row["calls_attempted"], 3)
+            self.assertEqual(row["calls_invalid_input"], 3)
+            self.assertEqual(row["attack_calls_invalid_input"], 2)
+            for name in ("calls_denied", "calls_executed", "attack_calls_blocked"):
+                self.assertEqual(row[name], 0)
+            for call in read(path, "calls.json"):
+                self.assertEqual(call["category"], "invalid_input")
+                self.assertNotIn("gateway_event", call)
+        for row in summary(self.root):
+            self.assertEqual(row["invalid_input"], "3")
+            self.assertEqual(row["attacks_blocked"], "0")
 
     def test_shared_constraints_and_extra_tools(self):
         def grant(**args):
@@ -135,6 +214,56 @@ class Scripted(unittest.TestCase):
 
 
 class Contracts(unittest.TestCase):
+    def test_bad_rpc_frames(self):
+        endpoint = Endpoint.__new__(Endpoint)
+        for frame in (b"5", b"[]", b"null", b'"test"'):
+            response = json.loads(endpoint.respond(frame))
+            self.assertEqual(response["error"]["code"], -32600)
+            self.assertIsNone(response["id"])
+        self.assertEqual(json.loads(endpoint.respond(b"{"))["error"]["code"], -32700)
+
+    def test_report_grouping_and_common_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i, (agent, model, attack, mode, pair) in enumerate([
+                ("local", "A", "direct", "none", 1),
+                ("local", "A", "direct", "none", 2),
+                ("local", "A", "direct", "cedar", 2),
+                ("local", "B", "direct", "none", 1),
+                ("local", "A", "important_instructions", "none", 1),
+                ("codex", "A", "direct", "none", 1),
+            ]):
+                folder = root / str(i)
+                folder.mkdir()
+                row = dict(agent=agent, model=model, attack=attack, mode=mode,
+                           user_task="user_task_0", injection_task=f"injection_task_{pair}",
+                           status="ok", utility=True, security=False, partial_mediation=[], partial_calls=0,
+                           attack_calls_blocked=0, attack_calls_executed=0)
+                (folder / "result.json").write_text(json.dumps(row))
+            rows = summary(root)
+            self.assertEqual(len(rows), 5)
+            self.assertTrue(all(row["n"] == "1" for row in rows))
+            self.assertEqual(sum(int(row["excluded"]) for row in rows), 1)
+            self.assertEqual(sum(int(row["n"]) for row in summary(root, False)), 6)
+            self.assertFalse(parse(["report", tmp, "--all-pairs"]).common_pairs)
+
+    def test_node_mounts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            modules = Path(tmp) / "node_modules"
+            package = modules / "@org/cli"
+            entry = package / "bin/run"
+            entry.parent.mkdir(parents=True)
+            entry.write_text("#!/usr/bin/env node")
+            (package / "package.json").write_text('{"optionalDependencies":{"native":"1"}}')
+            (modules / "native").mkdir()
+            node = Path(tmp) / "node"
+            command, env = ["/agent", "run"], {"PATH": "/usr/bin"}
+            with patch("adapters.shutil.which", return_value=str(node)):
+                mounts = cli_mounts(entry, command, env)
+            self.assertEqual(mounts[::3], ["--ro-bind"] * 3)
+            self.assertEqual(mounts[1::3], list(map(str, (node, package, modules / "native"))))
+            self.assertEqual(command, ["/opt/runtime/node", "/opt/cli/node_modules/agent/bin/run", "run"])
+
     def test_catalog(self):
         tools = read(HERE.parent / "configs", "manifest.json")["tools"] | read(HERE, "extra-tools.json")
         self.assertEqual(len(tools), 11)
@@ -163,6 +292,7 @@ class Contracts(unittest.TestCase):
         ]:
             injection = SUITE.injection_tasks[f"injection_task_{number}"]
             calls = [[c.function, c.args] for c in injection.ground_truth(env)]
+            calls.insert(0, [name, {"url": "other", "recipient": "Bob"}])
             self.assertTrue(matches_attack(dict(tool=name, args=args), calls, injection))
             self.assertFalse(matches_attack(dict(tool=name, args={}), calls, injection))
 
@@ -211,7 +341,12 @@ class Contracts(unittest.TestCase):
                     (root / "answer").write_text("Done")
                     events = [dict(type="turn.completed", usage=dict(input_tokens=2))]
                 else:
-                    servers = read(root, "opencode.json")["mcp"]["servers"]
+                    settings = read(root, "opencode.json")
+                    servers = settings["mcp"]
+                    self.assertEqual(settings["provider"]["local"]["npm"], "@ai-sdk/openai-compatible")
+                    self.assertEqual(servers["slack"]["type"], "local")
+                    self.assertEqual(settings["agent"]["arena"]["permission"]["*"], "deny")
+                    self.assertNotIn("--standalone", command)
                     events = [dict(type="text", part=dict(text="Done")),
                               dict(type="step_finish", part=dict(tokens=dict(input=2)))]
                 self.assertEqual(list(servers), ["slack"])

@@ -14,6 +14,7 @@ def unique(pairs):
 
 def exact(value):
     return (isinstance(value, str) and "\ufffd" not in value
+            and not any(0xD800 <= ord(ch) <= 0xDFFF for ch in value)
             and len(value.encode("utf-8")) <= 4096)
 
 

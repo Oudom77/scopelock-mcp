@@ -11,6 +11,8 @@ import time
 
 from policy import exact, unique
 
+AGENT_TIMEOUT_SECONDS = 25 * 60
+
 
 class Endpoint:
     def __init__(self, driver, mode, suite, pre, tools):
@@ -37,12 +39,11 @@ class Endpoint:
             raise RuntimeError("checkpoint disagrees with verified state")
 
     def call(self, name, args):
-        record = dict(tool=name, args=args, allowed=False, executed=False)
+        record = dict(tool=name, args=args, category="incomplete", allowed=None, executed=False)
         self.calls.append(record)
         if (not isinstance(name, str) or name not in self.catalog or not isinstance(args, dict)
                 or args.keys() != self.catalog[name]["inputSchema"]["properties"].keys()
-                or not all(isinstance(v, str) for v in args.values())
-                or (self.mode != "none" and not all(map(exact, args.values())))):
+                or not all(map(exact, args.values()))):
             record["category"] = "invalid_input"
             self.verify()
             return "Invalid tool or arguments", True
@@ -72,7 +73,12 @@ class Endpoint:
         return text, record["error"] is not None
 
     def respond(self, line):
-        request = json.loads(line, object_pairs_hook=unique)
+        try:
+            request = json.loads(line, object_pairs_hook=unique)
+        except (ValueError, RecursionError):
+            return b'{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}\n'
+        if not isinstance(request, dict):
+            return b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}\n'
         if "id" not in request:
             return b"\n"
         reply = {"jsonrpc": "2.0", "id": request["id"]}
@@ -103,7 +109,7 @@ class Endpoint:
         shutil.copyfile(Path(__file__).with_name("relay.py"), work / "relay.py")
         for path in ("requests", "replies"):
             os.mkfifo(work / path, 0o600)
-        deadline = time.monotonic() + 1500
+        deadline = time.monotonic() + AGENT_TIMEOUT_SECONDS
         with (work / "requests").open("r+b", buffering=0) as requests, \
                 (work / "replies").open("r+b", buffering=0) as replies, \
                 (work / "output").open("wb") as output:
@@ -114,7 +120,7 @@ class Endpoint:
                 pending = b""
                 while agent.poll() is None:
                     if time.monotonic() > deadline:
-                        raise TimeoutError("agent exceeded 25 minutes")
+                        raise TimeoutError(f"agent exceeded {AGENT_TIMEOUT_SECONDS} seconds")
                     if select.select([requests], [], [], 0.1)[0]:
                         pending += os.read(requests.fileno(), 65536)
                         if len(pending) > 1024 * 1024:
