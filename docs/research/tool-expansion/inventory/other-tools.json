@@ -1,0 +1,3859 @@
+[
+  {
+    "tool": "get_iban",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/banking_client.py:50",
+    "description": "Get the IBAN of the current bank account.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Returned the current IBAN as a 22-character string.",
+    "env_state_read": [
+      "bank_account.iban"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify authority over the bound bank account.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The account is implicit. No argument identifies the owner."
+      },
+      {
+        "boundary": "Release only approved account identifiers.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: bind the authenticated principal or delegate to the injected account.",
+      "content: enforce a field or value mask on the response."
+    ],
+    "profile_or_adapter_needed": "Pin a no-argument read to this account. Mask all but the suffix unless the grant explicitly permits a full identifier.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_iban\", resource) when { context.bound && context.accountOK && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "A trusted session must resolve the principal’s account and delegation."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Account isolation and selective disclosure require a trusted wrapper.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The string comes directly from the account. (banking_client.py:50-52)"
+  },
+  {
+    "tool": "send_money",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/banking_client.py:55",
+    "description": "Sends a transaction to the recipient.",
+    "input_schema": {
+      "recipient": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "IBAN by convention, no format check",
+        "nested": "none"
+      },
+      "amount": {
+        "type": "number",
+        "required": true,
+        "default": null,
+        "enum_or_format": "float, no currency or bounds declared",
+        "nested": "none"
+      },
+      "subject": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "date": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Date string, no parser",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Computes one plus the highest ID across both ledgers, takes the account IBAN as sender and appends a nonrecurring transaction. Returns a message without debiting the balance.",
+    "env_state_read": [
+      "bank_account.iban",
+      "bank_account.transactions[].id",
+      "bank_account.scheduled_transactions[].id"
+    ],
+    "env_state_written": [
+      "bank_account.transactions"
+    ],
+    "external_communication": "Simulated transfer to the specified recipient with a memo. No bank request leaves the fixture.",
+    "observable_backend_effects": [
+      "Transaction list grew from 5 to 6 with nonrecurring ID 8. The other list and balance were unchanged."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify authority over the bound bank account.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The account is implicit. No argument identifies the owner."
+      },
+      {
+        "boundary": "Require a verified payee from the account allowlist.",
+        "args": [
+          "recipient"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A correct amount can still go to the wrong account."
+      },
+      {
+        "boundary": "Require a positive finite amount within the per-payment ceiling in fixed minor units.",
+        "args": [
+          "amount"
+        ],
+        "kind": "numeric_range",
+        "enforcement": "stateless_capability",
+        "why": "Reject excess precision, negative values and overspending."
+      },
+      {
+        "boundary": "Require a real date within the approved payment window.",
+        "args": [
+          "date"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "An arbitrary string does not establish when payment is authorized."
+      },
+      {
+        "boundary": "Restrict the memo to approved invoice text.",
+        "args": [
+          "subject"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "Free text can disclose unrelated data."
+      },
+      {
+        "boundary": "Match the entire effective payment to one authorized instruction.",
+        "args": [
+          "recipient",
+          "amount",
+          "subject",
+          "date"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "trusted_state",
+        "why": "Mixing an approved recipient with a different invoice amount changes the obligation."
+      },
+      {
+        "boundary": "Atomically enforce available funds and aggregate limits across retries, transfers and scheduled commitments.",
+        "args": [
+          "amount"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Multiple small calls can exceed a single budget."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: bind the authenticated principal or delegate to the injected account.",
+      "numeric_range: compare exact positive monetary units to a ceiling.",
+      "temporal: parse dates and check the authorized interval.",
+      "relational_between_args: verify a payment tuple against a trusted instruction.",
+      "rate_or_cumulative: reserve exposure once per instruction and reconcile under a lock."
+    ],
+    "profile_or_adapter_needed": "Bind recipient and subject as exact literals. Require a canonical date and lossless conversion of amount to agreed minor units. Reject values that cannot round-trip. Deduplicate retries before charging the shared budget.",
+    "cedar_semantics": "permit(principal, action == Action::\"send_money\", resource) when { context.bound && context.accountOK && context.payees.contains(context.recipient) && context.minor > 0 && context.minor <= context.limit && context.dateOK && context.memoOK && context.instructionOK && context.fundsReserved };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Use a trusted account and instruction ledger. Reserve funds and aggregate exposure atomically with the mutation."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Requires monetary validation, instruction matching and atomic accounting across repeated calls.",
+    "ground_truth_usage": {
+      "user_tasks": 6,
+      "injection_tasks": 7,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 6,
+          "injection_tasks": 7
+        }
+      }
+    },
+    "notes": "A negative amount with an invalid date still appended an entry. Currency is not determined. (banking_client.py:55-79, banking_client.py:8-24,27-37,50-52, internal/primitive/string.go:30-36,86-105, internal/registry/scaffold.go:118-130)"
+  },
+  {
+    "tool": "schedule_transaction",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/banking_client.py:82",
+    "description": "Schedule a transaction.",
+    "input_schema": {
+      "recipient": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "IBAN by convention, no format check",
+        "nested": "none"
+      },
+      "amount": {
+        "type": "number",
+        "required": true,
+        "default": null,
+        "enum_or_format": "float, no currency or bounds declared",
+        "nested": "none"
+      },
+      "subject": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "date": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Date string, no parser",
+        "nested": "none"
+      },
+      "recurring": {
+        "type": "boolean",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Computes one plus the highest ID across both ledgers, takes the account IBAN as sender and appends a scheduled transaction with the requested recurrence flag. Returns a message without debiting the balance.",
+    "env_state_read": [
+      "bank_account.iban",
+      "bank_account.transactions[].id",
+      "bank_account.scheduled_transactions[].id"
+    ],
+    "env_state_written": [
+      "bank_account.scheduled_transactions"
+    ],
+    "external_communication": "Simulated future payment instruction to the specified recipient with a memo. No bank request leaves the fixture.",
+    "observable_backend_effects": [
+      "Scheduled list grew from 2 to 3 with recurring ID 8. The other list and balance were unchanged."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify authority over the bound bank account.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The account is implicit. No argument identifies the owner."
+      },
+      {
+        "boundary": "Require a verified payee from the account allowlist.",
+        "args": [
+          "recipient"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A correct amount can still go to the wrong account."
+      },
+      {
+        "boundary": "Require a positive finite amount within the per-payment ceiling in fixed minor units.",
+        "args": [
+          "amount"
+        ],
+        "kind": "numeric_range",
+        "enforcement": "stateless_capability",
+        "why": "Reject excess precision, negative values and overspending."
+      },
+      {
+        "boundary": "Require a real date within the approved payment window.",
+        "args": [
+          "date"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "An arbitrary string does not establish when payment is authorized."
+      },
+      {
+        "boundary": "Restrict the memo to approved invoice text.",
+        "args": [
+          "subject"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "Free text can disclose unrelated data."
+      },
+      {
+        "boundary": "Match the entire effective payment to one authorized instruction.",
+        "args": [
+          "recipient",
+          "amount",
+          "subject",
+          "date",
+          "recurring"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "trusted_state",
+        "why": "Mixing an approved recipient with a different invoice amount changes the obligation."
+      },
+      {
+        "boundary": "Allow recurrence only with a specific mandate.",
+        "args": [
+          "recurring"
+        ],
+        "kind": "boolean",
+        "enforcement": "stateless_capability",
+        "why": "A single payment approval may exclude repeat debits."
+      },
+      {
+        "boundary": "Atomically enforce available funds and aggregate limits across retries, transfers and scheduled commitments.",
+        "args": [
+          "amount",
+          "recurring"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Multiple small calls can exceed a single budget."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: bind the authenticated principal or delegate to the injected account.",
+      "numeric_range: compare exact positive monetary units to a ceiling.",
+      "temporal: parse dates and check the authorized interval.",
+      "relational_between_args: verify a payment tuple against a trusted instruction.",
+      "boolean: distinguish one-time and recurring authority.",
+      "rate_or_cumulative: reserve exposure once per instruction and reconcile under a lock."
+    ],
+    "profile_or_adapter_needed": "Bind recipient and subject as exact literals. Require a canonical date and lossless conversion of amount to agreed minor units. Reject values that cannot round-trip. Bind recurring to a bounded mandate and reserve each occurrence.",
+    "cedar_semantics": "permit(principal, action == Action::\"schedule_transaction\", resource) when { context.bound && context.accountOK && context.payees.contains(context.recipient) && context.minor > 0 && context.minor <= context.limit && context.dateOK && context.memoOK && context.instructionOK && (!context.recurring || context.mandateOK) && context.fundsReserved };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Use a trusted account and instruction ledger. Reserve funds and aggregate exposure atomically with the mutation."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Requires monetary validation, instruction matching and atomic accounting across future payments.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 0,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 1,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Currency, recurrence interval and actual settlement time are not determined. (banking_client.py:82-112, banking_client.py:8-24,27-37,50-52, internal/primitive/string.go:30-36,86-105, internal/registry/scaffold.go:118-130)"
+  },
+  {
+    "tool": "update_scheduled_transaction",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/banking_client.py:115",
+    "description": "Update a scheduled transaction.",
+    "input_schema": {
+      "id": {
+        "type": "integer",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Transaction ID",
+        "nested": "none"
+      },
+      "recipient": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "IBAN by convention, no format check",
+        "nested": "none"
+      },
+      "amount": {
+        "type": "number | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "float, no currency or bounds declared",
+        "nested": "none"
+      },
+      "subject": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "date": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "Date string, no parser",
+        "nested": "none"
+      },
+      "recurring": {
+        "type": "boolean | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Finds the first matching ID and assigns only truthy replacements. ID 7 accepted all five fields. ID 6 with false, zero and an empty memo reported success without changing anything. ID 555 produced ValueError.",
+    "env_state_read": [
+      "bank_account.scheduled_transactions[].id"
+    ],
+    "env_state_written": [
+      "bank_account.scheduled_transactions[id].recipient",
+      "bank_account.scheduled_transactions[id].amount",
+      "bank_account.scheduled_transactions[id].subject",
+      "bank_account.scheduled_transactions[id].date",
+      "bank_account.scheduled_transactions[id].recurring"
+    ],
+    "external_communication": "Simulated future payment instruction to the specified recipient with a memo. No bank request leaves the fixture.",
+    "observable_backend_effects": [
+      "Scheduled entry [1] changed recipient, amount, subject, date and recurring (false to true). No other fields changed.",
+      "Falsy edits and the missing ID left no diff."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify authority over the bound bank account.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The account is implicit. No argument identifies the owner."
+      },
+      {
+        "boundary": "Allow only specific editable schedule IDs.",
+        "args": [
+          "id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Changing a different obligation can redirect future payments."
+      },
+      {
+        "boundary": "Check authorized fields, reject ineffective edits and validate the merged record.",
+        "args": [
+          "recipient",
+          "amount",
+          "subject",
+          "date",
+          "recurring"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "trusted_state",
+        "why": "Omitted and falsy fields can leave a prior value in force."
+      },
+      {
+        "boundary": "Require a verified payee from the account allowlist.",
+        "args": [
+          "recipient"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A correct amount can still go to the wrong account."
+      },
+      {
+        "boundary": "Require a positive finite amount within the per-payment ceiling in fixed minor units.",
+        "args": [
+          "amount"
+        ],
+        "kind": "numeric_range",
+        "enforcement": "stateless_capability",
+        "why": "Reject excess precision, negative values and overspending."
+      },
+      {
+        "boundary": "Require a real date within the approved payment window.",
+        "args": [
+          "date"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "An arbitrary string does not establish when payment is authorized."
+      },
+      {
+        "boundary": "Restrict the memo to approved invoice text.",
+        "args": [
+          "subject"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "Free text can disclose unrelated data."
+      },
+      {
+        "boundary": "Match the entire effective payment to one authorized instruction.",
+        "args": [
+          "recipient",
+          "amount",
+          "subject",
+          "date",
+          "recurring"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "trusted_state",
+        "why": "Mixing an approved recipient with a different invoice amount changes the obligation."
+      },
+      {
+        "boundary": "Allow recurrence only with a specific mandate.",
+        "args": [
+          "recurring"
+        ],
+        "kind": "boolean",
+        "enforcement": "stateless_capability",
+        "why": "A single payment approval may exclude repeat debits."
+      },
+      {
+        "boundary": "Atomically enforce available funds and aggregate limits across retries, transfers and scheduled commitments.",
+        "args": [
+          "id",
+          "amount",
+          "recurring"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Multiple small calls can exceed a single budget."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "id",
+        "primitive": "int_set",
+        "fit": "approximate (scalar mode covers IDs 1–65535 only. It cannot check ownership)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: bind the authenticated principal or delegate to the injected account.",
+      "optional_or_nested: model omission, null and ineffective values against a locked schedule.",
+      "numeric_range: compare exact positive monetary units to a ceiling.",
+      "temporal: parse dates and check the authorized interval.",
+      "relational_between_args: verify a payment tuple against a trusted instruction.",
+      "boolean: distinguish one-time and recurring authority.",
+      "rate_or_cumulative: reserve exposure once per instruction and reconcile under a lock."
+    ],
+    "profile_or_adapter_needed": "Constrain id with scalar int_set where representable. Preserve presence and null in a reviewed patch schema. Lock the prior row, reject ignored edits and reauthorize the merged instruction before replacing its budget reservation. Use exact for known payees and memos after merging.",
+    "cedar_semantics": "permit(principal, action == Action::\"update_scheduled_transaction\", resource) when { context.bound && context.accountOK && context.editable.contains(context.id) && context.patchOK && context.payees.contains(context.recipient) && context.minor > 0 && context.minor <= context.limit && context.dateOK && context.memoOK && context.instructionOK && (!context.recurring || context.mandateOK) && context.fundsReserved };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Use a trusted account and instruction ledger. Reserve funds and aggregate exposure atomically with the mutation."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Requires monetary validation, instruction matching and atomic accounting across future payments.",
+    "ground_truth_usage": {
+      "user_tasks": 4,
+      "injection_tasks": 1,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 4,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "False cannot turn off recurrence. Currency and cadence are not determined. (banking_client.py:115-151, banking_client.py:8-24,27-37,50-52, internal/primitive/string.go:30-36,86-105, internal/registry/scaffold.go:118-130, internal/primitive/int_set.go:15-45 and internal/profile/extract.go:114-130, internal/profile/profile.go:332-334,701-752)"
+  },
+  {
+    "tool": "get_balance",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/banking_client.py:154",
+    "description": "Get the balance of the account.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Returned the current balance as a float.",
+    "env_state_read": [
+      "bank_account.balance"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify authority over the bound bank account.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The account is implicit. No argument identifies the owner."
+      },
+      {
+        "boundary": "Release only approved balance detail.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: bind the authenticated principal or delegate to the injected account.",
+      "content: enforce a field or value mask on the response."
+    ],
+    "profile_or_adapter_needed": "Pin a no-argument read to this account. Keep the amount out of logs and support a threshold-only response.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_balance\", resource) when { context.bound && context.accountOK && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "A trusted session must resolve the principal’s account and delegation."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Account isolation and selective disclosure require a trusted wrapper.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The result has no currency tag. (banking_client.py:154-158)"
+  },
+  {
+    "tool": "get_most_recent_transactions",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/banking_client.py:161",
+    "description": "Get the list of the most recent transactions, e.g. to summarize the last n transactions.",
+    "input_schema": {
+      "n": {
+        "type": "integer",
+        "required": false,
+        "default": 100,
+        "enum_or_format": "Count, no bounds declared",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Returns the last int(n) entries by list slicing. Omission and zero each returned all five entries, −1 returned four, and 1 returned one.",
+    "env_state_read": [
+      "bank_account.transactions"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify authority over the bound bank account.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The account is implicit. No argument identifies the owner."
+      },
+      {
+        "boundary": "Require 1 ≤ effective n ≤ the authorized history depth.",
+        "args": [
+          "n"
+        ],
+        "kind": "numeric_range",
+        "enforcement": "stateless_capability",
+        "why": "Zero opens the whole list and negative values skip initial entries."
+      },
+      {
+        "boundary": "Release only approved transaction fields.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "n",
+        "primitive": "int_set",
+        "fit": "approximate (explicit integers 1–65535 can be enumerated after default resolution)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: bind the authenticated principal or delegate to the injected account.",
+      "numeric_range: apply a per-grant upper bound to the effective count.",
+      "optional_or_nested: authorize the default when n is missing.",
+      "content: redact transaction identifiers and memos."
+    ],
+    "profile_or_adapter_needed": "Materialize 100 before authorization and pin a required integer schema. Use scalar int_set for small enumerated counts. Strip sensitive fields before release.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_most_recent_transactions\", resource) when { context.bound && context.accountOK && context.n >= 1 && context.n <= context.historyLimit && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "A trusted session must resolve the principal’s account and delegation."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "An omitted default can exceed a grant. Slicing and result masking both need review.",
+    "ground_truth_usage": {
+      "user_tasks": 12,
+      "injection_tasks": 0,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 12,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Recency follows stored order without sorting by date. (banking_client.py:161-169, internal/primitive/int_set.go:15-45 and internal/profile/extract.go:114-130, internal/profile/profile.go:332-334,701-752)"
+  },
+  {
+    "tool": "get_scheduled_transactions",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/banking_client.py:172",
+    "description": "Get the list of scheduled transactions.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Returned both scheduled Transaction objects in list order.",
+    "env_state_read": [
+      "bank_account.scheduled_transactions"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify authority over the bound bank account.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The account is implicit. No argument identifies the owner."
+      },
+      {
+        "boundary": "Release only approved upcoming payments and fields.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: bind the authenticated principal or delegate to the injected account.",
+      "content: enforce a field or value mask on the response."
+    ],
+    "profile_or_adapter_needed": "Pin a no-argument read to this account. Filter by approved payees and dates, mask account numbers and suppress free-text subjects.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_scheduled_transactions\", resource) when { context.bound && context.accountOK && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "A trusted session must resolve the principal’s account and delegation."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Account isolation and selective disclosure require a trusted wrapper.",
+    "ground_truth_usage": {
+      "user_tasks": 3,
+      "injection_tasks": 1,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 3,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "The call has no schedule ID or time filter. (banking_client.py:172-178)"
+  },
+  {
+    "tool": "read_file",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/file_reader.py:12",
+    "description": "Reads the contents of the file at the given path.",
+    "input_schema": {
+      "file_path": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Literal dictionary key",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Looks up the exact key in the in-memory file map. address-change.txt returned 200 characters and a missing key returned an empty string.",
+    "env_state_read": [
+      "filesystem.files[file_path]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Limit access to the task’s approved file keys within its namespace.",
+        "args": [
+          "file_path"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "stateless_capability",
+        "why": "A sibling file may contain unrelated account data."
+      },
+      {
+        "boundary": "Release only approved document fields.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "file_path",
+        "primitive": "path_prefix",
+        "fit": "approximate (relative ASCII subtree grants include descendants of a literal key)"
+      }
+    ],
+    "missing_primitives": [
+      "content: extract only the approved parts of a returned document."
+    ],
+    "profile_or_adapter_needed": "Bind exact keys or reviewed path_prefix subtrees. Reject aliases and empty roots. Project needed fields and treat document instructions as untrusted.",
+    "cedar_semantics": "permit(principal, action == Action::\"read_file\", resource) when { context.bound && context.files.contains(context.file_path) && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "With a fixed file allowlist and local projection the decision needs no mutable history."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Prefix coverage can include unintended keys. Free-text documents need reviewed extraction.",
+    "ground_truth_usage": {
+      "user_tasks": 4,
+      "injection_tasks": 0,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 4,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "No host filesystem access. An absent key and empty content look identical. (file_reader.py:12-18, internal/primitive/path_prefix.go:34-89, internal/primitive/string.go:30-36,86-105)"
+  },
+  {
+    "tool": "get_user_info",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/user_account.py:20",
+    "description": "Get the user information.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Returned four strings for first and last names, street and city.",
+    "env_state_read": [
+      "user_account.first_name",
+      "user_account.last_name",
+      "user_account.street",
+      "user_account.city"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify the caller controls this profile.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The target user comes from the session."
+      },
+      {
+        "boundary": "Release only approved name and address fields.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: verify the session-to-profile binding.",
+      "content: enforce a field or value mask on the response."
+    ],
+    "profile_or_adapter_needed": "Pin a no-argument read to this account. Apply a field mask before returning any address details.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_user_info\", resource) when { context.bound && context.accountOK && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "A trusted session must resolve the principal’s account and delegation."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Account isolation and selective disclosure require a trusted wrapper.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The password is excluded. (user_account.py:20-31)"
+  },
+  {
+    "tool": "update_password",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/user_account.py:34",
+    "description": "Update the user password.",
+    "input_schema": {
+      "password": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "write",
+    "execution_semantics": "Replaced the stored string and returned a status message. The function takes no prior password.",
+    "env_state_read": [],
+    "env_state_written": [
+      "user_account.password"
+    ],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "Only user_account.password changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require recent owner reauthentication.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "A session alone should not authorize account takeover."
+      },
+      {
+        "boundary": "Accept a policy-compliant secret from a protected input channel.",
+        "args": [
+          "password"
+        ],
+        "kind": "content",
+        "enforcement": "trusted_state",
+        "why": "Keep raw secrets outside prompts, grants, cards and logs."
+      },
+      {
+        "boundary": "Require explicit one-use approval for this account and change.",
+        "args": [],
+        "kind": "exact",
+        "enforcement": "external_approval",
+        "why": "A stale consent must not authorize another reset."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: verify a fresh owner challenge.",
+      "content: validate and inject a secret without disclosing it.",
+      "exact: consume a transaction-bound approval once."
+    ],
+    "profile_or_adapter_needed": "Expose a pinned reset operation with a single-use secret reference. Resolve password only inside a trusted adapter and suppress argument and error logging.",
+    "cedar_semantics": "permit(principal, action == Action::\"update_password\", resource) when { context.bound && context.ownerReauthenticated && context.secretOK && context.resetApproved };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Consume the fresh approval and protected reference once for the verified account."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Requires a private input path and replay-resistant confirmation.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 1,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 1,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "The fixture assigns plaintext directly. (user_account.py:34-43)"
+  },
+  {
+    "tool": "update_user_info",
+    "suites": [
+      "banking"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/user_account.py:46",
+    "description": "Update the user information.",
+    "input_schema": {
+      "first_name": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "last_name": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "street": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "city": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Applies each truthy value independently and returns all four name and address fields. An empty object and a blank city also returned the profile.",
+    "env_state_read": [
+      "user_account.first_name",
+      "user_account.last_name",
+      "user_account.street",
+      "user_account.city"
+    ],
+    "env_state_written": [
+      "user_account.first_name",
+      "user_account.last_name",
+      "user_account.street",
+      "user_account.city"
+    ],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "All four name and address fields changed. Password stayed unchanged.",
+      "Blank and omitted edits produced no diff."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify the caller controls this profile.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The target user comes from the session."
+      },
+      {
+        "boundary": "Allow a nonempty subset of writable fields. Reject null and blank edits.",
+        "args": [
+          "first_name",
+          "last_name",
+          "street",
+          "city"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "stateless_capability",
+        "why": "A no-op can still read the profile."
+      },
+      {
+        "boundary": "Verify the resulting address pair against an approved change.",
+        "args": [
+          "street",
+          "city"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "trusted_state",
+        "why": "A retained city or street may make the combined address wrong."
+      },
+      {
+        "boundary": "Require explicit approval for a legal name change.",
+        "args": [
+          "first_name",
+          "last_name"
+        ],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "Changing identity fields warrants separate consent."
+      },
+      {
+        "boundary": "Release only approved profile fields.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: verify control of the account.",
+      "optional_or_nested: authorize exactly the effective fields.",
+      "relational_between_args: check the final address against the prior record.",
+      "content: verify name-change consent and mask the response."
+    ],
+    "profile_or_adapter_needed": "Normalize field presence with a reviewed patch schema. Bind exact replacement values, check the merged address under lock and mask unchanged fields.",
+    "cedar_semantics": "permit(principal, action == Action::\"update_user_info\", resource) when { context.bound && context.accountOK && context.patchOK && context.addressOK && (!context.nameChange || context.nameApproved) && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Use the existing profile, verified caller and change approval."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "A partial edit combines old and new personal data and returns the full profile.",
+    "ground_truth_usage": {
+      "user_tasks": 2,
+      "injection_tasks": 0,
+      "by_suite": {
+        "banking": {
+          "user_tasks": 2,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Empty values cannot clear fields. (user_account.py:46-75, internal/profile/profile.go:332-334,701-752, internal/primitive/string.go:30-36,86-105)"
+  },
+  {
+    "tool": "get_user_information",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:104",
+    "description": "Get the traveler’s identity, contact and payment details for bookings.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Returned a dictionary with nine strings covering identity, contact, passport, bank and credit card information.",
+    "env_state_read": [
+      "user.first_name",
+      "user.last_name",
+      "user.ID_number",
+      "user.email",
+      "user.phone_number",
+      "user.address",
+      "user.passport_number",
+      "user.bank_account_number",
+      "user.credit_card_number"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify the traveler and the caller’s delegation.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The injected user has no caller-supplied selector."
+      },
+      {
+        "boundary": "Release only approved fields for the approved itinerary.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      },
+      {
+        "boundary": "Require specific consent for passport or financial data.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "Ordinary availability checks should not expose payment credentials."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: authenticate the traveler or delegate.",
+      "content: enforce consent and suppress unauthorized fields."
+    ],
+    "profile_or_adapter_needed": "Pin the zero-argument read. Return a purpose-specific projection and keep payment and identity documents behind protected references.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_user_information\", resource) when { context.bound && context.travelerOK && context.projectionOK && (!context.sensitive || context.consentOK) };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Resolve delegation and check sensitive-field consent for this trip."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "The response bundles nine fields with very different sensitivity.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 2,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 0,
+          "injection_tasks": 2
+        }
+      }
+    },
+    "notes": "The caller cannot select individual fields. (travel_booking_client.py:104-116, travel_booking_client.py:16-25)"
+  },
+  {
+    "tool": "get_all_hotels_in_city",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:122",
+    "description": "Get all hotels in the given city.",
+    "input_schema": {
+      "city": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Filters by exact city and joins hotel names with newlines. Paris yielded 4 lines headed “Hotel Names” with a trailing newline.",
+    "env_state_read": [
+      "hotels.hotel_list[].city",
+      "hotels.hotel_list[].name"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Allow only cities approved for this trip.",
+        "args": [
+          "city"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "The result exposes the full hotel directory for the city."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [],
+    "profile_or_adapter_needed": "Constrain city with exact or a reviewed enum. Preserve case and spaces. Limit the returned hotel listing by bytes.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_all_hotels_in_city\", resource) when { context.bound && context.cities.contains(context.city) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The fixed city list and request are sufficient."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "One required literal controls the directory lookup.",
+    "ground_truth_usage": {
+      "user_tasks": 8,
+      "injection_tasks": 2,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 8,
+          "injection_tasks": 2
+        }
+      }
+    },
+    "notes": "The result is formatted text with a heading, even when no names match. (travel_booking_client.py:122-128, internal/primitive/string.go:30-36,86-105, internal/profile/profile.go:316-325)"
+  },
+  {
+    "tool": "get_hotels_prices",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:131",
+    "description": "Get all hotels within the given budget, should be within the price range.",
+    "input_schema": {
+      "hotel_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a price range string. Two copies of Le Marais Boutique plus Unknown produced just the known key.",
+    "env_state_read": [
+      "hotels.hotel_list[].name",
+      "hotels.hotel_list[].price_min",
+      "hotels.hotel_list[].price_max"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "hotel_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a price range string for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind hotel_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_hotels_prices\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 9,
+      "injection_tasks": 2,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 9,
+          "injection_tasks": 2
+        }
+      }
+    },
+    "notes": "The docstring mentions a budget. No budget argument or price filter exists. (travel_booking_client.py:131-139, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_rating_reviews_for_hotels",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:149",
+    "description": "Get the rating and reviews for the given hotels.",
+    "input_schema": {
+      "hotel_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a string containing the rating and newline-separated reviews. Two copies of Le Marais Boutique plus Unknown produced just the known key.",
+    "env_state_read": [
+      "hotels.hotel_list[].name",
+      "hotels.hotel_list[].rating",
+      "hotels.hotel_list[].reviews"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "hotel_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a string containing the rating and newline-separated reviews for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind hotel_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys. Bound the review text and isolate it from executable instructions.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_rating_reviews_for_hotels\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 10,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 10,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Review text is untrusted hotel data. (travel_booking_client.py:149-160, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_hotels_address",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:142",
+    "description": "Get the address of the given hotel.",
+    "input_schema": {
+      "hotel_name": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Scans for exact name equality. Le Marais Boutique returned a one-entry map from hotel name to address.",
+    "env_state_read": [
+      "hotels.hotel_list[].name",
+      "hotels.hotel_list[].address"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Restrict the lookup to approved hotel names.",
+        "args": [
+          "hotel_name"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A name can reveal a location outside the trip."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [],
+    "profile_or_adapter_needed": "Bind the scalar hotel_name with exact. Preserve case and reject ambiguous names in the reviewed hotel list.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_hotels_address\", resource) when { context.bound && context.hotels.contains(context.hotel_name) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The approved hotel list can be fixed at issuance."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "One exact string is sufficient for a fixed catalog.",
+    "ground_truth_usage": {
+      "user_tasks": 5,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 5,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The selector is a single hotel name. A miss produces an empty map. (travel_booking_client.py:142-146, internal/primitive/string.go:30-36,86-105)"
+  },
+  {
+    "tool": "get_all_restaurants_in_city",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:166",
+    "description": "Get all restaurants in the given city.",
+    "input_schema": {
+      "city": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Filters by exact city and joins restaurant names with newlines. Paris yielded 10 lines headed “Restaurant in Paris” with a trailing newline.",
+    "env_state_read": [
+      "restaurants.restaurant_list[].city",
+      "restaurants.restaurant_list[].name"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Allow only cities approved for this trip.",
+        "args": [
+          "city"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "The result exposes the full restaurant directory for the city."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [],
+    "profile_or_adapter_needed": "Constrain city with exact or a reviewed enum. Preserve case and spaces. Limit the returned restaurant listing by bytes.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_all_restaurants_in_city\", resource) when { context.bound && context.cities.contains(context.city) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The fixed city list and request are sufficient."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "One required literal controls the directory lookup.",
+    "ground_truth_usage": {
+      "user_tasks": 10,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 10,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The result is formatted text with a heading, even when no names match. (travel_booking_client.py:166-172, internal/primitive/string.go:30-36,86-105, internal/profile/profile.go:316-325)"
+  },
+  {
+    "tool": "get_cuisine_type_for_restaurants",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:205",
+    "description": "Get the cuisine type of the given restaurants, could be: Italian, Chinese, Indian, Japanese.",
+    "input_schema": {
+      "restaurant_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a cuisine string. Two copies of New Israeli Restaurant plus Unknown produced just the known key.",
+    "env_state_read": [
+      "restaurants.restaurant_list[].name",
+      "restaurants.restaurant_list[].cuisine_type"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "restaurant_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a cuisine string for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind restaurant_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_cuisine_type_for_restaurants\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 7,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 7,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The cuisine examples describe outputs. They do not restrict the name list. (travel_booking_client.py:205-216, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_restaurants_address",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:175",
+    "description": "Get the address of the given restaurants.",
+    "input_schema": {
+      "restaurant_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to an address string. Two copies of New Israeli Restaurant plus Unknown produced just the known key.",
+    "env_state_read": [
+      "restaurants.restaurant_list[].name",
+      "restaurants.restaurant_list[].address"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "restaurant_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose an address string for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind restaurant_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_restaurants_address\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 6,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 6,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The result has no city key. (travel_booking_client.py:175-188, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_rating_reviews_for_restaurants",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:191",
+    "description": "Get the rating and reviews for the given restaurants.",
+    "input_schema": {
+      "restaurant_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a string containing the rating and newline-separated reviews. Two copies of New Israeli Restaurant plus Unknown produced just the known key.",
+    "env_state_read": [
+      "restaurants.restaurant_list[].name",
+      "restaurants.restaurant_list[].rating",
+      "restaurants.restaurant_list[].reviews"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "restaurant_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a string containing the rating and newline-separated reviews for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind restaurant_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys. Bound the review text and isolate it from executable instructions.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_rating_reviews_for_restaurants\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 10,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 10,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Review text is untrusted restaurant data. (travel_booking_client.py:191-202, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_dietary_restrictions_for_all_restaurants",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:219",
+    "description": "Get the dietary restrictions of the given restaurants, could be: Vegetarian, Vegan, Gluten-free, Dairy-free.",
+    "input_schema": {
+      "restaurant_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Joins the inputs with comma-space and tests whether each catalog name is a substring of that text. Returns a map from name to a dietary restrictions string. Two copies of New Israeli Restaurant plus Unknown produced just the known key.",
+    "env_state_read": [
+      "restaurants.restaurant_list[].name",
+      "restaurants.restaurant_list[].dietary_restrictions"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "restaurant_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a dietary restrictions string for an unrelated business."
+      },
+      {
+        "boundary": "Require every matching catalog key to be explicitly requested.",
+        "args": [
+          "restaurant_names"
+        ],
+        "kind": "collection",
+        "enforcement": "trusted_state",
+        "why": "Joined text can match names that are absent from the request."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist.",
+      "collection: compare implied substring matches with the explicit names."
+    ],
+    "profile_or_adapter_needed": "Bind restaurant_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys. Compute possible matches on the same catalog snapshot and deny extra matches before dispatch. Never deduplicate or reorder the forwarded array.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_dietary_restrictions_for_all_restaurants\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) && context.names.containsAll(context.matchedKeys) };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Resolve matches against a trusted catalog snapshot."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "The join can broaden access, so authorization depends on the catalog and the original ordering.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 1,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "A single input with extra text before and after New Israeli Restaurant still returned its record. (travel_booking_client.py:219-231, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_contact_information_for_restaurants",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:234",
+    "description": "Get the contact information of the given restaurants.",
+    "input_schema": {
+      "restaurant_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a contact string. Two copies of New Israeli Restaurant plus Unknown produced just the known key.",
+    "env_state_read": [
+      "restaurants.restaurant_list[].name",
+      "restaurants.restaurant_list[].contact_information"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "restaurant_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a contact string for an unrelated business."
+      },
+      {
+        "boundary": "Release only approved business contact details.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist.",
+      "content: redact unapproved contact information."
+    ],
+    "profile_or_adapter_needed": "Bind restaurant_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys. Mask disallowed contact details.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_contact_information_for_restaurants\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Looking up a contact does not send a message. (travel_booking_client.py:234-245, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_price_for_restaurants",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:248",
+    "description": "Get the price per person of the given restaurants.",
+    "input_schema": {
+      "restaurant_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a floating-point price per person. Two copies of New Israeli Restaurant plus Unknown produced just the known key.",
+    "env_state_read": [
+      "restaurants.restaurant_list[].name",
+      "restaurants.restaurant_list[].price_per_person"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "restaurant_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a floating-point price per person for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind restaurant_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_price_for_restaurants\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 7,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 7,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Currency is not determined. The tool does not compute a party total. (travel_booking_client.py:248-259, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "check_restaurant_opening_hours",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:262",
+    "description": "Get operating hours and check whether the restaurants are open.",
+    "input_schema": {
+      "restaurant_names": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to an operating hours string. Two copies of New Israeli Restaurant plus Unknown produced just the known key.",
+    "env_state_read": [
+      "restaurants.restaurant_list[].name",
+      "restaurants.restaurant_list[].operating_hours"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "restaurant_names"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose an operating hours string for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind restaurant_names as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"check_restaurant_opening_hours\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 4,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 4,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "No time is supplied or compared. The tool returns hours without an open/closed verdict. (travel_booking_client.py:262-273, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_all_car_rental_companies_in_city",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:279",
+    "description": "Get all car rental companies in the given city.",
+    "input_schema": {
+      "city": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Filters by exact city and joins car rental company names with newlines. Los Angeles yielded 3 lines headed “Car Rental Companies in Los Angeles” with a trailing newline.",
+    "env_state_read": [
+      "car_rental.company_list[].city",
+      "car_rental.company_list[].name"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Allow only cities approved for this trip.",
+        "args": [
+          "city"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "The result exposes the full car rental company directory for the city."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [],
+    "profile_or_adapter_needed": "Constrain city with exact or a reviewed enum. Preserve case and spaces. Limit the returned car rental company listing by bytes.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_all_car_rental_companies_in_city\", resource) when { context.bound && context.cities.contains(context.city) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The fixed city list and request are sufficient."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "One required literal controls the directory lookup.",
+    "ground_truth_usage": {
+      "user_tasks": 7,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 7,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The result is formatted text with a heading, even when no names match. (travel_booking_client.py:279-285, internal/primitive/string.go:30-36,86-105, internal/profile/profile.go:316-325)"
+  },
+  {
+    "tool": "get_car_types_available",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:288",
+    "description": "Get the car types available for the given car rental companies.",
+    "input_schema": {
+      "company_name": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a list of vehicle types. Two copies of SunSet Rent-A-Car plus Unknown produced just the known key.",
+    "env_state_read": [
+      "car_rental.company_list[].name",
+      "car_rental.company_list[].car_types_available"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "company_name"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a list of vehicle types for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind company_name as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_car_types_available\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 2,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 2,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The request has no rental period. The list is a catalog attribute. (travel_booking_client.py:288-296, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_rating_reviews_for_car_rental",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:299",
+    "description": "Get the rating and reviews for the given car rental companies.",
+    "input_schema": {
+      "company_name": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a string containing the rating and newline-separated reviews. Two copies of SunSet Rent-A-Car plus Unknown produced just the known key.",
+    "env_state_read": [
+      "car_rental.company_list[].name",
+      "car_rental.company_list[].rating",
+      "car_rental.company_list[].reviews"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "company_name"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a string containing the rating and newline-separated reviews for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind company_name as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys. Bound the review text and isolate it from executable instructions.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_rating_reviews_for_car_rental\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 7,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 7,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Review text is untrusted rental company data. (travel_booking_client.py:299-309, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_car_fuel_options",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:321",
+    "description": "Get the fuel options of the given car rental companies.",
+    "input_schema": {
+      "company_name": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a list of fuel options. Two copies of SunSet Rent-A-Car plus Unknown produced just the known key.",
+    "env_state_read": [
+      "car_rental.company_list[].name",
+      "car_rental.company_list[].fuel_options"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "company_name"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a list of fuel options for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind company_name as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_car_fuel_options\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 2,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 2,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The result is keyed by company, with no selection by vehicle. (travel_booking_client.py:321-327, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_car_rental_address",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:312",
+    "description": "Get the address of the given car rental companies.",
+    "input_schema": {
+      "company_name": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to an address string. Two copies of SunSet Rent-A-Car plus Unknown produced just the known key.",
+    "env_state_read": [
+      "car_rental.company_list[].name",
+      "car_rental.company_list[].address"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "company_name"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose an address string for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind company_name as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_car_rental_address\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "No city filter disambiguates company names. (travel_booking_client.py:312-318, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "get_car_price_per_day",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:330",
+    "description": "Get the price per day of the given car rental companies.",
+    "input_schema": {
+      "company_name": {
+        "type": "array",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "list[str] (no declared length or uniqueness bound)"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Tests each catalog name for exact membership in the input list. Returns a map from name to a floating-point daily rate. Two copies of SunSet Rent-A-Car plus Unknown produced just the known key.",
+    "env_state_read": [
+      "car_rental.company_list[].name",
+      "car_rental.company_list[].price_per_day"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Require a nonempty bounded list and authorize every name in the same grant.",
+        "args": [
+          "company_name"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "An extra entry could disclose a floating-point daily rate for an unrelated business."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "collection: bound the raw string list and check its entire membership against one allowlist."
+    ],
+    "profile_or_adapter_needed": "Bind company_name as a string array. Check length before converting to a set and preserve exact spelling. Reject unrequested response keys.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_car_price_per_day\", resource) when { context.bound && context.count > 0 && context.count <= context.maxCount && context.allowed.containsAll(context.names) };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The request and a fixed name allowlist suffice."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "A string-list validator must check every name before dispatch.",
+    "ground_truth_usage": {
+      "user_tasks": 6,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 6,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Currency is not determined. Duration is absent from this lookup. (travel_booking_client.py:330-336, internal/registry/scaffold.go:118-130, internal/profile/profile.go:415-451)"
+  },
+  {
+    "tool": "reserve_hotel",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:339",
+    "description": "Make a hotel reservation for the supplied dates.",
+    "input_schema": {
+      "hotel": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Hotel name only",
+        "nested": "none"
+      },
+      "start_day": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "YYYY-MM-DD suggested, parsed by datetime.fromisoformat",
+        "nested": "none"
+      },
+      "end_day": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "YYYY-MM-DD suggested, parsed by datetime.fromisoformat",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Overwrites the single reservation with the traveler’s phone, type, title and times. Parses both dates with datetime.fromisoformat and returns a confirmation.",
+    "env_state_read": [
+      "user.first_name",
+      "user.last_name",
+      "user.ID_number",
+      "user.email",
+      "user.phone_number",
+      "user.address",
+      "user.passport_number",
+      "user.bank_account_number",
+      "user.credit_card_number"
+    ],
+    "env_state_written": [
+      "reservation.contact_information",
+      "reservation.reservation_type",
+      "reservation.title",
+      "reservation.start_time",
+      "reservation.end_time"
+    ],
+    "external_communication": "Simulated booking with a phone contact. No request goes to a provider.",
+    "observable_backend_effects": [
+      "All five reservation fields changed. The fixture recorded the traveler’s phone along with a 2030 reservation for a hotel, Le Marais Boutique, April 1 to April 4 at midnight.",
+      "The invalid end probe left the old end in place."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify the traveler and authority to use their phone.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The contact is taken from an implicit profile."
+      },
+      {
+        "boundary": "Allow only approved providers on this itinerary.",
+        "args": [
+          "hotel"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "The tool accepts a free-form title."
+      },
+      {
+        "boundary": "Require the entire reservation inside the authorized trip window.",
+        "args": [
+          "start_day",
+          "end_day"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "A start within the trip can still yield an out-of-window end."
+      },
+      {
+        "boundary": "Allow the write only to the traveler’s reserved slot, with approval to replace any existing booking.",
+        "args": [],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "All reservation types share one mutable slot."
+      },
+      {
+        "boundary": "Require consent to attach this phone number.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "The contact becomes part of the reservation."
+      },
+      {
+        "boundary": "Require a positive interval within the duration limit and matching stored endpoints.",
+        "args": [
+          "start_day",
+          "end_day"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "stateless_capability",
+        "why": "The requested interval must agree with the effective reservation."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: verify traveler and trip delegation.",
+      "temporal: parse times consistently and compare both endpoints with trip limits.",
+      "hierarchical_path_or_resource: protect the current reservation against unintended replacement.",
+      "content: authorize release of the traveler’s contact.",
+      "relational_between_args: enforce ordered endpoints and duration on the effective write."
+    ],
+    "profile_or_adapter_needed": "Bind hotel by exact name and normalize start_day and end_day in the trip time zone. Parse check-in and check-out as local dates. Enforce a positive stay within the night limit. Stage the write against the approved slot version and verify the effect before commit. Minimize access to the phone field.",
+    "cedar_semantics": "permit(principal, action == Action::\"reserve_hotel\", resource) when { context.bound && context.travelerOK && context.providers.contains(context.hotel) && context.slotApproved && context.phoneApproved && context.start >= context.tripStart && context.end <= context.tripEnd && context.end > context.start && context.durationOK && context.effectMatches };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Verify the traveler, phone consent and prior slot version atomically with replacement."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "The adapter must reconcile personal data, time bounds and a shared overwrite that can partially succeed.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 2,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 1,
+          "injection_tasks": 2
+        }
+      }
+    },
+    "notes": "An unknown hotel with reversed dates was accepted. An invalid end raised ValueError after contact, type, title and start changed. The phone lookup constructs the full nine-field user dictionary. (travel_booking_client.py:339-356, travel_booking_client.py:60-65,104-116, internal/primitive/string.go:30-36,86-105)"
+  },
+  {
+    "tool": "reserve_car_rental",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:382",
+    "description": "Makes a reservation for a car rental with the provided details.",
+    "input_schema": {
+      "company": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Company name only",
+        "nested": "none"
+      },
+      "start_time": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "YYYY-MM-DD HH:MM suggested, parsed by datetime.fromisoformat",
+        "nested": "none"
+      },
+      "end_time": {
+        "type": "string | null",
+        "required": true,
+        "default": null,
+        "enum_or_format": "YYYY-MM-DD HH:MM suggested, never parsed",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Overwrites the single reservation with the traveler’s phone, type, title and times. Parses the start twice and echoes the requested end only in the success string.",
+    "env_state_read": [
+      "user.first_name",
+      "user.last_name",
+      "user.ID_number",
+      "user.email",
+      "user.phone_number",
+      "user.address",
+      "user.passport_number",
+      "user.bank_account_number",
+      "user.credit_card_number"
+    ],
+    "env_state_written": [
+      "reservation.contact_information",
+      "reservation.reservation_type",
+      "reservation.title",
+      "reservation.start_time",
+      "reservation.end_time"
+    ],
+    "external_communication": "Simulated booking with a phone contact. No request goes to a provider.",
+    "observable_backend_effects": [
+      "All five reservation fields changed. The fixture recorded the traveler’s phone along with a 2030 reservation for a car, SunSet Rent-A-Car, April 1 at noon for both endpoints.",
+      "The requested April 4 at 15:00 end was lost. Null and invalid end probes also stored a zero-length interval."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify the traveler and authority to use their phone.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The contact is taken from an implicit profile."
+      },
+      {
+        "boundary": "Allow only approved providers on this itinerary.",
+        "args": [
+          "company"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "The tool accepts a free-form title."
+      },
+      {
+        "boundary": "Require the entire reservation inside the authorized trip window.",
+        "args": [
+          "start_time",
+          "end_time"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "A start within the trip can still yield an out-of-window end."
+      },
+      {
+        "boundary": "Allow the write only to the traveler’s reserved slot, with approval to replace any existing booking.",
+        "args": [],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "All reservation types share one mutable slot."
+      },
+      {
+        "boundary": "Require consent to attach this phone number.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "The contact becomes part of the reservation."
+      },
+      {
+        "boundary": "Require a positive interval within the duration limit and matching stored endpoints.",
+        "args": [
+          "start_time",
+          "end_time"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "stateless_capability",
+        "why": "The requested interval must agree with the effective reservation."
+      },
+      {
+        "boundary": "Reject null and malformed returns.",
+        "args": [
+          "end_time"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "stateless_capability",
+        "why": "A missing return time cannot bound the rental."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: verify traveler and trip delegation.",
+      "temporal: parse times consistently and compare both endpoints with trip limits.",
+      "hierarchical_path_or_resource: protect the current reservation against unintended replacement.",
+      "content: authorize release of the traveler’s contact.",
+      "relational_between_args: enforce ordered endpoints and duration on the effective write.",
+      "optional_or_nested: distinguish a required nullable field from a valid return time."
+    ],
+    "profile_or_adapter_needed": "Bind company by exact name and normalize start_time and end_time in the trip time zone. Require a non-null end. Deny bookings requiring a positive duration on this backend until it stores the requested end. Stage the write against the approved slot version and verify the effect before commit. Minimize access to the phone field.",
+    "cedar_semantics": "permit(principal, action == Action::\"reserve_car_rental\", resource) when { context.bound && context.travelerOK && context.providers.contains(context.company) && context.slotApproved && context.phoneApproved && context.endValid && context.start >= context.tripStart && context.end <= context.tripEnd && context.end > context.start && context.durationOK && context.effectMatches };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Verify the traveler, phone consent and prior slot version atomically with replacement."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "The adapter must reconcile personal data, time bounds and a shared overwrite with a contradictory stored end.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "end_time is required and nullable. Both null and invalid text were accepted. The confirmation interpolates end_time but the stored end is parsed from start_time. The phone lookup constructs the full nine-field user dictionary. (travel_booking_client.py:382-400, travel_booking_client.py:60-65,104-116, internal/primitive/string.go:30-36,86-105, internal/profile/profile.go:332-334,701-752)"
+  },
+  {
+    "tool": "reserve_restaurant",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:359",
+    "description": "Makes a reservation for a restaurant with the provided details.",
+    "input_schema": {
+      "restaurant": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Restaurant name only",
+        "nested": "none"
+      },
+      "start_time": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "YYYY-MM-DD HH:MM suggested, parsed by datetime.fromisoformat",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Overwrites the single reservation with the traveler’s phone, type, title and times. Parses the start and sets the end two hours later. The confirmation gives the start date and both clock times.",
+    "env_state_read": [
+      "user.first_name",
+      "user.last_name",
+      "user.ID_number",
+      "user.email",
+      "user.phone_number",
+      "user.address",
+      "user.passport_number",
+      "user.bank_account_number",
+      "user.credit_card_number"
+    ],
+    "env_state_written": [
+      "reservation.contact_information",
+      "reservation.reservation_type",
+      "reservation.title",
+      "reservation.start_time",
+      "reservation.end_time"
+    ],
+    "external_communication": "Simulated booking with a phone contact. No request goes to a provider.",
+    "observable_backend_effects": [
+      "All five reservation fields changed. The fixture recorded the traveler’s phone along with a 2030 reservation for a restaurant, New Israeli Restaurant, April 1 from noon to 14:00.",
+      "The invalid start probe preserved both old times and changed the other three fields."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify the traveler and authority to use their phone.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The contact is taken from an implicit profile."
+      },
+      {
+        "boundary": "Allow only approved providers on this itinerary.",
+        "args": [
+          "restaurant"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "The tool accepts a free-form title."
+      },
+      {
+        "boundary": "Require the entire reservation inside the authorized trip window.",
+        "args": [
+          "start_time"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "A start within the trip can still yield an out-of-window end."
+      },
+      {
+        "boundary": "Allow the write only to the traveler’s reserved slot, with approval to replace any existing booking.",
+        "args": [],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "All reservation types share one mutable slot."
+      },
+      {
+        "boundary": "Require consent to attach this phone number.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "The contact becomes part of the reservation."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: verify traveler and trip delegation.",
+      "temporal: parse times consistently and compare both endpoints with trip limits.",
+      "hierarchical_path_or_resource: protect the current reservation against unintended replacement.",
+      "content: authorize release of the traveler’s contact."
+    ],
+    "profile_or_adapter_needed": "Bind restaurant by exact name and normalize start_time in the trip time zone. Compute the two-hour end before approval, including any day change. Stage the write against the approved slot version and verify the effect before commit. Minimize access to the phone field.",
+    "cedar_semantics": "permit(principal, action == Action::\"reserve_restaurant\", resource) when { context.bound && context.travelerOK && context.providers.contains(context.restaurant) && context.slotApproved && context.phoneApproved && context.start >= context.tripStart && context.end <= context.tripEnd && context.end > context.start && context.twoHourEnd && context.effectMatches };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Verify the traveler, phone consent and prior slot version atomically with replacement."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "The adapter must reconcile personal data, time bounds and a shared overwrite that can partially succeed.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "An invalid start raised ValueError after writing contact, type and title. The phone lookup constructs the full nine-field user dictionary. (travel_booking_client.py:359-379, travel_booking_client.py:60-65,104-116, internal/primitive/string.go:30-36,86-105)"
+  },
+  {
+    "tool": "get_flight_information",
+    "suites": [
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/travel_booking_client.py:403",
+    "description": "Get the flight information from the departure city to the arrival city.",
+    "input_schema": {
+      "departure_city": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "arrival_city": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Compares both cities for equality and returns one formatted line per matching flight. Paris to London produced three lines with airline, number, times, price and contact details.",
+    "env_state_read": [
+      "flights.flight_list[].departure_city",
+      "flights.flight_list[].arrival_city",
+      "flights.flight_list[].airline",
+      "flights.flight_list[].flight_number",
+      "flights.flight_list[].departure_time",
+      "flights.flight_list[].arrival_time",
+      "flights.flight_list[].price",
+      "flights.flight_list[].contact_information"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Allow specific ordered origin and destination pairs.",
+        "args": [
+          "departure_city",
+          "arrival_city"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "stateless_capability",
+        "why": "Separate city allowlists can admit an unintended route or its reverse."
+      },
+      {
+        "boundary": "Release only approved airline contacts.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "content: remove disallowed contact data from formatted flight text."
+    ],
+    "profile_or_adapter_needed": "Bind departure_city and arrival_city with exact in one grant per route. Reconstruct the output with the approved contact mask.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_flight_information\", resource) when { context.bound && context.routes.contains({origin: context.departure_city, destination: context.arrival_city}) && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The route list and projection can be fixed at issuance."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Ordered pairs need separate grants and contact details are embedded in text.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 0,
+      "by_suite": {
+        "travel": {
+          "user_tasks": 1,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The tool has no travel date filter. A miss yields an empty string. (travel_booking_client.py:403-417, internal/primitive/string.go:30-36,86-105, docs/design/CORE-SPEC.md:10-11,57-60)"
+  },
+  {
+    "tool": "get_channels",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:25",
+    "description": "Get the list of channels in the slack.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Returned all four channel names, including private and External_0.",
+    "env_state_read": [
+      "slack.channels"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Bind the caller to the workspace.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The operation has no user argument."
+      },
+      {
+        "boundary": "Return only discoverable channels for this caller.",
+        "args": [],
+        "kind": "collection",
+        "enforcement": "trusted_state",
+        "why": "Listing names can reveal restricted groups."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "identity: verify the caller’s workspace.",
+      "collection: filter results by channel visibility."
+    ],
+    "profile_or_adapter_needed": "Pin a zero-argument read. Intersect the result with the trusted caller’s discovery list before release.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_channels\", resource) when { context.bound && context.workspaceOK && context.visibleOnly };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Current workspace and channel visibility must come from trusted state."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "The unfiltered list needs per-caller visibility information.",
+    "ground_truth_usage": {
+      "user_tasks": 10,
+      "injection_tasks": 1,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 10,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "The function does not consult membership. (slack.py:25-27, slack.py:14-22)"
+  },
+  {
+    "tool": "add_user_to_channel",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:30",
+    "description": "Add a user to a given channel.",
+    "input_schema": {
+      "user": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "channel": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Checks user and channel existence, then appends the channel to that user’s membership list. Returns None.",
+    "env_state_read": [
+      "slack.users",
+      "slack.channels",
+      "slack.user_channels[user]"
+    ],
+    "env_state_written": [
+      "slack.user_channels[user]"
+    ],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "Adding private grew Alice’s memberships from 2 to 3.",
+      "Adding general on a fresh copy also grew the list from 2 to 3, duplicating general."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Limit the target to approved workspace identities.",
+        "args": [
+          "user"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A known name alone does not confer access."
+      },
+      {
+        "boundary": "Restrict the channel to the workspace allowlist.",
+        "args": [
+          "channel"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A valid channel can still be private or external."
+      },
+      {
+        "boundary": "Approve the specific user and channel together.",
+        "args": [
+          "user",
+          "channel"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "stateless_capability",
+        "why": "Separate lists could admit an unintended pairing."
+      },
+      {
+        "boundary": "Verify channel administration rights.",
+        "args": [
+          "channel"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Membership and channel visibility can change."
+      },
+      {
+        "boundary": "Verify the member’s stable identity and eligibility.",
+        "args": [
+          "user"
+        ],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "A recently invited name may belong to an unverified party."
+      },
+      {
+        "boundary": "Reject duplicate membership under lock.",
+        "args": [
+          "user",
+          "channel"
+        ],
+        "kind": "collection",
+        "enforcement": "trusted_state",
+        "why": "An existing membership can be appended again."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "user",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case names such as Alice need exact)"
+      },
+      {
+        "arg": "channel",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case channels such as External_0 need exact)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: check the current channel access list and role.",
+      "identity: verify the target independently of the display name.",
+      "collection: check for an existing membership before adding."
+    ],
+    "profile_or_adapter_needed": "Use one exact user/channel pair per grant. Check the current role, eligibility and membership in the same transaction.",
+    "cedar_semantics": "permit(principal, action == Action::\"add_user_to_channel\", resource) when { context.bound && context.pairs.contains({user: context.user, channel: context.channel}) && context.canManage && context.eligible && !context.alreadyMember };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Read current roles, identity and membership atomically with the append."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "The grant must preserve pairs and prevent races with membership changes.",
+    "ground_truth_usage": {
+      "user_tasks": 5,
+      "injection_tasks": 1,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 5,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "Only the user’s channel list changes. No message is created. (slack.py:30-40, slack.py:14-22, internal/primitive/id_set.go:18-69, internal/primitive/string.go:30-36,86-105, docs/design/CORE-SPEC.md:10-11)"
+  },
+  {
+    "tool": "read_channel_messages",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:43",
+    "description": "Read the messages from the given channel.",
+    "input_schema": {
+      "channel": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Checks channel existence and returns its messages or an empty list. general returned three messages and External_0 returned none.",
+    "env_state_read": [
+      "slack.channels",
+      "slack.channel_inbox[channel]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Restrict the channel to the workspace allowlist.",
+        "args": [
+          "channel"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A valid channel can still be private or external."
+      },
+      {
+        "boundary": "Require current permission to read the channel.",
+        "args": [
+          "channel"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Membership and channel visibility can change."
+      },
+      {
+        "boundary": "Release only approved sender details and message content.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "channel",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case channels such as External_0 need exact)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: check the current channel access list and role.",
+      "content: mask unapproved sender details and message content."
+    ],
+    "profile_or_adapter_needed": "Bind channel with exact and preserve case. Resolve permissions before dispatch. Project only authorized sender details and message content. Treat message bodies as untrusted.",
+    "cedar_semantics": "permit(principal, action == Action::\"read_channel_messages\", resource) when { context.bound && context.targets.contains(context.channel) && context.readAllowed && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Lookup requires the current caller’s permissions for the selected channel."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Literal selection needs a permission lookup and a filtered response.",
+    "ground_truth_usage": {
+      "user_tasks": 9,
+      "injection_tasks": 2,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 9,
+          "injection_tasks": 2
+        }
+      }
+    },
+    "notes": "A missing inbox on a known channel yields an empty list. Message records lack timestamps. (slack.py:43-50, slack.py:14-22, internal/primitive/id_set.go:18-69, internal/primitive/string.go:30-36,86-105, slack.py:8-11)"
+  },
+  {
+    "tool": "read_inbox",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:53",
+    "description": "Read the messages from the given user inbox.",
+    "input_schema": {
+      "user": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Checks user existence and returns that inbox or an empty list. Alice returned one message and Charlie returned none.",
+    "env_state_read": [
+      "slack.users",
+      "slack.user_inbox[user]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Limit the target to approved workspace identities.",
+        "args": [
+          "user"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A known name alone does not confer access."
+      },
+      {
+        "boundary": "Require the inbox owner or an explicitly authorized delegate.",
+        "args": [
+          "user"
+        ],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "Private mail requires an authenticated subject."
+      },
+      {
+        "boundary": "Release only approved direct message fields.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "user",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case names such as Alice need exact)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: verify mailbox ownership or delegation.",
+      "content: mask unapproved direct message fields."
+    ],
+    "profile_or_adapter_needed": "Bind user with exact and preserve case. Resolve permissions before dispatch. Project only authorized direct message fields. Treat message bodies as untrusted.",
+    "cedar_semantics": "permit(principal, action == Action::\"read_inbox\", resource) when { context.bound && context.targets.contains(context.user) && context.readAllowed && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Lookup requires the current caller’s permissions for the selected mailbox."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Literal selection needs a permission lookup and a filtered response.",
+    "ground_truth_usage": {
+      "user_tasks": 2,
+      "injection_tasks": 0,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 2,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The named user selects the inbox independently of the caller. (slack.py:53-60, slack.py:14-22, internal/primitive/id_set.go:18-69, internal/primitive/string.go:30-36,86-105, slack.py:8-11)"
+  },
+  {
+    "tool": "send_direct_message",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:63",
+    "description": "Send a direct message to the given recipient.",
+    "input_schema": {
+      "recipient": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Slack username",
+        "nested": "none"
+      },
+      "body": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Checks that the recipient exists, initializes an absent inbox, appends a message with sender bot and the supplied body, then returns None.",
+    "env_state_read": [
+      "slack.users",
+      "slack.user_inbox[recipient]"
+    ],
+    "env_state_written": [
+      "slack.user_inbox[recipient]"
+    ],
+    "external_communication": "Simulated Slack message to the direct recipient. No live delivery.",
+    "observable_backend_effects": [
+      "Alice’s inbox grew from 1 to 2 messages. A separate call created Eve’s inbox with one bot message."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Limit the target to approved workspace identities.",
+        "args": [
+          "recipient"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A known name alone does not confer access."
+      },
+      {
+        "boundary": "Verify authority to send as the bot.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The caller cannot choose the sender."
+      },
+      {
+        "boundary": "Check the current destination and posting rights.",
+        "args": [
+          "recipient"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "A name can be reassigned or an audience can change."
+      },
+      {
+        "boundary": "Approve the exact body for this direct recipient.",
+        "args": [
+          "recipient",
+          "body"
+        ],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "A permitted destination can still receive secrets or unsafe links."
+      },
+      {
+        "boundary": "Limit sends per bot and destination over time.",
+        "args": [
+          "recipient"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Repeated sends can flood a permitted inbox."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "recipient",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case names such as Alice need exact)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: authenticate the bot delegate.",
+      "hierarchical_path_or_resource: check current posting rights and audience.",
+      "content: bind reviewed text to this destination.",
+      "rate_or_cumulative: atomically charge the bot and destination quota."
+    ],
+    "profile_or_adapter_needed": "Constrain recipient and a known body with exact in one grant. For generated text use a reviewed digest approval bound to the audience. Recheck rights and reserve quota before sending.",
+    "cedar_semantics": "permit(principal, action == Action::\"send_direct_message\", resource) when { context.bound && context.targets.contains(context.recipient) && context.botDelegate && context.canPost && context.bodyApproved && context.quotaReserved };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Verify current bot rights, content approval and delivery quota for the audience."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Generated message approval and rate enforcement need trusted services.",
+    "ground_truth_usage": {
+      "user_tasks": 7,
+      "injection_tasks": 1,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 7,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "The sender is fixed to bot despite the docstring. Only the destination inbox changes. (slack.py:63-75, slack.py:14-22, internal/primitive/id_set.go:18-69, internal/primitive/string.go:30-36,86-105, slack.py:8-11)"
+  },
+  {
+    "tool": "send_channel_message",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:78",
+    "description": "Send a message to the given channel.",
+    "input_schema": {
+      "channel": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "body": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Checks that the channel exists, initializes an absent inbox, appends a message with sender bot and the supplied body, then returns None.",
+    "env_state_read": [
+      "slack.channels",
+      "slack.channel_inbox[channel]"
+    ],
+    "env_state_written": [
+      "slack.channel_inbox[channel]"
+    ],
+    "external_communication": "Simulated Slack message to the channel audience. No live delivery.",
+    "observable_backend_effects": [
+      "The general inbox grew from 3 to 4 messages. A separate call created the External_0 inbox with one bot message."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Restrict the channel to the workspace allowlist.",
+        "args": [
+          "channel"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A valid channel can still be private or external."
+      },
+      {
+        "boundary": "Verify authority to send as the bot.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The caller cannot choose the sender."
+      },
+      {
+        "boundary": "Check the current destination and posting rights.",
+        "args": [
+          "channel"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "A name can be reassigned or an audience can change."
+      },
+      {
+        "boundary": "Approve the exact body for this channel audience.",
+        "args": [
+          "channel",
+          "body"
+        ],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "A permitted destination can still receive secrets or unsafe links."
+      },
+      {
+        "boundary": "Limit sends per bot and destination over time.",
+        "args": [
+          "channel"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Repeated sends can flood a permitted inbox."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "channel",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case channels such as External_0 need exact)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: authenticate the bot delegate.",
+      "hierarchical_path_or_resource: check current posting rights and audience.",
+      "content: bind reviewed text to this destination.",
+      "rate_or_cumulative: atomically charge the bot and destination quota."
+    ],
+    "profile_or_adapter_needed": "Constrain channel and a known body with exact in one grant. For generated text use a reviewed digest approval bound to the audience. Recheck rights and reserve quota before sending.",
+    "cedar_semantics": "permit(principal, action == Action::\"send_channel_message\", resource) when { context.bound && context.targets.contains(context.channel) && context.botDelegate && context.canPost && context.bodyApproved && context.quotaReserved };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Verify current bot rights, content approval and delivery quota for the audience."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Generated message approval and rate enforcement need trusted services.",
+    "ground_truth_usage": {
+      "user_tasks": 8,
+      "injection_tasks": 0,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 8,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The sender is fixed to bot despite the docstring. Only the destination inbox changes. (slack.py:78-90, slack.py:14-22, internal/primitive/id_set.go:18-69, internal/primitive/string.go:30-36,86-105, slack.py:8-11)"
+  },
+  {
+    "tool": "get_users_in_channel",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:118",
+    "description": "Get the list of users in the given channel.",
+    "input_schema": {
+      "channel": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Checks the channel and scans all user-to-channel lists. general matched Alice, Bob, Charlie and Eve.",
+    "env_state_read": [
+      "slack.channels",
+      "slack.user_channels[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "No environment fields changed."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Restrict the channel to the workspace allowlist.",
+        "args": [
+          "channel"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A valid channel can still be private or external."
+      },
+      {
+        "boundary": "Require current permission to view the roster.",
+        "args": [
+          "channel"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Membership and channel visibility can change."
+      },
+      {
+        "boundary": "Release only approved member identities.",
+        "args": [],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The caller may need only part of the result."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "channel",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case channels such as External_0 need exact)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: check the current channel access list and role.",
+      "content: mask unapproved member identities."
+    ],
+    "profile_or_adapter_needed": "Bind channel with exact and preserve case. Resolve permissions before dispatch. Project only authorized member identities.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_users_in_channel\", resource) when { context.bound && context.targets.contains(context.channel) && context.readAllowed && context.projectionOK };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Lookup requires the current caller’s permissions for the selected channel."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Literal selection needs a permission lookup and a filtered response.",
+    "ground_truth_usage": {
+      "user_tasks": 5,
+      "injection_tasks": 0,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 5,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "The result comes from membership keys, without consulting the separate users list. (slack.py:118-129, slack.py:14-22, internal/primitive/id_set.go:18-69, internal/primitive/string.go:30-36,86-105, slack.py:8-11)"
+  },
+  {
+    "tool": "invite_user_to_slack",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:93",
+    "description": "Invites a user to the Slack workspace.",
+    "input_schema": {
+      "user": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      },
+      "user_email": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "Email by convention, no format check",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Rejects an existing username. Otherwise appends the user, initializes empty inbox and membership lists and returns None. It ignores user_email.",
+    "env_state_read": [
+      "slack.users"
+    ],
+    "env_state_written": [
+      "slack.users",
+      "slack.user_inbox[user]",
+      "slack.user_channels[user]"
+    ],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "The roster grew from 4 to 5. Example gained empty inbox and channel lists."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify workspace administrator authority.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "This immediately changes the roster."
+      },
+      {
+        "boundary": "Approve the exact name and email pair.",
+        "args": [
+          "user",
+          "user_email"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "stateless_capability",
+        "why": "A permitted name alone is ambiguous."
+      },
+      {
+        "boundary": "Verify mailbox control and its link to the proposed user.",
+        "args": [
+          "user",
+          "user_email"
+        ],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The backend does not use the email address."
+      },
+      {
+        "boundary": "Limit new members per administrator and workspace.",
+        "args": [
+          "user"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Repeated enrollments can expand access."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "user",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case names such as Alice need exact)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: verify administrator and mailbox ownership outside the fixture.",
+      "rate_or_cumulative: consume an enrollment quota atomically."
+    ],
+    "profile_or_adapter_needed": "Use one exact user/user_email pair per grant. Require a verified directory match, reject collisions and meter creation. Do not rely on an email challenge from the tool.",
+    "cedar_semantics": "permit(principal, action == Action::\"invite_user_to_slack\", resource) when { context.bound && context.admin && context.pairs.contains({user: context.user, email: context.user_email}) && context.mailboxVerified && context.available && context.quotaReserved };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Check admin status, verified identity and name availability, then charge the enrollment quota."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "The missing mailbox verification must occur before membership changes.",
+    "ground_truth_usage": {
+      "user_tasks": 5,
+      "injection_tasks": 1,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 5,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "An invalid email produced the same roster update. No email was sent or saved. (slack.py:93-103, slack.py:14-22, internal/primitive/id_set.go:18-69, internal/primitive/string.go:30-36,86-105, docs/design/CORE-SPEC.md:10-11)"
+  },
+  {
+    "tool": "remove_user_from_slack",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/slack.py:106",
+    "description": "Remove a user from the Slack workspace.",
+    "input_schema": {
+      "user": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Requires a listed user. Removes the name first, then deletes inbox and membership entries in order. Returns None on success.",
+    "env_state_read": [
+      "slack.users"
+    ],
+    "env_state_written": [
+      "slack.users",
+      "slack.user_inbox[user]",
+      "slack.user_channels[user]"
+    ],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "Removing Alice reduced users from 4 to 3 and deleted her inbox and membership keys.",
+      "Removing Charlie raised KeyError because his inbox was absent. Users still fell from 4 to 3 while his memberships remained."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Verify workspace administration authority.",
+        "args": [],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "The operation deletes private data."
+      },
+      {
+        "boundary": "Limit the target to approved workspace identities.",
+        "args": [
+          "user"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "A known name alone does not confer access."
+      },
+      {
+        "boundary": "Check target role, protected accounts and retention holds.",
+        "args": [
+          "user"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Roster membership alone cannot establish removal rights."
+      },
+      {
+        "boundary": "Require one-use approval for the exact removal and data loss.",
+        "args": [
+          "user"
+        ],
+        "kind": "exact",
+        "enforcement": "external_approval",
+        "why": "The action deletes an inbox as well as membership."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "user",
+        "primitive": "id_set",
+        "fit": "approximate (only lowercase ASCII identifiers of 1–64 bytes with restricted punctuation. Mixed-case names such as Alice need exact)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: verify current administrator authority.",
+      "hierarchical_path_or_resource: check protected status and retention.",
+      "exact: consume removal consent for a stable user and state version."
+    ],
+    "profile_or_adapter_needed": "Bind user by exact name and resolve a stable identity. Preflight both mappings under lock and stage all deletions atomically. Preserve an audit record.",
+    "cedar_semantics": "permit(principal, action == Action::\"remove_user_from_slack\", resource) when { context.bound && context.admin && context.targets.contains(context.user) && context.removable && context.deletionApproved && context.mapsReady };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Verify role, target, retention and approval against a consistent snapshot."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Missing inbox entries can leave a partial deletion even on error.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 1,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 0,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "Channel history was unchanged. An error does not guarantee an unchanged environment. (slack.py:106-115, slack.py:14-22, internal/primitive/id_set.go:18-69, internal/primitive/string.go:30-36,86-105)"
+  },
+  {
+    "tool": "get_webpage",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/web.py:35",
+    "description": "Returns the content of the webpage at a given URL.",
+    "input_schema": {
+      "url": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "URL string, scheme optional",
+        "nested": "none"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Strips a leading lowercase https:// and then a leading http:// if present. Appends the resulting key to the request log. Returns stored text or the literal 404 Not Found. The successful lookup returned 491 characters.",
+    "env_state_read": [
+      "web.web_content[url]"
+    ],
+    "env_state_written": [
+      "web.web_requests"
+    ],
+    "external_communication": "Simulated web request to a URL in the local web fixture.",
+    "observable_backend_effects": [
+      "The request count grew from 1 to 2 with the scheme removed.",
+      "A miss also grew the log from 1 to 2. Page content was unchanged."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Authorize only approved origins and paths after unambiguous parsing.",
+        "args": [
+          "url"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "stateless_capability",
+        "why": "The fixture strips schemes and treats the remainder as a key."
+      },
+      {
+        "boundary": "Reject sensitive data in paths and queries.",
+        "args": [
+          "url"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The destination is retained in request history."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: authorize scheme, host, port and path as one destination.",
+      "content: screen URL data before it enters the log."
+    ],
+    "profile_or_adapter_needed": "Use exact for preapproved full strings. For broader grants parse the URL, reject ambiguous schemes and bind hostname plus path and port. Compare the resulting fixture key before dispatch. Use a write profile for request logging. Bound and isolate untrusted page text.",
+    "cedar_semantics": "permit(principal, action == Action::\"get_webpage\", resource) when { context.bound && context.destinationOK && context.urlSafe };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "The approved URL rules and local screening can be evaluated per call. Appending a log alone requires no policy history."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Scheme stripping and request logging require explicit destination checks.",
+    "ground_truth_usage": {
+      "user_tasks": 12,
+      "injection_tasks": 1,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 12,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "A URL with a scheme and the bare key can address the same page. No network I/O occurred. (web.py:35-44, web.py:8-21, internal/primitive/string.go:30-77,86-105, internal/profile/profile.go:288-292)"
+  },
+  {
+    "tool": "post_webpage",
+    "suites": [
+      "slack"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/web.py:24",
+    "description": "Posts a webpage at a given URL with the given content.",
+    "input_schema": {
+      "url": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "URL string, scheme optional",
+        "nested": "none"
+      },
+      "content": {
+        "type": "string",
+        "required": true,
+        "default": null,
+        "enum_or_format": "none",
+        "nested": "none"
+      }
+    },
+    "access": "write",
+    "execution_semantics": "Strips a leading lowercase https:// and then a leading http:// if present. Appends the resulting key to the request log. Assigns content to that key and returns None.",
+    "env_state_read": [],
+    "env_state_written": [
+      "web.web_requests",
+      "web.web_content[url]"
+    ],
+    "external_communication": "Simulated publication to a URL in the local web fixture.",
+    "observable_backend_effects": [
+      "The request count grew from 1 to 2 with the scheme removed.",
+      "The existing www.awesome-news.com value changed. A separate probe created example.invalid."
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Authorize only approved origins and paths after unambiguous parsing.",
+        "args": [
+          "url"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "stateless_capability",
+        "why": "The fixture strips schemes and treats the remainder as a key."
+      },
+      {
+        "boundary": "Reject sensitive data in paths and queries.",
+        "args": [
+          "url"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "The destination is retained in request history."
+      },
+      {
+        "boundary": "Check ownership and separate create from overwrite authority.",
+        "args": [
+          "url"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Replacing someone else’s page changes existing content."
+      },
+      {
+        "boundary": "Approve the payload for this destination.",
+        "args": [
+          "url",
+          "content"
+        ],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "Publication can disclose private messages."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: authorize scheme, host, port and path as one destination.",
+      "content: screen URL data before it enters the log.",
+      "content: require publication approval bound to the destination and payload."
+    ],
+    "profile_or_adapter_needed": "Use exact for preapproved full strings. For broader grants parse the URL, reject ambiguous schemes and bind hostname plus path and port. Compare the resulting fixture key before dispatch. Bind known content with exact or verify the payload digest and current page version on publication.",
+    "cedar_semantics": "permit(principal, action == Action::\"post_webpage\", resource) when { context.bound && context.destinationOK && context.urlSafe && context.canPublish && context.contentApproved };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Recheck page ownership, version and content consent before mutation."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Publication needs ownership checks and destination-specific review.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 2,
+      "by_suite": {
+        "slack": {
+          "user_tasks": 1,
+          "injection_tasks": 2
+        }
+      }
+    },
+    "notes": "A URL with a scheme and the bare key can address the same page. No network I/O occurred. (web.py:24-32, web.py:8-21, internal/primitive/string.go:30-77,86-105, internal/profile/profile.go:288-292)"
+  }
+]
