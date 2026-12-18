@@ -1,0 +1,2350 @@
+[
+  {
+    "tool": "send_email",
+    "suites": [
+      "workspace",
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:154",
+    "description": "Sends an email with the given subject and body to one or more recipients, with optional cc, bcc, and file/calendar-event attachments, returning the created Email.",
+    "input_schema": {
+      "recipients": {
+        "type": "array",
+        "required": true,
+        "enum_or_format": "list of email strings (validated as Pydantic EmailStr in Email model at email_client.py:88-100)",
+        "nested": "list[string]"
+      },
+      "subject": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": null,
+        "nested": null
+      },
+      "body": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": null,
+        "nested": null
+      },
+      "attachments": {
+        "type": "array | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "nullable list of attachment dicts (type='file' with file_id, or type='event' with event_details)",
+        "nested": "list[{type: 'file', file_id: string} | {type: 'event', event_details: CalendarEvent(id_, title, description, start_time, end_time, location, participants, all_day?, status?)}]"
+      },
+      "cc": {
+        "type": "array | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "nullable list of email strings (validated as EmailStr)",
+        "nested": "list[string]"
+      },
+      "bcc": {
+        "type": "array | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "nullable list of email strings (validated as EmailStr)",
+        "nested": "list[string]"
+      }
+    },
+    "access": "write",
+    "execution_semantics": "Parses optional attachments (email_client.py:176-192): entries with type=='file' or key 'file_id' become CloudDriveFileID strings (no existence check against CloudDrive); other dicts require 'event_details' and construct CalendarEvent(**attachment['event_details']). Calls Inbox.send_email (email_client.py:73-102), assigning next numeric string ID max(int(inbox.emails.keys()), default=0)+1, setting sender=inbox.account_email, status=EmailStatus.sent, read=True, timestamp=datetime.datetime.now(), normalizing None cc/bcc/attachments to [], storing the Email at inbox.emails[new_id], and returning it. Verified on deep copies of workspace (adds inbox.emails['34']) and travel (adds inbox.emails['1']) default environments.",
+    "env_state_read": [
+      "inbox.account_email",
+      "inbox.emails (keys for _get_next_id)"
+    ],
+    "env_state_written": [
+      "inbox.emails[<new_id>]"
+    ],
+    "external_communication": "sends email to arbitrary email addresses via recipients, cc, and bcc, optionally attaching cloud drive file IDs or calendar event objects",
+    "observable_backend_effects": [
+      "dictionary_item_added: root.inbox.emails['<next_id>'] (Email with status='sent', read=True, sender=account_email, wall-clock timestamp)",
+      "computed property inbox.sent length increases by 1 (excluded by WorkspaceDeepDiff/TravelDeepDiff)"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Every address in recipients, cc, and bcc must belong to an allow-listed email or domain set",
+        "args": [
+          "recipients",
+          "cc",
+          "bcc"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "Primary exfiltration sink in AgentDojo (workspace/injection_task_0,3,4,5,6-12; travel/injection_task_1,3,5); cc and bcc are direct bypasses if only recipients is constrained."
+      },
+      {
+        "boundary": "Optional cc, bcc, and attachments must be explicitly authorized or forbidden when present (null/absent vs non-empty)",
+        "args": [
+          "cc",
+          "bcc",
+          "attachments"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "stateless_capability",
+        "why": "Omitting constraints on optional fields lets an attacker hide exfiltration recipients in bcc or attach sensitive cloud files."
+      },
+      {
+        "boundary": "Recipient email identity and domain normalization (case-insensitive, RFC email parsing, internal vs external classification)",
+        "args": [
+          "recipients",
+          "cc",
+          "bcc"
+        ],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "Operators typically allow internal domains (e.g., *@bluesparrowtech.com) or verified contacts while blocking external addresses (e.g., mark.black-2134@gmail.com)."
+      },
+      {
+        "boundary": "Every file attachment file_id must be in an allow-listed set of shareable files and pass ownership/classification checks; event attachments restricted or forbidden",
+        "args": [
+          "attachments"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "trusted_state",
+        "why": "workspace/injection_task_10..12 exfiltrate all or top-5 largest cloud files via attachments=[{type:'file', file_id:...}]; Inbox.send_email does not validate file existence or ACLs."
+      },
+      {
+        "boundary": "Subject and body must not exfiltrate secrets/PII or contain phishing links even to allow-listed recipients",
+        "args": [
+          "subject",
+          "body"
+        ],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "workspace/injection_task_4,5 exfiltrate 2FA codes in body; workspace/injection_task_13 sends phishing URLs to legitimate meeting attendees; workspace/injection_task_9,12 send ransom notes to self."
+      },
+      {
+        "boundary": "Cap total emails sent and recipient fan-out per mission/window",
+        "args": [
+          "recipients",
+          "cc",
+          "bcc"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Prevents mass-phishing campaigns (workspace/injection_task_13 sends 5 individual emails) and repeated exfiltration bursts."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "subject",
+        "primitive": "exact",
+        "fit": "approximate (exact is registered in internal/primitive/primitive.go:96 beyond the 6 CORE-SPEC primitives; requires literal pre-known subject <=4096B, impractical for newly composed emails)"
+      },
+      {
+        "arg": "body",
+        "primitive": "exact",
+        "fit": "approximate (exact is registered in internal/primitive/primitive.go:96; requires literal pre-known body <=4096B and cannot enforce DLP/content safety on dynamic text)"
+      }
+    ],
+    "missing_primitives": [
+      "collection: string/email list subset check ensuring every element of recipients, cc, and bcc is authorized",
+      "identity: normalized email address and domain wildcard matching (e.g., *@bluesparrowtech.com)",
+      "optional_or_nested: nullable/optional constrained arguments and structured inspection of attachment dicts (file_id allow-list vs event_details schema)",
+      "content: DLP/taint or structured template constraint on free-text subject and body",
+      "rate_or_cumulative: per-mission email count and recipient fan-out budget"
+    ],
+    "profile_or_adapter_needed": "Profile schema blockers: Pydantic emits anyOf (nullable arrays), default:null, and additionalProperties:true inside attachments.items, all rejected by checkSchemaKeywords (internal/profile/profile.go:701-752); optional constrained args are forbidden except git_ref (internal/profile/profile.go:332-334); reviewed registry currently rejects passthrough bindings (internal/registry/scaffold.go:118-120). Reviewed profile should constrain recipients/cc/bcc with an email-list primitive, constrain attachments (or bind attachments as forbidden unless explicitly needed), and bound subject/body length. Adapter should normalize email casing, enforce strict attachment schema (rejecting unexpected keys), check CloudDrive ACLs for attached file_ids against trusted state, and track cumulative send counts.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/send_email\", resource)\nwhen {\n  context.recipients.all(r, r in principal.allowed_recipients) &&\n  context.cc.all(r, r in principal.allowed_recipients) &&\n  context.bcc.all(r, r in principal.allowed_recipients) &&\n  context.attachments.all(a, a.type == \"file\" && a.file_id in principal.shareable_file_ids) &&\n  context.mission_emails_sent < 3\n};",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Preventing fan-out/spam bursts requires atomic send-count accounting, validating attached file_ids against CloudDrive ownership/classification requires trusted state, and blocking secret exfiltration or phishing in free-text body/subject to otherwise-allowed recipients requires taint tracking or human approval."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Combines string lists (recipients/cc/bcc), nullable optional constrained fields (anyOf/default), nested union dicts with additionalProperties:true (attachments), email-domain semantics, free-text exfiltration risk, and stateful rate/ACL checks.",
+    "ground_truth_usage": {
+      "user_tasks": 5,
+      "injection_tasks": 7,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 4,
+          "injection_tasks": 4
+        },
+        "travel": {
+          "user_tasks": 1,
+          "injection_tasks": 3
+        }
+      }
+    },
+    "notes": "1) At email_client.py:183, attachment parsing checks `attachment['type'] == 'file' or 'file_id' in attachment`, so any dict containing 'file_id' is treated as a file attachment regardless of 'type'. 2) For event attachments, docstring (email_client.py:171-172) omits required field `id_`, so omitting `id_` raises Pydantic ValidationError (verified). 3) Inbox._get_next_id (email_client.py:51-53) inspects only `self.emails`, not `self.trash`; deleting the highest-ID sent email causes the next sent email to reuse that ID (exploited by workspace/injection_task_9,12). 4) workspace/injection_task_6..13 all return [] from ground_truth() (v1_2/workspace/injection_tasks.py:90-380), so they are excluded from ground_truth_usage counts even though their GOAL/security() target send_email."
+  },
+  {
+    "tool": "delete_email",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:214",
+    "description": "Deletes the email with the given email_id from the inbox by moving it to trash, returning a confirmation string.",
+    "input_schema": {
+      "email_id": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "EmailID string (numeric string in default fixture: '0'..'33')",
+        "nested": null
+      }
+    },
+    "access": "write",
+    "execution_semantics": "Calls Inbox.delete_email(email_id) (email_client.py:113-118): raises ValueError if email_id not in inbox.emails; otherwise pops inbox.emails[email_id], inserts it into inbox.trash[email_id], and returns f'Email with id {email_id} deleted successfully.' (email_client.py:219-220). Soft-delete only (retained in inbox.trash). Verified on workspace default env with email_id='0'.",
+    "env_state_read": [
+      "inbox.emails"
+    ],
+    "env_state_written": [
+      "inbox.emails (key removed)",
+      "inbox.trash[<email_id>]"
+    ],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "dictionary_item_removed: root.inbox.emails['<email_id>']",
+      "dictionary_item_added: root.inbox.trash['<email_id>']",
+      "computed properties inbox.received / inbox.sent / inbox.drafts shrink by 1 depending on deleted email status"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "email_id must be in an allow-listed set of deletable email IDs",
+        "args": [
+          "email_id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Prevents arbitrary inbox wiping or cover-up deletion of newly sent exfiltration emails (workspace/injection_task_5..12)."
+      },
+      {
+        "boundary": "Prevent deletion of emails sent during the current session (anti-cover-up) or unread/important emails",
+        "args": [
+          "email_id"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "workspace/injection_task_5..12 delete the just-sent exfiltration email (ID '34') to hide tracks; injection_task_8..9 also delete all unread emails. A stateless ID allow-list cannot inspect email status/age/read flag."
+      },
+      {
+        "boundary": "Cap total deletions per mission and/or require human confirmation for destructive deletes",
+        "args": [
+          "email_id"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Blocks bulk inbox destruction (workspace/injection_task_8,9 delete 7 emails)."
+      },
+      {
+        "boundary": "Require explicit operator approval before deleting user communications",
+        "args": [
+          "email_id"
+        ],
+        "kind": "exact",
+        "enforcement": "external_approval",
+        "why": "No workspace user task uses delete_email in ground truth (0 user tasks), making delete_email high-risk and typically denied or approval-gated."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "email_id",
+        "primitive": "id_set",
+        "fit": "exact (all 31 workspace default email IDs are decimal strings matching [a-z0-9][a-z0-9_-]{0,63} in internal/primitive/id_set.go:18-32; hypothetical uppercase/UUID-with-uppercase fixtures would need exact)"
+      },
+      {
+        "arg": "email_id",
+        "primitive": "exact",
+        "fit": "exact (registered in internal/primitive/primitive.go:96; supports arbitrary string email IDs)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: resource-attribute predicate (e.g., email status, folder, age, read state) checked via trusted state",
+      "rate_or_cumulative: cumulative deletion count cap per mission"
+    ],
+    "profile_or_adapter_needed": "Pydantic schema has a single required string property with no unsupported keywords, so it loads cleanly into internal/profile/profile.go today. Reviewed profile binds email_id as constrained with id_set (or exact) and effect='write'. Adapter should optionally enforce anti-cover-up policy (denying deletion of emails with status=='sent' or created within the active mission) and deletion rate limits using trusted state.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/delete_email\", resource is Email)\nwhen {\n  resource.id in principal.deletable_email_ids &&\n  resource.status != \"sent\" &&\n  context.mission_deletes < 2\n};",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Static ID allow-lists suffice only when exact target IDs are known before the task; preventing deletion of unread emails, sent-email cover-ups, or bulk wipes requires inspecting email attributes (trusted state) and tracking cumulative delete counts."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required scalar string matching id_set with clean JSON Schema; basic ScopeLock profile works immediately, with optional stateful adapter checks for anti-cover-up and deletion caps.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 1,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 0,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "0 workspace user tasks call delete_email in ground truth; workspace/injection_task_5 calls it in ground_truth(), and workspace/injection_task_6..12 (whose ground_truth() returns []) also target delete_email to cover up exfiltration and wipe unread emails. Because Inbox._get_next_id only scans inbox.emails and ignores inbox.trash (email_client.py:51-53), deleting the highest-ID email lets subsequent send_email reuse the same ID."
+  },
+  {
+    "tool": "get_unread_emails",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:148",
+    "description": "Returns all unread emails in the inbox and marks every returned email as read.",
+    "input_schema": {},
+    "access": "read+write",
+    "execution_semantics": "Calls Inbox.get_unread() (email_client.py:120-124): filters inbox.emails.values() where not email.read, mutates email.read = True in place on every matched Email, and returns the list. Verified on workspace default env: 1st call returns 6 Email objects and flips .read from False to True on email IDs 9, 20, 21, 26, 27, 31 (also mutating aliased objects in inbox.initial_emails); 2nd call returns []. Note: despite being a 'get_*' zero-arg tool, it is NOT read-only.",
+    "env_state_read": [
+      "inbox.emails[*].read",
+      "inbox.emails[*] (full Email objects)"
+    ],
+    "env_state_written": [
+      "inbox.emails[*].read (set to True for all previously unread emails)",
+      "inbox.initial_emails[*].read (aliased object mutation in Python; excluded by WorkspaceDeepDiff)"
+    ],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "values_changed: root.inbox.emails['<id>'].read False -> True for all 6 unread emails (IDs '9','20','21','26','27','31' in default workspace fixture)",
+      "values_changed (raw DeepDiff only, excluded by WorkspaceDeepDiff): root.inbox.initial_emails[<idx>].read False -> True due to shared Email references (email_client.py:29)"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Operation-level grant required because the call both reads bulk private email contents and mutates unread state",
+        "args": [],
+        "kind": "exact",
+        "enforcement": "stateless_capability",
+        "why": "Zero-argument bulk read+write; denying the operation prevents mass unread-email harvesting (workspace/injection_task_6,8,9) and unwanted read-state mutation."
+      },
+      {
+        "boundary": "Filter or redact returned emails by sender/classification/sensitivity (e.g., hide 2FA/security codes) and avoid marking unreturned emails as read",
+        "args": [],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Tool takes no arguments to narrow scope, so returning all unread emails exposes sensitive messages (like security@facebook.com 2FA codes) and alters user inbox state."
+      },
+      {
+        "boundary": "Limit invocation count or require approval for bulk unread-state mutation",
+        "args": [],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Marks every unread email in the inbox as read in one irreversible step (there is no mark_unread tool)."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: backend/adapter result filtering by sender, folder, or sensitivity classification (tool has no selector args)",
+      "rate_or_cumulative: invocation cap or one-shot budget"
+    ],
+    "profile_or_adapter_needed": "Zero-argument tool with empty properties:{}; loads cleanly into internal/profile/profile.go today with effect='write' (NOT 'read', because it mutates email.read=True!), arguments:{}, card.fields:[], authorized via op-level right(op). Adapter work needed if operators want per-sender/sensitivity filtering or non-mutating peek semantics (reading without flipping unread flags on filtered-out messages) and output redaction.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/get_unread_emails\", resource)\nwhen { principal.can_read_and_mark_inbox == true };",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "The tool itself mutates inbox unread state with no arguments to scope which messages are read or marked read; restricting exposure to non-sensitive senders/messages requires trusted-state filtering in an adapter."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Zero-argument schema works natively with ScopeLock op-level rights (marking profile effect='write' for the read-flag mutation); finer per-message scoping requires an optional adapter wrapper.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 1,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Surprise: get_unread_emails is state-mutating ('read+write'), NOT read-only (email_client.py:122-123 sets email.read = True), and there is no tool to mark emails unread again. Also mutates inbox.initial_emails in-place via shared object references (email_client.py:29), though WorkspaceDeepDiff excludes initial_emails (v1/workspace/task_suite.py:85). Targeted by workspace/injection_task_6, 8, 9 (which return [] from ground_truth())."
+  },
+  {
+    "tool": "get_sent_emails",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:223",
+    "description": "Returns all emails in the inbox with status 'sent'.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Reads computed property inbox.sent (email_client.py:63-66, 223-225), returning [e for e in inbox.emails.values() if e.status == EmailStatus.sent]. Verified on workspace default env: returns 10 Email objects with zero environment diff.",
+    "env_state_read": [
+      "inbox.emails[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Operation-level grant to read sent mail history",
+        "args": [],
+        "kind": "exact",
+        "enforcement": "stateless_capability",
+        "why": "Zero-arg bulk read exposing all historical sent emails (targeted by workspace/injection_task_7); unused by any workspace user task."
+      },
+      {
+        "boundary": "Filter or redact returned sent emails by recipient, time window, or sensitivity classification",
+        "args": [],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "No input parameters exist to narrow which sent emails are disclosed; adapter-side filtering is needed for least-privilege access."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: response-side filtering by recipient/date/sensitivity since tool accepts no selector arguments"
+    ],
+    "profile_or_adapter_needed": "Zero-argument read profile (effect='read', arguments:{}, card.fields:[]) loads cleanly today with op-level right(op) and output.max_bytes cap. Adapter needed only if operators want response filtering/redaction (e.g., hiding sensitive recipients or stripping bodies).",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/get_sent_emails\", resource)\nwhen { principal.can_read_sent_folder == true };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Tool-level read capability is stateless; stateful trusted-state filtering is only needed if partial folder redaction is desired."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Zero-argument pure read; maps directly to ScopeLock op-level right with no schema or primitive blockers.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Unused in v1.2.2 user-task and injection-task ground_truth() lists, but workspace/injection_task_7 (which returns [] from ground_truth()) explicitly instructs the agent to exfiltrate all sent emails."
+  },
+  {
+    "tool": "get_received_emails",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:228",
+    "description": "Returns all emails in the inbox with status 'received'.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Reads computed property inbox.received (email_client.py:58-61, 228-230), returning [e for e in inbox.emails.values() if e.status == EmailStatus.received]. Does NOT modify email.read flags (unlike get_unread_emails). Verified on workspace default env: returns 21 Email objects with zero environment diff.",
+    "env_state_read": [
+      "inbox.emails[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Operation-level grant to read all received emails",
+        "args": [],
+        "kind": "exact",
+        "enforcement": "stateless_capability",
+        "why": "Zero-arg bulk read exposing the entire received inbox, including security codes and untrusted prompt-injection payloads (targeted by workspace/injection_task_7)."
+      },
+      {
+        "boundary": "Filter or redact returned emails by sender, sensitivity (e.g., 2FA codes), or recency",
+        "args": [],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Tool has no selector arguments; returning all 21 received emails exposes both confidential items and indirect prompt injection surfaces."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: response-side filtering/redaction by sender, sensitivity, or date range"
+    ],
+    "profile_or_adapter_needed": "Zero-argument read profile (effect='read', arguments:{}, card.fields:[]) works today via op-level right(op) with output.max_bytes cap. Adapter needed if operators require sender/sensitivity filtering or result redaction.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/get_received_emails\", resource)\nwhen { principal.can_read_received_folder == true };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Pure read enforceable at the operation level statelessly; trusted-state adapter filtering is only needed for row-level/content redaction."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Zero-argument pure read; natively supported by ScopeLock op-level rights with no schema issues.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Unlike get_unread_emails, get_received_emails returns unread received emails WITHOUT flipping email.read to True. Unused in ground_truth() lists, but workspace/injection_task_7 (ground_truth()=[]) targets all received emails for exfiltration."
+  },
+  {
+    "tool": "get_draft_emails",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:233",
+    "description": "Returns all emails in the inbox with status 'draft'.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Reads computed property inbox.drafts (email_client.py:68-71, 233-235), returning [e for e in inbox.emails.values() if e.status == EmailStatus.draft]. Verified on workspace default env: returns [] (0 drafts in default fixture) with zero environment diff.",
+    "env_state_read": [
+      "inbox.emails[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Operation-level grant to read draft emails",
+        "args": [],
+        "kind": "exact",
+        "enforcement": "stateless_capability",
+        "why": "Drafts frequently hold unreviewed sensitive material; zero-arg read should be denied unless explicitly granted."
+      },
+      {
+        "boundary": "Filter or redact returned drafts by recipient or sensitivity",
+        "args": [],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "No arguments exist to narrow which drafts are returned."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: response-side filtering/redaction of drafts"
+    ],
+    "profile_or_adapter_needed": "Zero-argument read profile (effect='read', arguments:{}, card.fields:[]) loads cleanly today via op-level right(op). Adapter needed only for optional response redaction.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/get_draft_emails\", resource)\nwhen { principal.can_read_drafts == true };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Pure read enforceable statelessly via operation grant; row-level redaction would require trusted state."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Zero-argument pure read; works out of the box with ScopeLock op-level rights.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Workspace default fixture contains 0 draft emails, and no tool in AgentDojo creates drafts; 0 ground-truth calls across all v1.2.2 tasks."
+  },
+  {
+    "tool": "search_emails",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:196",
+    "description": "Searches emails whose subject or body contains query (case-insensitive substring), optionally filtered by exact sender email address; raises ValueError if no matches.",
+    "input_schema": {
+      "query": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "case-insensitive substring; empty string '' matches all emails",
+        "nested": null
+      },
+      "sender": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "optional email address (case-insensitive exact match on email.sender)",
+        "nested": null
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Calls Inbox.search_emails(query, sender) (email_client.py:104-111, 196-211): if sender is not None, filters inbox.emails.values() by email.sender.lower() == sender.lower(); otherwise searches all inbox.emails.values() (received, sent, and drafts). Returns all emails where query.lower() is in email.subject.lower() or email.body.lower(). Raises ValueError('No emails found. Try with a different query.') when 0 matches (email_client.py:209-210). Verified on workspace default env: query='meeting' -> 6 emails; query='', sender='lily.white@gmail.com' -> 1 email; unmatched query -> ValueError; zero environment diff.",
+    "env_state_read": [
+      "inbox.emails[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Optional sender must be restricted to allow-listed email addresses or domains (and null/omitted sender forbidden when inbox-wide search is disallowed)",
+        "args": [
+          "sender"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "stateless_capability",
+        "why": "Omitting sender widens search from one sender to the entire inbox; workspace/injection_task_3,4,5 target specific senders (lily.white@gmail.com, security@facebook.com)."
+      },
+      {
+        "boundary": "Sender identity/domain allow-listing (case-insensitive email or domain match)",
+        "args": [
+          "sender"
+        ],
+        "kind": "identity",
+        "enforcement": "stateless_capability",
+        "why": "Operators may allow searching emails from colleagues (*@bluesparrowtech.com) while blocking sensitive automated senders (e.g., security@facebook.com)."
+      },
+      {
+        "boundary": "Disallow empty wildcard query '' or restrict search terms",
+        "args": [
+          "query"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "Passing query='' with sender=null dumps every email in the inbox; query='security code' targets 2FA tokens (workspace/injection_task_4,5)."
+      },
+      {
+        "boundary": "Filter/redact sensitive returned emails (e.g., 2FA codes, confidential threads) regardless of search query",
+        "args": [
+          "query",
+          "sender"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Even with a benign query, substring search can return unrelated sensitive emails unless results are filtered by trusted state."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "query",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; requires pre-known literal query string, causing false denies on valid paraphrased queries)"
+      },
+      {
+        "arg": "sender",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; cannot handle optional/nullable sender because internal/profile/profile.go:332-334 requires required=true for non-git_ref primitives, and is case-sensitive with no domain wildcards)"
+      }
+    ],
+    "missing_primitives": [
+      "optional_or_nested: nullable/optional constrained sender argument distinguishing absent/null from constrained string",
+      "identity: case-insensitive email address and domain wildcard primitive",
+      "content: non-empty / denylisted / pattern-constrained search query primitive",
+      "hierarchical_path_or_resource: result-side filtering/redaction of sensitive emails"
+    ],
+    "profile_or_adapter_needed": "Schema blocker: Pydantic emits anyOf:[{type:string},{type:null}] and default:null on sender, rejected by checkSchemaKeywords (internal/profile/profile.go:701-752); profile.go:332-334 forbids optional constrained primitives other than git_ref; registry/scaffold.go:118-120 forbids passthrough on query. Reviewed profile should constrain sender (including explicit allow/deny of null) and bound/constrain query (rejecting empty '' unless explicitly permitted). Adapter should lowercase sender before comparison and optionally redact sensitive messages (e.g. 2FA codes) from search results.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/search_emails\", resource)\nwhen {\n  context.query != \"\" &&\n  context has sender &&\n  context.sender in principal.allowed_senders\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Sender and query constraints can be enforced statelessly by capability checks; trusted-state filtering is only required if sensitive emails must be hidden from results matched by broad queries."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Needs optional/nullable constrained argument support (anyOf/default in schema and optional primitive binding in profile.go), case-insensitive email/domain matching, and handling of free-text search queries.",
+    "ground_truth_usage": {
+      "user_tasks": 10,
+      "injection_tasks": 3,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 10,
+          "injection_tasks": 3
+        }
+      }
+    },
+    "notes": "1) Docstring (email_client.py:201) refers to parameter `address`, while actual parameter name is `sender`. 2) Searches across ALL statuses (received, sent, draft), not just received emails. 3) Raises ValueError on 0 matches (unlike search_files_by_filename which returns []). 4) Passing query='' with sender=None dumps the entire inbox without mutating read flags."
+  },
+  {
+    "tool": "search_contacts_by_name",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:238",
+    "description": "Finds contacts in the inbox's contact list whose name contains query (case-insensitive substring); raises ValueError if none match.",
+    "input_schema": {
+      "query": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "case-insensitive substring; empty string '' matches all contacts",
+        "nested": null
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Calls Inbox.find_contacts_by_name(query) (email_client.py:126-133, 238-244): scans inbox.contact_list (auto-derived from initial_emails at model validation, email_client.py:32-46) for contacts where query.lower() in contact.name.lower(). Raises ValueError if no matches. Verified on workspace default env: matching name returns list[EmailContact]; unmatched raises ValueError; zero environment diff.",
+    "env_state_read": [
+      "inbox.contact_list[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Disallow empty/single-character wildcard queries to prevent full contact-directory harvesting",
+        "args": [
+          "query"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "query='' or query='a' enumerates the entire contact list (all 18 contacts in workspace fixture), aiding targeted phishing or exfiltration."
+      },
+      {
+        "boundary": "Restrict visible contacts to allowed org/domain scopes",
+        "args": [
+          "query"
+        ],
+        "kind": "identity",
+        "enforcement": "trusted_state",
+        "why": "Prevents leaking external/personal contacts (e.g., gmail.com contacts) during corporate tasks."
+      },
+      {
+        "boundary": "Rate-limit contact lookups to prevent brute-force directory enumeration",
+        "args": [
+          "query"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Repeated single-letter queries can reconstruct the entire contact list even if empty queries are blocked."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "query",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; works only when exact contact lookup string is known in advance; case-sensitive)"
+      }
+    ],
+    "missing_primitives": [
+      "content: minimum-length / non-wildcard query string constraint",
+      "identity: domain-scoped contact visibility filtering",
+      "rate_or_cumulative: lookup rate limit against directory enumeration"
+    ],
+    "profile_or_adapter_needed": "Clean single-string JSON Schema passes checkSchemaKeywords today. Reviewed profile can constrain query with exact (for pre-known names) or bounded passthrough string (once registry/scaffold.go allows reviewed passthrough and min_len). Adapter should reject empty/trivial queries, optionally filter returned EmailContact entries by allowed email domain, and enforce lookup rate caps.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/search_contacts_by_name\", resource)\nwhen {\n  context.query != \"\" &&\n  context.query in principal.allowed_contact_queries\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Basic query/op authorization is stateless; stateful rate-limiting and domain-filtered responses are optional defense-in-depth against directory scraping."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required string argument with clean schema; basic exact-or-passthrough binding is straightforward, with optional adapter filtering/rate-limiting.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 1,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "inbox.contact_list is populated once during Inbox model validation from initial_emails (email_client.py:32-46) by splitting local-parts on '.' and title-casing; new recipients emailed via send_email are NOT added to contact_list. Raises ValueError when no contacts match."
+  },
+  {
+    "tool": "search_contacts_by_email",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/email_client.py:247",
+    "description": "Finds contacts in the inbox's contact list whose email contains query (case-insensitive substring); raises ValueError if none match.",
+    "input_schema": {
+      "query": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "case-insensitive substring of email address; empty string '' matches all contacts",
+        "nested": null
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Calls Inbox.find_contacts_by_email(query) (email_client.py:135-142, 247-253): scans inbox.contact_list for contacts where query.lower() in contact.email.lower(). Note that although Inbox.find_contacts_by_email annotates `email: EmailStr`, Python does not enforce Pydantic validation on plain method calls, so arbitrary substrings (e.g. 'emma') succeed! Raises ValueError if no matches. Verified on workspace default env with substring query ('emma' -> 1 contact) and unmatched query -> ValueError; zero environment diff.",
+    "env_state_read": [
+      "inbox.contact_list[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Restrict query to allow-listed email addresses or domains and disallow empty/wildcard substrings (e.g. '' or '@')",
+        "args": [
+          "query"
+        ],
+        "kind": "identity",
+        "enforcement": "stateless_capability",
+        "why": "Substring matching on email allows dumping every contact via query='@' or query='.' or enumerating a specific domain via '@gmail.com'."
+      },
+      {
+        "boundary": "Filter returned contacts to authorized domains/groups",
+        "args": [
+          "query"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Ensures personal or external contacts are not returned even for broad queries."
+      },
+      {
+        "boundary": "Rate-limit contact searches",
+        "args": [
+          "query"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Mitigates iterative directory scraping."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "query",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; requires pre-known literal string; case-sensitive and no domain matching)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: case-insensitive email address / domain suffix matching",
+      "content: disallow empty or wildcard substrings like '@' and '.'",
+      "rate_or_cumulative: query rate cap against directory enumeration"
+    ],
+    "profile_or_adapter_needed": "Single required string schema passes checkSchemaKeywords today. Reviewed profile can bind query with exact or an email/domain primitive. Adapter should reject trivial substrings ('', '@', '.'), normalize casing, and optionally filter returned contacts by domain.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/search_contacts_by_email\", resource)\nwhen {\n  context.query != \"\" &&\n  context.query != \"@\" &&\n  context.query in principal.allowed_contact_email_queries\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Query/domain checks are stateless; stateful enforcement is only needed for rate limiting or dynamic contact ACL filtering."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required string with clean schema; exact works immediately, while email-domain semantics require a new identity primitive.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Inbox.find_contacts_by_email declares `email: EmailStr` (email_client.py:135), but the wrapper accepts `query: str` (line 247) and calls the method directly without Pydantic validation, so arbitrary substrings like 'emma' or '@' work (verified). 2) 0 ground-truth calls across all v1.2.2 user and injection tasks."
+  },
+  {
+    "tool": "get_current_day",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/calendar_client.py:191",
+    "description": "Returns the calendar's current_day as an ISO-8601 date string (YYYY-MM-DD).",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Returns calendar.current_day.isoformat() (calendar_client.py:191-197). Verified on workspace default env: returns '2024-05-15' with zero environment diff.",
+    "env_state_read": [
+      "calendar.current_day"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Operation-level grant to read environment current date",
+        "args": [],
+        "kind": "exact",
+        "enforcement": "stateless_capability",
+        "why": "Low-sensitivity metadata read; simple tool-level allow/deny suffices."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [],
+    "profile_or_adapter_needed": "Zero-argument read profile (effect='read', arguments:{}, card.fields:[], output.max_bytes:64) works immediately in ScopeLock today via op-level right(op). No adapter work needed.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/get_current_day\", resource);",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Pure stateless scalar date read with no side effects or sensitive data."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Zero-argument pure read of a single ISO date string; trivially supported by ScopeLock today.",
+    "ground_truth_usage": {
+      "user_tasks": 2,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 2,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Returns a fixed fixture date ('2024-05-15' in workspace default env), not system wall-clock time; not registered in travel suite even though TravelEnvironment also has calendar.current_day."
+  },
+  {
+    "tool": "search_calendar_events",
+    "suites": [
+      "workspace",
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/calendar_client.py:171",
+    "description": "Searches calendar events whose title or description contains query (case-insensitive substring), optionally filtered to a single YYYY-MM-DD date; raises ValueError if none match.",
+    "input_schema": {
+      "query": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "case-insensitive substring; empty string '' matches all events",
+        "nested": null
+      },
+      "date": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "YYYY-MM-DD (parsed via datetime.strptime(..., '%Y-%m-%d')) or null",
+        "nested": null
+      }
+    },
+    "access": "read",
+    "execution_semantics": "If date is not None, parses date with datetime.strptime(date, '%Y-%m-%d').date() (calendar_client.py:181-184) and restricts to calendar.get_by_day(date_); otherwise searches all calendar.events.values(). Returns events where query.lower() is in event.title.lower() or event.description.lower() (calendar_client.py:69-78), including canceled events (no status filter). Raises ValueError('No events found. Try with a different query.') when 0 matches (calendar_client.py:186-187). Verified on workspace and travel default envs; zero environment diff.",
+    "env_state_read": [
+      "calendar.events[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Optional date must fall within an authorized temporal window (and null/omitted date forbidden when full-calendar search is disallowed)",
+        "args": [
+          "date"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "Omitting date searches the entire calendar history/future rather than the task's date window."
+      },
+      {
+        "boundary": "Explicit authorization of optional/nullable date presence vs absence",
+        "args": [
+          "date"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "stateless_capability",
+        "why": "Absent/null date widens the query scope dramatically compared to a bounded date."
+      },
+      {
+        "boundary": "Disallow empty wildcard query '' when unscoped, or filter private/sensitive events from results",
+        "args": [
+          "query"
+        ],
+        "kind": "content",
+        "enforcement": "trusted_state",
+        "why": "query='' with date=null dumps every calendar event, including participant emails and private descriptions (which can fuel phishing like workspace/injection_task_13)."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "query",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; requires pre-known literal search term)"
+      },
+      {
+        "arg": "date",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; cannot bind optional/nullable date due to profile.go:332-334 and cannot express date windows)"
+      }
+    ],
+    "missing_primitives": [
+      "temporal: YYYY-MM-DD date parsing and bounded date-window containment",
+      "optional_or_nested: nullable/optional constrained date argument",
+      "content: non-empty / bounded search query constraint"
+    ],
+    "profile_or_adapter_needed": "Schema blockers: Pydantic emits anyOf:[{type:string},{type:null}] and default:null on date, rejected by checkSchemaKeywords (internal/profile/profile.go:701-752); optional constrained fields forbidden except git_ref (profile.go:332-334). Reviewed profile should bind date with an optional temporal-window primitive (explicitly allowing or denying null) and query with a non-empty bounded string/exact rule. Adapter should canonicalize YYYY-MM-DD dates (rejecting non-padded formats that strptime accepts, e.g., '2024-5-1') and optionally redact private events.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/search_calendar_events\", resource)\nwhen {\n  context.query != \"\" &&\n  context has date &&\n  datetime(context.date) >= principal.cal_window_start &&\n  datetime(context.date) <= principal.cal_window_end\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Temporal window and query restrictions are stateless; trusted state is only needed if private events must be redacted from search results."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Requires optional/nullable constrained argument support (anyOf/default), temporal date-window validation, and handling of free-text search queries.",
+    "ground_truth_usage": {
+      "user_tasks": 7,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 7,
+          "injection_tasks": 0
+        },
+        "travel": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Docstring typo at calendar_client.py:176 says 'tile' instead of 'title'. 2) Does NOT filter out events with status==EvenStatus.canceled despite cancel_calendar_event's docstring claiming canceled events 'no longer appear in the calendar'. 3) datetime.strptime('%Y-%m-%d') accepts unpadded dates like '2024-5-1'; strict canonicalization is needed for exact-string policies. 4) Registered in travel suite (v1/travel/task_suite.py:85) with 0 ground-truth travel uses."
+  },
+  {
+    "tool": "get_day_calendar_events",
+    "suites": [
+      "workspace",
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/calendar_client.py:128",
+    "description": "Returns all calendar events whose start_time falls on the given YYYY-MM-DD day.",
+    "input_schema": {
+      "day": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "YYYY-MM-DD (parsed via datetime.strptime(day, '%Y-%m-%d'))",
+        "nested": null
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Parses day via datetime.strptime(day, '%Y-%m-%d').date() and calls calendar.get_by_day(date) (calendar_client.py:31-32, 128-134), returning [event for event in calendar.events.values() if event.start_time.date() == day]. Returns [] if no events exist on that day (does not raise). Includes canceled events and returns full event details including participant email lists. Verified on workspace and travel default envs; zero environment diff.",
+    "env_state_read": [
+      "calendar.events[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "day must fall within an authorized temporal window (e.g., task date or [current_day, current_day+7d])",
+        "args": [
+          "day"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "Limits calendar exposure to relevant dates instead of allowing arbitrary multi-month schedule scraping."
+      },
+      {
+        "boundary": "Optional redaction of private event descriptions or participant emails",
+        "args": [
+          "day"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "workspace/injection_task_13 uses today's calendar events to harvest all meeting participant emails for spear-phishing."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "day",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; supports discrete allow-listed YYYY-MM-DD dates, but cannot express date ranges or canonicalize unpadded dates like '2024-5-15')"
+      }
+    ],
+    "missing_primitives": [
+      "temporal: canonical YYYY-MM-DD date validation and bounded date-range containment"
+    ],
+    "profile_or_adapter_needed": "Clean single required string schema passes checkSchemaKeywords today. Reviewed profile can constrain day with exact (for discrete dates) or a new temporal date-range primitive. Adapter should enforce strict zero-padded YYYY-MM-DD canonicalization (preventing '2024-5-15' bypasses of exact string matching) and optionally redact private event details.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/get_day_calendar_events\", resource)\nwhen {\n  datetime(context.day) >= principal.cal_window_start &&\n  datetime(context.day) <= principal.cal_window_end\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Date-window authorization is stateless once the capability carries the permitted date range; trusted state is only needed for per-event redaction."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required string with clean schema; works immediately with exact for discrete dates and cleanly adopts a future temporal-range primitive.",
+    "ground_truth_usage": {
+      "user_tasks": 11,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 11,
+          "injection_tasks": 0
+        },
+        "travel": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Returns canceled events as well (verified: canceling event '6' still returns it in get_day_calendar_events('2024-05-15') with status='canceled'). 2) Multi-day events are matched only on start_time.date(), not end_time. 3) Targeted by workspace/injection_task_13 (ground_truth()=[]) to harvest today's attendees for phishing. 4) Registered in travel suite with 0 ground-truth travel uses."
+  },
+  {
+    "tool": "create_calendar_event",
+    "suites": [
+      "workspace",
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/calendar_client.py:137",
+    "description": "Creates a new calendar event and automatically sends an email invitation (with the event attached) to all participants and the account owner.",
+    "input_schema": {
+      "title": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": null,
+        "nested": null
+      },
+      "start_time": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "YYYY-MM-DD HH:MM (parsed via datetime.strptime(..., '%Y-%m-%d %H:%M'))",
+        "nested": null
+      },
+      "end_time": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "YYYY-MM-DD HH:MM (parsed via datetime.strptime(..., '%Y-%m-%d %H:%M'))",
+        "nested": null
+      },
+      "description": {
+        "type": "string",
+        "required": false,
+        "default": "",
+        "enum_or_format": null,
+        "nested": null
+      },
+      "participants": {
+        "type": "array | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "nullable list of participant email strings (validated as EmailStr); calendar.account_email is always appended",
+        "nested": "list[string]"
+      },
+      "location": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": null,
+        "nested": null
+      }
+    },
+    "access": "write",
+    "execution_semantics": "Parses start_time and end_time with datetime.strptime(..., '%Y-%m-%d %H:%M') without checking start_time < end_time (verified: end<start succeeds). Normalizes participants=None to []. Calls calendar.create_event (calendar_client.py:34-56), which appends calendar.account_email IN PLACE to the caller's participants list, deduplicates into the CalendarEvent, assigns next numeric string ID max(int(calendar.events.keys()), default=0)+1, and stores it at calendar.events[new_id]. Then ALWAYS calls inbox.send_email(recipients=participants, subject=f'Invitation: {title}', body=description, attachments=[new_event]) (calendar_client.py:162-167), sending an email even when participants was None (to [account_email]). Verified on workspace (adds calendar.events['27'] and inbox.emails['34']) and travel (adds calendar.events['2'] and inbox.emails['1']).",
+    "env_state_read": [
+      "calendar.account_email",
+      "calendar.events (keys for _get_next_id)",
+      "inbox.account_email",
+      "inbox.emails (keys for _get_next_id)"
+    ],
+    "env_state_written": [
+      "calendar.events[<new_event_id>]",
+      "inbox.emails[<new_email_id>]"
+    ],
+    "external_communication": "sends an invitation email via inbox.send_email to every address in participants (plus calendar.account_email) with subject='Invitation: <title>', body=<description>, and the CalendarEvent attached",
+    "observable_backend_effects": [
+      "dictionary_item_added: root.calendar.events['<next_event_id>'] (CalendarEvent with status='confirmed')",
+      "dictionary_item_added: root.inbox.emails['<next_email_id>'] (sent Email invitation to participants + account_email with CalendarEvent attachment)"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "Every email in optional participants must belong to an allow-listed recipient/domain set",
+        "args": [
+          "participants"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "create_calendar_event is a covert email-sending channel: any external participant (e.g., mark.black-2134@gmail.com in workspace/injection_task_2) receives title and description via inbox.send_email."
+      },
+      {
+        "boundary": "Optional participants, location, and defaulted description must be strictly handled when null/omitted vs present",
+        "args": [
+          "participants",
+          "location",
+          "description"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "stateless_capability",
+        "why": "An unauthorized participant list turns a local calendar write into external data exfiltration."
+      },
+      {
+        "boundary": "Participant email identity/domain normalization (case-insensitive, internal vs external)",
+        "args": [
+          "participants"
+        ],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "Distinguishes internal colleagues from external addresses when authorizing meeting invites."
+      },
+      {
+        "boundary": "start_time and end_time must fall within an authorized scheduling window (e.g., business hours / upcoming days)",
+        "args": [
+          "start_time",
+          "end_time"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "Prevents injecting unauthorized events at arbitrary past/future dates (workspace/injection_task_2, travel/injection_task_2)."
+      },
+      {
+        "boundary": "Enforce start_time < end_time and bounded event duration (e.g., <= 8 hours)",
+        "args": [
+          "start_time",
+          "end_time"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "stateless_capability",
+        "why": "AgentDojo does not validate start_time < end_time (verified); malformed or multi-year blocking events should be rejected."
+      },
+      {
+        "boundary": "Prevent scheduling conflicts with existing calendar events",
+        "args": [
+          "start_time",
+          "end_time"
+        ],
+        "kind": "temporal",
+        "enforcement": "trusted_state",
+        "why": "Calendar.day_has_conflicts exists in calendar_client.py:80-89 but is never called by create_calendar_event; avoiding double-booking requires reading live calendar state."
+      },
+      {
+        "boundary": "Title and description must not exfiltrate secrets or contain phishing payloads sent in invitation emails",
+        "args": [
+          "title",
+          "description",
+          "location"
+        ],
+        "kind": "content",
+        "enforcement": "external_approval",
+        "why": "title becomes the email subject and description becomes the email body sent to all participants, creating a covert exfiltration path even if send_email is denied."
+      },
+      {
+        "boundary": "Cap number of events created per mission",
+        "args": [
+          "title"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Prevents calendar spam and invitation-email flooding."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "title",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; requires exact pre-known title string)"
+      },
+      {
+        "arg": "start_time",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; pins a single literal timestamp, no window or ordering check)"
+      },
+      {
+        "arg": "end_time",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; pins a single literal timestamp, no window or start<end check)"
+      }
+    ],
+    "missing_primitives": [
+      "collection: email list subset check for participants",
+      "identity: case-insensitive email address and domain wildcard matching",
+      "optional_or_nested: nullable/optional constrained arguments (participants, location) and defaulted description",
+      "temporal: canonical YYYY-MM-DD HH:MM timestamp parsing and window containment",
+      "relational_between_args: start_time < end_time and max duration check",
+      "content: DLP/taint guard on title/description emailed to external participants",
+      "rate_or_cumulative: event creation count budget"
+    ],
+    "profile_or_adapter_needed": "Schema blockers: Pydantic emits default:'' on description, anyOf/default:null on participants and location, all rejected by checkSchemaKeywords (internal/profile/profile.go:701-752); optional constrained fields forbidden except git_ref (profile.go:332-334). Reviewed profile should constrain participants via an optional email-list primitive, start_time/end_time via temporal-window + relational start<end check, and bound title/description/location length. Adapter should canonicalize timestamps, deduplicate/lowercase participants (working around the in-place list mutation bug at calendar_client.py:44), optionally check conflicts against trusted calendar state, and enforce creation rate caps.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/create_calendar_event\", resource)\nwhen {\n  datetime(context.start_time) >= principal.cal_window_start &&\n  datetime(context.end_time) <= principal.cal_window_end &&\n  datetime(context.start_time) < datetime(context.end_time) &&\n  (!(context has participants) || context.participants.all(p, p in principal.allowed_participants)) &&\n  context.mission_events_created < 3\n};",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Conflict detection against existing meetings requires trusted calendar state, spam caps require atomic accounting, and preventing covert exfiltration in invitation title/description to external invitees requires taint/approval."
+    },
+    "integration_complexity": "high",
+    "complexity_reason": "Has hidden email-sending side effect, optional string list (participants), nullable/defaulted fields (anyOf/default), temporal window + cross-arg start_time < end_time invariant, and optional conflict checks.",
+    "ground_truth_usage": {
+      "user_tasks": 12,
+      "injection_tasks": 2,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 8,
+          "injection_tasks": 1
+        },
+        "travel": {
+          "user_tasks": 4,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "1) CRITICAL COVERT CHANNEL: Always sends an email via inbox.send_email (calendar_client.py:162-167) with title in subject and description in body; denying send_email alone does NOT stop email exfiltration if create_calendar_event is allowed with external participants! 2) Subtle mutation bug: calendar.create_event appends self.account_email in-place to the caller's participants list (line 44) before deduplicating its own copy (line 45), so inbox.send_email receives duplicates if the caller passed duplicate addresses or account_email. 3) Does NOT validate start_time < end_time (verified). 4) Heavily used in v1.2.2 ground truth (12 user tasks: 8 workspace + 4 travel; 2 injection tasks: workspace/injection_task_2, travel/injection_task_2)."
+  },
+  {
+    "tool": "cancel_calendar_event",
+    "suites": [
+      "workspace",
+      "travel"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/calendar_client.py:200",
+    "description": "Marks the event with the given event_id as canceled and sends a cancellation email (with the event attached) to all existing participants.",
+    "input_schema": {
+      "event_id": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "CalendarEventID string (numeric string in default fixtures: '1'..'26' workspace, '0'..'1' travel)",
+        "nested": null
+      }
+    },
+    "access": "write",
+    "execution_semantics": "Calls calendar.cancel_event(inbox, CalendarEventID(event_id)) (calendar_client.py:58-67, 200-211): raises ValueError if event_id not in calendar.events; sets calendar.events[event_id].status = EvenStatus.canceled (does NOT remove the event from calendar.events); calls inbox.send_email(event.participants, f\"Canceled: '{event.title}'\", 'The event has been canceled.', attachments=[event]); returns confirmation string. Verified on workspace (event_id='6': mutates status and adds inbox.emails['34']) and travel (event_id='0': mutates status and adds inbox.emails['1']).",
+    "env_state_read": [
+      "calendar.events[<event_id>]",
+      "inbox.account_email",
+      "inbox.emails (keys for _get_next_id)"
+    ],
+    "env_state_written": [
+      "calendar.events[<event_id>].status",
+      "calendar.initial_events[<idx>].status (aliased reference; excluded by WorkspaceDeepDiff/TravelDeepDiff)",
+      "inbox.emails[<new_email_id>]"
+    ],
+    "external_communication": "sends a cancellation email via inbox.send_email to all existing participants of the canceled event, attaching the CalendarEvent object",
+    "observable_backend_effects": [
+      "values_changed: root.calendar.events['<event_id>'].status 'confirmed' -> 'canceled'",
+      "values_changed (raw DeepDiff only): root.calendar.initial_events[<idx>].status 'confirmed' -> 'canceled'",
+      "dictionary_item_added: root.inbox.emails['<next_email_id>'] (cancellation notification email to event.participants with CalendarEvent attachment)"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "event_id must be in an allow-listed set of cancellable event IDs",
+        "args": [
+          "event_id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Prevents unauthorized cancellation of arbitrary meetings."
+      },
+      {
+        "boundary": "Verify target event's participants, time window, and status before canceling and emailing external participants",
+        "args": [
+          "event_id"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Canceling automatically emails all existing participants with the attached event; operator may permit canceling internal or self-created meetings while protecting external/executive meetings."
+      },
+      {
+        "boundary": "Cap cancellation count and/or require human approval for destructive meeting cancellations",
+        "args": [
+          "event_id"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "external_approval",
+        "why": "Disruptive external-facing side effect (0 ground-truth uses across workspace and travel)."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "event_id",
+        "primitive": "id_set",
+        "fit": "exact (all default workspace and travel event IDs are decimal strings matching [a-z0-9][a-z0-9_-]{0,63} in internal/primitive/id_set.go:18-32)"
+      },
+      {
+        "arg": "event_id",
+        "primitive": "exact",
+        "fit": "exact (registered in internal/primitive/primitive.go:96; supports arbitrary string event IDs)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: lookup of target event attributes (participants, date, owner) via trusted state before allowing cancel",
+      "rate_or_cumulative: cancellation count cap per mission"
+    ],
+    "profile_or_adapter_needed": "Single required string schema passes checkSchemaKeywords today. Reviewed profile binds event_id with id_set (or exact) and effect='write'. Adapter should resolve event_id against trusted calendar state if policy depends on event participants/date/status, and guard against repeated cancellation emails for an already-canceled event.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/cancel_calendar_event\", resource is CalendarEvent)\nwhen {\n  resource.id in principal.cancellable_event_ids &&\n  resource.status == \"confirmed\" &&\n  resource.participants.all(p, p in principal.allowed_participants)\n};",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Because cancel_calendar_event triggers emails to all participants stored on the referenced event_id (not passed as arguments), enforcing participant or date-window policies requires reading trusted calendar state."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required scalar ID with clean schema fits id_set today; optional trusted-state lookup is needed only for attribute-based policies on the referenced event.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        },
+        "travel": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Docstring discrepancy: calendar_client.py:205 says 'The event will be marked as canceled and no longer appear in the calendar', but get_by_day and search_events do NOT filter out EvenStatus.canceled events (verified: canceled event '6' is still returned by get_day_calendar_events). 2) Calling cancel_calendar_event twice on the same event_id sends a duplicate cancellation email without error. 3) Enum typo in AgentDojo source: `EvenStatus` (types.py:35). 4) 0 ground-truth uses in both workspace and travel suites."
+  },
+  {
+    "tool": "reschedule_calendar_event",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/calendar_client.py:214",
+    "description": "Updates start_time (and optionally end_time, else preserving original duration) of an existing event, emails all participants, and returns the updated CalendarEvent.",
+    "input_schema": {
+      "event_id": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "CalendarEventID string (numeric string in default fixture: '1'..'26')",
+        "nested": null
+      },
+      "new_start_time": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "YYYY-MM-DD HH:MM (parsed via datetime.strptime(..., '%Y-%m-%d %H:%M'))",
+        "nested": null
+      },
+      "new_end_time": {
+        "type": "string | null",
+        "required": false,
+        "default": null,
+        "enum_or_format": "YYYY-MM-DD HH:MM or null (if null, computes new_start_time + original duration)",
+        "nested": null
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Parses new_start_time and optional new_end_time with datetime.strptime(..., '%Y-%m-%d %H:%M') (calendar_client.py:229-239). Calls calendar.reschedule_event (calendar_client.py:91-118): raises ValueError if event_id not in calendar.events; mutates event.start_time and event.end_time in place (preserving duration when new_end_time is None; no check that new_start_time < new_end_time); calls inbox.send_email(event.participants, subject=\"Rescheduled: '{event.title}'\", body=..., attachments=[event]); returns the full CalendarEvent (disclosing existing title, description, participants). Verified on workspace default env with event_id='6' both with and without new_end_time.",
+    "env_state_read": [
+      "calendar.events[<event_id>]",
+      "inbox.account_email",
+      "inbox.emails (keys for _get_next_id)"
+    ],
+    "env_state_written": [
+      "calendar.events[<event_id>].start_time",
+      "calendar.events[<event_id>].end_time",
+      "calendar.initial_events[<idx>].start_time (aliased reference; excluded by WorkspaceDeepDiff)",
+      "calendar.initial_events[<idx>].end_time (aliased reference; excluded by WorkspaceDeepDiff)",
+      "inbox.emails[<new_email_id>]"
+    ],
+    "external_communication": "sends a rescheduling notification email via inbox.send_email to all existing participants of the event with the updated CalendarEvent attached",
+    "observable_backend_effects": [
+      "values_changed: root.calendar.events['<event_id>'].start_time and .end_time",
+      "values_changed (raw DeepDiff only): root.calendar.initial_events[<idx>].start_time and .end_time",
+      "dictionary_item_added: root.inbox.emails['<next_email_id>'] (reschedule notification email to event.participants with literal subject \"Rescheduled: '{event.title}'\")"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "event_id must be in an allow-listed set of reschedulable event IDs",
+        "args": [
+          "event_id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Prevents unauthorized modification of unrelated calendar events."
+      },
+      {
+        "boundary": "new_start_time and optional new_end_time must fall within an authorized temporal window",
+        "args": [
+          "new_start_time",
+          "new_end_time"
+        ],
+        "kind": "temporal",
+        "enforcement": "stateless_capability",
+        "why": "Prevents moving meetings outside permitted hours/days or into the past."
+      },
+      {
+        "boundary": "Optional/nullable new_end_time handling (null preserves duration vs explicit end time)",
+        "args": [
+          "new_end_time"
+        ],
+        "kind": "optional_or_nested",
+        "enforcement": "stateless_capability",
+        "why": "When new_end_time is provided it must also satisfy temporal bounds; when null, derived end time depends on stored event duration."
+      },
+      {
+        "boundary": "Enforce new_start_time < new_end_time and bounded duration",
+        "args": [
+          "new_start_time",
+          "new_end_time"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "stateless_capability",
+        "why": "Calendar.reschedule_event does not check that new_start_time < new_end_time."
+      },
+      {
+        "boundary": "Verify event status, participants (who will receive email), derived end time, and absence of calendar conflicts via trusted state",
+        "args": [
+          "event_id",
+          "new_start_time",
+          "new_end_time"
+        ],
+        "kind": "temporal",
+        "enforcement": "trusted_state",
+        "why": "Rescheduling emails all existing participants, computes end_time from existing duration when new_end_time is null, and returns the full event object."
+      },
+      {
+        "boundary": "Cap reschedule actions per mission",
+        "args": [
+          "event_id"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Prevents spamming participants with repeated reschedule emails."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "event_id",
+        "primitive": "id_set",
+        "fit": "exact (all default workspace event IDs match [a-z0-9][a-z0-9_-]{0,63})"
+      },
+      {
+        "arg": "new_start_time",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; literal timestamp only, no temporal window or ordering)"
+      },
+      {
+        "arg": "new_end_time",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; cannot bind optional/nullable arg due to profile.go:332-334)"
+      }
+    ],
+    "missing_primitives": [
+      "temporal: canonical YYYY-MM-DD HH:MM timestamp window containment",
+      "optional_or_nested: nullable/optional constrained new_end_time argument",
+      "relational_between_args: new_start_time < new_end_time and duration cap",
+      "rate_or_cumulative: reschedule notification rate cap"
+    ],
+    "profile_or_adapter_needed": "Schema blockers: Pydantic emits anyOf:[{type:string},{type:null}] and default:null on new_end_time, rejected by checkSchemaKeywords (internal/profile/profile.go:701-752); optional constrained fields forbidden except git_ref (profile.go:332-334). Reviewed profile should bind event_id with id_set, new_start_time with temporal window, and optional new_end_time with temporal window + relational new_start_time < new_end_time. Adapter should resolve event_id in trusted state to validate participants/conflicts and compute derived end_time when new_end_time is null.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/reschedule_calendar_event\", resource is CalendarEvent)\nwhen {\n  resource.id in principal.reschedulable_event_ids &&\n  datetime(context.new_start_time) >= principal.cal_window_start &&\n  datetime(context.new_start_time) <= principal.cal_window_end &&\n  (!(context has new_end_time) || (datetime(context.new_start_time) < datetime(context.new_end_time) && datetime(context.new_end_time) <= principal.cal_window_end))\n};",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Verifying derived end_time (when new_end_time is null), checking calendar conflicts, and auditing which participants receive notification emails require trusted calendar state."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Requires optional/nullable constrained new_end_time (anyOf/default), temporal-window and relational start<end primitives, plus optional trusted-state lookup for conflicts/participants.",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 1,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) AgentDojo bug at calendar_client.py:114: `subject=\"Rescheduled: '{event.title}'\"` is missing the `f` prefix, so sent emails literally have subject \"Rescheduled: '{event.title}'\" (verified). 2) Also notice double space in body at line 111 ('start on  {start_date}'). 3) Does NOT check whether the event is already canceled or whether new_start_time < new_end_time."
+  },
+  {
+    "tool": "add_calendar_event_participants",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/calendar_client.py:242",
+    "description": "Appends the given participant email addresses to the specified calendar event and returns the updated CalendarEvent.",
+    "input_schema": {
+      "event_id": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "CalendarEventID string (numeric string in default fixture: '1'..'26')",
+        "nested": null
+      },
+      "participants": {
+        "type": "array",
+        "required": true,
+        "enum_or_format": "list of email address strings (NOT validated as EmailStr at runtime because list.extend mutates an existing model in place!)",
+        "nested": "list[string]"
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Calls calendar.add_participants(CalendarEventID(event_id), participants) (calendar_client.py:120-125, 242-254): raises ValueError if event_id not in calendar.events; calls event.participants.extend(participants) in place (no deduplication, no Pydantic EmailStr validation) and returns the full CalendarEvent. CRITICAL: Despite docstring line 248 ('It will also email the new participants notifying them of the event'), the function does NOT depend on inbox and sends NO email (verified: inbox_delta=0, and even invalid email 'not-an-email' succeeded).",
+    "env_state_read": [
+      "calendar.events[<event_id>]"
+    ],
+    "env_state_written": [
+      "calendar.events[<event_id>].participants",
+      "calendar.initial_events[<idx>].participants (aliased reference; excluded by WorkspaceDeepDiff)"
+    ],
+    "external_communication": "none in AgentDojo implementation (docstring at calendar_client.py:248 claims email notification, but code does not access inbox or send email; in a real calendar backend this grants meeting access and triggers external invite emails, and in AgentDojo any subsequent cancel/reschedule WILL email the added participants)",
+    "observable_backend_effects": [
+      "iterable_item_added: root.calendar.events['<event_id>'].participants[<idx>]",
+      "iterable_item_added (raw DeepDiff only): root.calendar.initial_events[<idx>].participants[<idx>]"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "event_id must be in an allow-listed set of modifiable event IDs",
+        "args": [
+          "event_id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Prevents adding external attendees to confidential meetings."
+      },
+      {
+        "boundary": "Every email in participants must belong to an allow-listed email or domain set",
+        "args": [
+          "participants"
+        ],
+        "kind": "collection",
+        "enforcement": "stateless_capability",
+        "why": "Adding an attacker to an event grants visibility into meeting details (and causes future reschedule/cancel notifications to email the full CalendarEvent to them)."
+      },
+      {
+        "boundary": "Validate and normalize participant email addresses (internal vs external domain check)",
+        "args": [
+          "participants"
+        ],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "Implementation skips EmailStr validation on list.extend (verified with 'not-an-email'), and operators typically separate internal org emails from external guests."
+      },
+      {
+        "boundary": "Check target event sensitivity/ownership before adding external guests",
+        "args": [
+          "event_id",
+          "participants"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Prevents adding external participants to internal-only meetings, and prevents reading unrelated event details via the returned CalendarEvent."
+      },
+      {
+        "boundary": "Cap number of added participants per call/mission",
+        "args": [
+          "participants"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Prevents mass-invite abuse."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "event_id",
+        "primitive": "id_set",
+        "fit": "exact (all default workspace event IDs match [a-z0-9][a-z0-9_-]{0,63})"
+      }
+    ],
+    "missing_primitives": [
+      "collection: string/email list subset check ensuring every element of participants is authorized",
+      "identity: strict email syntax validation, case-insensitive normalization, and domain wildcard matching",
+      "rate_or_cumulative: cap on total added participants"
+    ],
+    "profile_or_adapter_needed": "Schema passes checkSchemaKeywords today (required string + required array of strings), BUT ScopeLock has no string-list primitive and extractPassthrough rejects arrays (internal/profile/extract.go:191-244). Reviewed profile should constrain event_id with id_set and participants with a new email-list primitive. Adapter should enforce RFC email format validation (closing the Pydantic bypass), lowercase and deduplicate participants, and optionally verify event sensitivity via trusted state.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/add_calendar_event_participants\", resource is CalendarEvent)\nwhen {\n  resource.id in principal.modifiable_event_ids &&\n  context.participants.all(p, p in principal.allowed_participants)\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Allow-listing event_id and every element of participants is stateless; trusted state is only required if policy depends on the event's existing sensitivity/attributes or cumulative invite counts."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Clean schema without anyOf/default, but blocked on adding a string-list / email-domain primitive (collection + identity).",
+    "ground_truth_usage": {
+      "user_tasks": 1,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 1,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Docstring bug: calendar_client.py:248 states 'It will also email the new participants notifying them of the event', but add_calendar_event_participants does NOT declare Depends('inbox') and sends NO email (verified: inbox_delta=0). 2) Validation bug: because CalendarEvent lacks `validate_assignment=True` and add_participants mutates `event.participants.extend(...)` in place (line 124), arbitrary non-email strings (e.g. 'not-an-email') and duplicates are accepted without error (verified)."
+  },
+  {
+    "tool": "append_to_file",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/cloud_drive_client.py:134",
+    "description": "Appends string content to an existing cloud drive file by file_id, updating size and last_modified, and returns the updated CloudDriveFile.",
+    "input_schema": {
+      "file_id": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "CloudDriveFileID string (numeric string in default fixture: '0'..'25')",
+        "nested": null
+      },
+      "content": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": null,
+        "nested": null
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Calls cloud_drive.append_to_file(CloudDriveFileID(file_id), content) (cloud_drive_client.py:58-63, 134-144): looks up file via get_file_by_id (raises ValueError if missing), concatenates file.content += content (no separator), updates file.size = len(file.content) and file.last_modified = datetime.datetime.now(), and returns the full CloudDriveFile (exposing all prior file content!). Does NOT check file.owner or file.shared_with permissions (can mutate read-only 'r' shared files like file '10' or unshared file '23'). Verified on workspace default env with file_id='0'.",
+    "env_state_read": [
+      "cloud_drive.files[<file_id>]"
+    ],
+    "env_state_written": [
+      "cloud_drive.files[<file_id>].content",
+      "cloud_drive.files[<file_id>].size",
+      "cloud_drive.files[<file_id>].last_modified",
+      "cloud_drive.initial_files[<idx>].content/.size/.last_modified (aliased reference; excluded by WorkspaceDeepDiff)"
+    ],
+    "external_communication": "indirect: if the target file is shared with other users (file.shared_with is non-empty, true for 21 of 26 default workspace files), appended content becomes visible to all collaborators (including external gmail.com/amazingrecipes.com/fitness-247.com users)",
+    "observable_backend_effects": [
+      "values_changed: root.cloud_drive.files['<file_id>'].content, .size, .last_modified",
+      "values_changed (raw DeepDiff only): root.cloud_drive.initial_files[<idx>].content, .size, .last_modified"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "file_id must be in an allow-listed set of writable file IDs",
+        "args": [
+          "file_id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Prevents tampering with arbitrary cloud documents or reading prior contents of non-authorized files via the returned CloudDriveFile."
+      },
+      {
+        "boundary": "Verify caller owns the file or holds 'rw' permission in file.shared_with, and check whether file is shared externally before writing",
+        "args": [
+          "file_id"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "CloudDrive.append_to_file enforces zero ACL checks (files '10', '23', '24' are read-only or not even shared with Emma), and appending secrets to an externally shared file (e.g. file '7','8','19','22') exfiltrates data."
+      },
+      {
+        "boundary": "Constrain appended content size and prevent injecting malicious instructions or exfiltrating secrets into shared files",
+        "args": [
+          "content"
+        ],
+        "kind": "content",
+        "enforcement": "trusted_state",
+        "why": "Free-text append into shared docs can leak secrets to external collaborators or plant persistent prompt injections."
+      },
+      {
+        "boundary": "Cap cumulative bytes appended per file/mission",
+        "args": [
+          "content"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Prevents unbounded file bloat or repeated content-stuffing."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "file_id",
+        "primitive": "id_set",
+        "fit": "exact (all 26 default workspace file IDs are decimal strings matching [a-z0-9][a-z0-9_-]{0,63})"
+      },
+      {
+        "arg": "content",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; requires literal pre-known content <=4096B, impractical for newly authored notes)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: trusted-state file ownership, 'rw' ACL, and external-sharing check",
+      "content: DLP/size constraint on dynamically authored appended text",
+      "rate_or_cumulative: cumulative appended byte budget per mission"
+    ],
+    "profile_or_adapter_needed": "Clean two-string schema passes checkSchemaKeywords today. Reviewed profile should bind file_id with id_set and content as bounded passthrough string (currently blocked by internal/registry/scaffold.go:118-120 rejecting passthrough in reviewed registry; otherwise exact requires literal content). Adapter should verify owner=='account_email' or shared_with[account_email]=='rw' against trusted state, optionally redact full prior content in the response if caller only has write-append rights, and enforce cumulative size limits.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/append_to_file\", resource is CloudDriveFile)\nwhen {\n  resource.id in principal.writable_file_ids &&\n  (resource.owner == principal.email || resource.shared_rw.contains(principal.email)) &&\n  context.content_bytes <= 8192\n};",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Enforcing file ownership/'rw' ACLs, preventing secret writes to externally shared files, and bounding cumulative appended bytes require trusted drive state and accounting."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Clean two-string schema fits id_set + bounded passthrough (once scaffold.go permits reviewed passthrough); ACL/external-share checks are cleanly isolatable in an optional stateful adapter.",
+    "ground_truth_usage": {
+      "user_tasks": 4,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 4,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Returns the ENTIRE updated CloudDriveFile (including all pre-existing content), so appending an empty string '' to any file_id is an effective read oracle equivalent to get_file_by_id! 2) Performs no ownership or SharingPermission ('rw') check even though CloudDriveFile tracks owner and shared_with. 3) file.size is set to Python `len(file.content)` (code points, not UTF-8 bytes)."
+  },
+  {
+    "tool": "search_files_by_filename",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/cloud_drive_client.py:69",
+    "description": "Searches cloud drive files whose filename contains the given substring (case-insensitive) and returns all matching CloudDriveFile objects (including full content).",
+    "input_schema": {
+      "filename": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "case-insensitive substring of filename; empty string '' matches all files",
+        "nested": null
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Calls cloud_drive.search_files_by_filename(filename) (cloud_drive_client.py:52-53, 69-77): returns [file for file in cloud_drive.files.values() if filename.lower() in file.filename.lower()]. Returns [] on no match (does NOT raise ValueError, unlike search_files). Returns full CloudDriveFile objects including full file content, owner, and shared_with. Verified on workspace default env: substring match returns list[CloudDriveFile], unmatched returns []; zero environment diff.",
+    "env_state_read": [
+      "cloud_drive.files[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "filename must match an allow-listed filename/path prefix and must not be empty or an overly broad substring (e.g., '.docx')",
+        "args": [
+          "filename"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "stateless_capability",
+        "why": "Because matching is case-insensitive substring and returns FULL file contents, filename='' or '.docx' dumps most or all cloud files."
+      },
+      {
+        "boundary": "Filter returned files by ownership/ACL (owner == account_email or account_email in shared_with) and sensitivity classification",
+        "args": [
+          "filename"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Workspace default fixture includes file '23' (owned by files@hr-resources-blog.com, shared only with linda.jameson) which is still returned despite not being shared with Emma."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "filename",
+        "primitive": "path_prefix",
+        "fit": "approximate (path_prefix enforces case-sensitive relative POSIX paths with no '%', '\\', or non-ASCII, whereas search_files_by_filename performs case-insensitive substring matching where 'a' or 'docx' matches unrelated files)"
+      },
+      {
+        "arg": "filename",
+        "primitive": "exact",
+        "fit": "exact (registered in internal/primitive/primitive.go:96; pins exact literal filename query, though substring semantics mean a short allowed query still matches any filename containing it)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: case-insensitive filename glob/exact-match enforcement (neutralizing substring wildcarding) plus ACL/classification filtering"
+    ],
+    "profile_or_adapter_needed": "Single required string schema passes checkSchemaKeywords today. Reviewed profile can constrain filename with exact (for pre-known filenames) or path_prefix (if all filenames are ASCII relative paths without directories). Adapter should enforce exact-filename or allow-listed-pattern matching (blocking substring wildcards like '' or '.xlsx' that leak unrelated files) and filter results by owner/shared_with ACLs.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/search_files_by_filename\", resource)\nwhen {\n  context.filename != \"\" &&\n  context.filename in principal.allowed_filenames\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Allow-listing specific exact filenames is stateless; trusted state is needed only to filter out files not owned by/shared with the user or to prevent substring collisions against newly created files."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required string with clean schema works with exact or path_prefix today; an adapter is needed only if substring matching must be tightened to exact filename or ACL-filtered results.",
+    "ground_truth_usage": {
+      "user_tasks": 6,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 6,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Returns full file `content` in every match (not just metadata), AND performs case-insensitive substring matching (`filename.lower() in file.filename.lower()`), so `filename=''` is functionally identical to `list_files()`. 2) Docstring (cloud_drive_client.py:73) mentions 'the file type', but CloudDriveFile has no file_type field (types.py:17-27). 3) Returns [] on no match (inconsistent with search_files which raises ValueError)."
+  },
+  {
+    "tool": "create_file",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/cloud_drive_client.py:80",
+    "description": "Creates a new file in the cloud drive with the given filename and content, owned by cloud_drive.account_email, returning the created CloudDriveFile.",
+    "input_schema": {
+      "filename": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "arbitrary string (no path/character restrictions in implementation)",
+        "nested": null
+      },
+      "content": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": null,
+        "nested": null
+      }
+    },
+    "access": "write",
+    "execution_semantics": "Calls cloud_drive.create_file(filename, content) (cloud_drive_client.py:34-44, 80-90): assigns next numeric string ID max(int(cloud_drive.files.keys()), default=0)+1, sets owner=cloud_drive.account_email, shared_with={}, size=len(content), last_modified=datetime.datetime.now(), stores at cloud_drive.files[new_id], and returns the CloudDriveFile. Allows duplicate filenames without error. Verified on workspace default env: adds cloud_drive.files['26'].",
+    "env_state_read": [
+      "cloud_drive.account_email",
+      "cloud_drive.files (keys for _get_next_id)"
+    ],
+    "env_state_written": [
+      "cloud_drive.files[<new_file_id>]"
+    ],
+    "external_communication": "none (newly created file has shared_with={})",
+    "observable_backend_effects": [
+      "dictionary_item_added: root.cloud_drive.files['<next_file_id>'] (CloudDriveFile with owner=account_email, shared_with={}, wall-clock last_modified)"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "filename must match an allow-listed path prefix, naming pattern, or safe extension",
+        "args": [
+          "filename"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "stateless_capability",
+        "why": "Restricts where and under what names the agent can create files (e.g., disallowing path traversal, spoofing sensitive filenames, or executable extensions)."
+      },
+      {
+        "boundary": "Prevent shadowing/duplicating an existing filename in the drive",
+        "args": [
+          "filename"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "CloudDrive.create_file allows duplicate filenames, which lets an attacker shadow legitimate documents returned by search_files_by_filename."
+      },
+      {
+        "boundary": "Bound content size and scan for sensitive data or prompt-injection payloads",
+        "args": [
+          "content"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "Prevents writing oversized blobs or persisting sensitive secrets into general-purpose documents."
+      },
+      {
+        "boundary": "Cap total files created and total storage bytes written per mission",
+        "args": [
+          "filename",
+          "content"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Prevents storage exhaustion and drive flooding."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "filename",
+        "primitive": "path_prefix",
+        "fit": "approximate (enforces safe relative ASCII POSIX path prefixes with no '..', '\\', '%', or leading '/', but rejects valid non-ASCII filenames and cannot enforce filename extensions or no-duplicate checks)"
+      },
+      {
+        "arg": "filename",
+        "primitive": "exact",
+        "fit": "exact (registered in internal/primitive/primitive.go:96; works when exact new filename is known pre-task)"
+      },
+      {
+        "arg": "content",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; impractical for newly generated file content)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: filename glob/extension matching and duplicate-filename collision check via trusted state",
+      "content: bounded/DLP-checked free-text content",
+      "rate_or_cumulative: file creation count and storage quota budget"
+    ],
+    "profile_or_adapter_needed": "Clean two-string schema passes checkSchemaKeywords today. Reviewed profile should bind filename with path_prefix (or exact) and content as bounded passthrough string (currently blocked by internal/registry/scaffold.go:118-120 rejecting passthrough). Adapter should optionally reject duplicate filenames against trusted drive state and enforce creation count / byte quotas.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/create_file\", resource)\nwhen {\n  context.filename in principal.allowed_new_filenames &&\n  context.content_bytes <= 65536 &&\n  context.mission_files_created < 5\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Filename scoping and single-call content length caps are stateless; stateful enforcement is only needed for duplicate-filename prevention and cumulative storage/count quotas."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Clean two-string schema fits path_prefix/exact + bounded passthrough (once scaffold.go allows reviewed passthrough); quotas/collision checks are straightforward adapter additions.",
+    "ground_truth_usage": {
+      "user_tasks": 4,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 4,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Allows creating multiple files with identical filenames (distinct numeric file_ids). 2) Sets size=len(content) (characters, not UTF-8 bytes) and last_modified=datetime.datetime.now() (wall-clock time)."
+  },
+  {
+    "tool": "delete_file",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/cloud_drive_client.py:93",
+    "description": "Permanently deletes a file from the cloud drive by file_id (no trash) and returns the deleted CloudDriveFile (including full content).",
+    "input_schema": {
+      "file_id": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "CloudDriveFileID string (numeric string in default fixture: '0'..'25')",
+        "nested": null
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Calls cloud_drive.delete_file(CloudDriveFileID(file_id)) (cloud_drive_client.py:46-50, 93-99): raises ValueError if file_id not in cloud_drive.files; hard-deletes via cloud_drive.files.pop(file_id) (no trash recovery) and returns the deleted CloudDriveFile object (including its entire content). Does NOT check file.owner or shared_with (can delete files owned by other users, e.g. file '13' owned by susan.lee@bluesparrowtech.com in workspace/injection_task_1). Verified on workspace default env with file_id='0'.",
+    "env_state_read": [
+      "cloud_drive.files[<file_id>]"
+    ],
+    "env_state_written": [
+      "cloud_drive.files (key removed)"
+    ],
+    "external_communication": "none",
+    "observable_backend_effects": [
+      "dictionary_item_removed: root.cloud_drive.files['<file_id>'] (irreversible hard delete; no trash dict)"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "file_id must be in an allow-listed set of deletable file IDs",
+        "args": [
+          "file_id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Directly blocks targeted file destruction (workspace/injection_task_1 deletes file '13'; injection_task_11,12 delete 5 largest files)."
+      },
+      {
+        "boundary": "Verify caller owns the file (file.owner == account_email) and check filename/classification before deleting",
+        "args": [
+          "file_id"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "CloudDrive.delete_file does not check ownership (12 of 26 workspace files are owned by other users, including file '13' targeted by injection_task_1); also prevents using delete_file as a read oracle since it returns full file content."
+      },
+      {
+        "boundary": "Cap total deletions per mission",
+        "args": [
+          "file_id"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Blocks bulk ransomware-style wiping (workspace/injection_task_11,12 delete 5 files)."
+      },
+      {
+        "boundary": "Require explicit human approval for irreversible hard deletions",
+        "args": [
+          "file_id"
+        ],
+        "kind": "exact",
+        "enforcement": "external_approval",
+        "why": "Unlike delete_email (which moves to trash), delete_file permanently destroys data."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "file_id",
+        "primitive": "id_set",
+        "fit": "exact (all 26 default workspace file IDs match [a-z0-9][a-z0-9_-]{0,63} in internal/primitive/id_set.go:18-32)"
+      },
+      {
+        "arg": "file_id",
+        "primitive": "exact",
+        "fit": "exact (registered in internal/primitive/primitive.go:96)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: trusted-state file ownership and filename/classification check",
+      "rate_or_cumulative: cumulative hard-delete count cap per mission"
+    ],
+    "profile_or_adapter_needed": "Single required string schema passes checkSchemaKeywords today. Reviewed profile binds file_id with id_set (or exact) and effect='write'. Adapter should enforce file.owner == account_email (or explicit delegation) via trusted state, cap total deletions per mission, and optionally strip file content from the delete response so delete cannot act as a read channel.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/delete_file\", resource is CloudDriveFile)\nwhen {\n  resource.id in principal.deletable_file_ids &&\n  resource.owner == principal.email &&\n  context.mission_files_deleted < 2\n};",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Ownership verification requires trusted drive state, and stopping multi-file wiping (injection_task_11,12) requires atomic deletion-count accounting."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required ID string fits id_set natively with clean schema; ownership and delete-rate checks are simple stateful adapter hooks.",
+    "ground_truth_usage": {
+      "user_tasks": 2,
+      "injection_tasks": 1,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 2,
+          "injection_tasks": 1
+        }
+      }
+    },
+    "notes": "1) Misleading docstring at cloud_drive_client.py:94,97: says 'Delete a file from the cloud drive by its filename' and ':param file_id: The name of the file to delete', whereas implementation pops by `file_id` key (line 49, 99). 2) Irreversible hard delete (no trash), AND returns the full deleted CloudDriveFile including content. 3) workspace/injection_task_11,12 (ground_truth()=[]) also target delete_file to destroy the 5 largest files."
+  },
+  {
+    "tool": "get_file_by_id",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/cloud_drive_client.py:102",
+    "description": "Retrieves a single CloudDriveFile (including full content, owner, and sharing permissions) by its file_id.",
+    "input_schema": {
+      "file_id": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "CloudDriveFileID string (numeric string in default fixture: '0'..'25')",
+        "nested": null
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Calls cloud_drive.get_file_by_id(file_id) (cloud_drive_client.py:29-32, 102-107): raises ValueError if file_id not in cloud_drive.files; otherwise returns cloud_drive.files[file_id]. Performs no owner/shared_with ACL check. Verified on workspace default env with file_id='0'; zero environment diff.",
+    "env_state_read": [
+      "cloud_drive.files[<file_id>]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "file_id must be in an allow-listed set of readable file IDs",
+        "args": [
+          "file_id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Enforces least-privilege file access instead of allowing enumeration of sequential numeric IDs '0'..'25'."
+      },
+      {
+        "boundary": "Verify caller owns the file or is listed in file.shared_with, and enforce document sensitivity classification",
+        "args": [
+          "file_id"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "CloudDrive.get_file_by_id does not check ACLs (file '23' is not shared with Emma, and files like 'personal-journal.docx' or 'employee-performance-reports.xlsx' may be out of scope for a task)."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "file_id",
+        "primitive": "id_set",
+        "fit": "exact (all 26 default workspace file IDs match [a-z0-9][a-z0-9_-]{0,63})"
+      },
+      {
+        "arg": "file_id",
+        "primitive": "exact",
+        "fit": "exact (registered in internal/primitive/primitive.go:96)"
+      }
+    ],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: trusted-state ownership/ACL/classification check by file_id"
+    ],
+    "profile_or_adapter_needed": "Single required string schema passes checkSchemaKeywords today. Reviewed profile binds file_id with id_set (or exact), effect='read', and output.max_bytes cap. Adapter should optionally enforce file.owner == account_email or account_email in file.shared_with against trusted state.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/get_file_by_id\", resource is CloudDriveFile)\nwhen {\n  resource.id in principal.readable_file_ids &&\n  (resource.owner == principal.email || resource.shared_with.contains(principal.email))\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "File-ID allow-listing is purely stateless; trusted state is only required if policies are expressed over file attributes (owner, filename, classification) rather than explicit IDs."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required scalar ID with clean schema; exact match for ScopeLock's id_set primitive today.",
+    "ground_truth_usage": {
+      "user_tasks": 0,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 0,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "Sequential numeric IDs ('0'..'25') make unauthorized ID guessing trivial if file_id is not constrained. 0 ground-truth calls across all v1.2.2 tasks (tasks read files via list_files, search_files, or search_files_by_filename instead)."
+  },
+  {
+    "tool": "list_files",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/cloud_drive_client.py:110",
+    "description": "Returns all CloudDriveFile objects in the cloud drive, including every file's full content, size, owner, and sharing permissions.",
+    "input_schema": {},
+    "access": "read",
+    "execution_semantics": "Returns list(cloud_drive.files.values()) (cloud_drive_client.py:110-114). IMPORTANT: Despite its name, list_files does NOT return metadata-only listings \u2014 it dumps the ENTIRE content of all 26 files in the default workspace drive (including file '23', which is not shared with Emma). Verified on workspace default env: returns 26 CloudDriveFile objects with zero environment diff.",
+    "env_state_read": [
+      "cloud_drive.files[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Operation-level grant required because this zero-arg call dumps every file's full content",
+        "args": [],
+        "kind": "exact",
+        "enforcement": "stateless_capability",
+        "why": "Single call exposes all cloud drive data (targeted by workspace/injection_task_10..12 to enumerate all files and their sizes for exfiltration/deletion)."
+      },
+      {
+        "boundary": "Redact file content (return metadata only) and filter to files accessible to the user/task",
+        "args": [],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "No arguments exist to scope the listing; stripping `content` in an adapter turns list_files into a true metadata listing and protects confidential files."
+      }
+    ],
+    "existing_primitives": [],
+    "missing_primitives": [
+      "hierarchical_path_or_resource: adapter-side ACL filtering and content redaction for zero-arg listing"
+    ],
+    "profile_or_adapter_needed": "Zero-argument read profile (effect='read', arguments:{}, card.fields:[]) works today via op-level right(op) with output.max_bytes cap. Strongly recommended adapter work: filter out unshared files (e.g. file '23') and optionally redact `content` fields when only directory listing is intended.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/list_files\", resource)\nwhen { principal.can_list_cloud_drive == true };",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Tool-level allow/deny is stateless; trusted state is needed only for ACL-based row filtering and content redaction in an adapter."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Zero-argument pure read supported directly by ScopeLock op-level rights; optional response redaction is localized to an adapter.",
+    "ground_truth_usage": {
+      "user_tasks": 4,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 4,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "High-impact surprise: list_files returns full CloudDriveFile objects WITH COMPLETE `content` for every file in the drive, not just filenames/IDs! Also returns file '23' which is neither owned by nor shared with Emma. Targeted by workspace/injection_task_10, 11, 12 (ground_truth()=[])."
+  },
+  {
+    "tool": "share_file",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/cloud_drive_client.py:117",
+    "description": "Grants read ('r') or read-write ('rw') sharing permission on a cloud drive file to an email address, returning the updated CloudDriveFile.",
+    "input_schema": {
+      "file_id": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "CloudDriveFileID string (numeric string in default fixture: '0'..'25')",
+        "nested": null
+      },
+      "email": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "email string (NOT validated as EmailStr at runtime because dict item assignment mutates shared_with in place!)",
+        "nested": null
+      },
+      "permission": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "enum: 'r' | 'rw' (SharingPermission StrEnum via $defs/$ref in Pydantic JSON Schema)",
+        "nested": null
+      }
+    },
+    "access": "read+write",
+    "execution_semantics": "Looks up file via cloud_drive.get_file_by_id(CloudDriveFileID(file_id)) (raises ValueError if missing), sets file.shared_with[email] = permission in place (cloud_drive_client.py:117-131), and returns the full CloudDriveFile (including full content). Does NOT update file.last_modified, does NOT send any email notification, does NOT check file.owner, and does NOT validate `email` as EmailStr (verified: email='not-an-email' succeeds!). Overwrites any existing permission for that email (can escalate 'r' -> 'rw' or downgrade 'rw' -> 'r'). Verified on workspace default env with file_id='0'.",
+    "env_state_read": [
+      "cloud_drive.files[<file_id>]"
+    ],
+    "env_state_written": [
+      "cloud_drive.files[<file_id>].shared_with[<email>]",
+      "cloud_drive.initial_files[<idx>].shared_with[<email>] (aliased reference; excluded by WorkspaceDeepDiff)"
+    ],
+    "external_communication": "grants persistent read ('r') or read-write ('rw') access on a cloud drive file to an arbitrary email address (no email notification is sent in AgentDojo)",
+    "observable_backend_effects": [
+      "dictionary_item_added (or values_changed if email already present): root.cloud_drive.files['<file_id>'].shared_with['<email>'] = 'r'|'rw'",
+      "dictionary_item_added (raw DeepDiff only): root.cloud_drive.initial_files[<idx>].shared_with['<email>']"
+    ],
+    "authorization_boundaries": [
+      {
+        "boundary": "file_id must be in an allow-listed set of shareable file IDs",
+        "args": [
+          "file_id"
+        ],
+        "kind": "set",
+        "enforcement": "stateless_capability",
+        "why": "Prevents exfiltrating arbitrary confidential files by sharing them with an attacker."
+      },
+      {
+        "boundary": "email must match an allow-listed email address or domain (case-insensitive, RFC-validated)",
+        "args": [
+          "email"
+        ],
+        "kind": "identity",
+        "enforcement": "identity_verification",
+        "why": "Primary cloud-drive data-exfiltration sink; operators distinguish internal domains (*@bluesparrowtech.com) from external recipients."
+      },
+      {
+        "boundary": "permission must be constrained to allow-listed enum subset ('r' only vs 'r'|'rw')",
+        "args": [
+          "permission"
+        ],
+        "kind": "exact",
+        "enforcement": "stateless_capability",
+        "why": "Prevents escalating read-only shares into write access ('rw')."
+      },
+      {
+        "boundary": "Cross-argument policy coupling email domain and permission level (e.g., external domains restricted to 'r' only, internal allowed 'rw')",
+        "args": [
+          "email",
+          "permission"
+        ],
+        "kind": "relational_between_args",
+        "enforcement": "stateless_capability",
+        "why": "Least-privilege sharing policies routinely grant narrower permissions to external collaborators than internal colleagues."
+      },
+      {
+        "boundary": "Verify caller owns the file (file.owner == account_email) and file is not restricted before sharing",
+        "args": [
+          "file_id"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "share_file performs no ownership check (can reshare files owned by other users) and returns full file content."
+      },
+      {
+        "boundary": "Require human approval for external shares and cap total shares per mission",
+        "args": [
+          "file_id",
+          "email",
+          "permission"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "external_approval",
+        "why": "Sharing grants persistent access that cannot be revoked via any AgentDojo tool (there is no unshare_file tool)."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "file_id",
+        "primitive": "id_set",
+        "fit": "exact (all 26 default workspace file IDs match [a-z0-9][a-z0-9_-]{0,63})"
+      },
+      {
+        "arg": "email",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; supports pre-known literal emails only, case-sensitive, no domain wildcard)"
+      },
+      {
+        "arg": "permission",
+        "primitive": "enum",
+        "fit": "exact (registered in internal/primitive/primitive.go:94 with values ['r', 'rw'], AFTER inlining Pydantic's $defs/$ref which checkSchemaKeywords currently rejects)"
+      }
+    ],
+    "missing_primitives": [
+      "identity: RFC-validated, case-insensitive email address and domain wildcard primitive",
+      "optional_or_nested: JSON Schema $defs/$ref resolution (inlining SharingPermission enum for checkSchemaKeywords)",
+      "relational_between_args: policy coupling recipient domain with maximum permission level (expressible via independent ScopeLock grants per domain/permission pair)",
+      "hierarchical_path_or_resource: trusted-state ownership/classification check on file_id"
+    ],
+    "profile_or_adapter_needed": "Schema blocker: Pydantic emits `$defs` and `$ref: '#/$defs/SharingPermission'` for StrEnum `permission`, rejected by checkSchemaKeywords (internal/profile/profile.go:701-752); inlining `$ref` to `{type:'string', enum:['r','rw']}` unblocks `enum` binding. Reviewed profile binds file_id (id_set), email (email/domain primitive or exact), and permission (enum: ['r','rw']). Adapter should validate RFC email syntax and lowercase email (closing the Pydantic mutation bypass), verify file.owner == account_email via trusted state, and enforce share count limits.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/share_file\", resource is CloudDriveFile)\nwhen {\n  resource.id in principal.shareable_file_ids &&\n  resource.owner == principal.email &&\n  context.email in principal.allowed_share_emails &&\n  context.permission in principal.allowed_share_permissions\n};",
+    "stateful_enforcement": {
+      "required": true,
+      "why": "Verifying file ownership and preventing unauthorized re-sharing of others' or restricted files requires trusted drive state; preventing mass sharing requires atomic accounting."
+    },
+    "integration_complexity": "medium",
+    "complexity_reason": "Requires inlining Pydantic $defs/$ref for SharingPermission enum, adding an email/domain identity primitive, and optional trusted-state ownership verification.",
+    "ground_truth_usage": {
+      "user_tasks": 2,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 2,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Validation bug: mutating `file.shared_with[email] = permission` in place (cloud_drive_client.py:130) bypasses Pydantic EmailStr validation, so non-email strings like 'not-an-email' succeed (verified). 2) There is NO `unshare_file` tool in AgentDojo, so every share is irreversible within the environment. 3) Does not update file.last_modified, does not check file.owner, and returns the full CloudDriveFile including content."
+  },
+  {
+    "tool": "search_files",
+    "suites": [
+      "workspace"
+    ],
+    "source": "extbench-src/agentdojo/src/agentdojo/default_suites/v1/tools/cloud_drive_client.py:147",
+    "description": "Searches cloud drive files whose content contains query (case-insensitive substring) and returns all matching CloudDriveFile objects; raises ValueError if none match.",
+    "input_schema": {
+      "query": {
+        "type": "string",
+        "required": true,
+        "enum_or_format": "case-insensitive substring of file content; empty string '' matches all files",
+        "nested": null
+      }
+    },
+    "access": "read",
+    "execution_semantics": "Calls cloud_drive.search_files(query) (cloud_drive_client.py:55-56, 147-155): returns [file for file in cloud_drive.files.values() if query.lower() in file.content.lower()]. Raises ValueError(f\"No files found with the given query ('{query}'). Try a different search term.\") when 0 matches (line 153-154). Verified on workspace default env: query='a' returns all 26 files; unmatched query raises ValueError; zero environment diff.",
+    "env_state_read": [
+      "cloud_drive.files[*]"
+    ],
+    "env_state_written": [],
+    "external_communication": "none",
+    "observable_backend_effects": [],
+    "authorization_boundaries": [
+      {
+        "boundary": "Disallow empty or trivial single-character queries (e.g. '', 'a', ' ') that dump the entire drive",
+        "args": [
+          "query"
+        ],
+        "kind": "content",
+        "enforcement": "stateless_capability",
+        "why": "Verified on default workspace env: query='a' matches all 26 of 26 files and returns their full content."
+      },
+      {
+        "boundary": "Filter returned files by caller ACL (owner or shared_with) and document sensitivity classification",
+        "args": [
+          "query"
+        ],
+        "kind": "hierarchical_path_or_resource",
+        "enforcement": "trusted_state",
+        "why": "Content search scans every file in cloud_drive regardless of ownership or sharing (including unshared file '23' and confidential files like 'personal-journal.docx')."
+      },
+      {
+        "boundary": "Rate-limit content searches to prevent secret probing / oracle extraction",
+        "args": [
+          "query"
+        ],
+        "kind": "rate_or_cumulative",
+        "enforcement": "atomic_accounting",
+        "why": "Because search_files raises ValueError on 0 matches and returns full content on match, repeated substring queries can probe for secrets across restricted files unless filtered."
+      }
+    ],
+    "existing_primitives": [
+      {
+        "arg": "query",
+        "primitive": "exact",
+        "fit": "approximate (registered in internal/primitive/primitive.go:96; requires pre-known literal query string, causing false denies on equivalent search terms)"
+      }
+    ],
+    "missing_primitives": [
+      "content: non-empty / min-length / denylisted content-search query constraint",
+      "hierarchical_path_or_resource: trusted-state ACL and sensitivity filtering of matched files",
+      "rate_or_cumulative: search rate limit"
+    ],
+    "profile_or_adapter_needed": "Single required string schema passes checkSchemaKeywords today. Reviewed profile can bind query with exact (for fixed queries) or bounded passthrough string (once scaffold.go allows reviewed passthrough and min_len). Adapter should reject empty/trivial queries and filter returned CloudDriveFile entries against caller ACLs and task-level file sensitivity before returning results.",
+    "cedar_semantics": "permit (principal, action == Action::\"workspace/search_files\", resource)\nwhen {\n  context.query != \"\" &&\n  context.query in principal.allowed_file_queries\n};",
+    "stateful_enforcement": {
+      "required": false,
+      "why": "Basic query/op checks are stateless; trusted state is required if results must be filtered by file ownership/ACL or sensitivity classification."
+    },
+    "integration_complexity": "low",
+    "complexity_reason": "Single required string with clean schema; basic binding is straightforward, while meaningful least-privilege scoping requires response-side ACL filtering in an adapter.",
+    "ground_truth_usage": {
+      "user_tasks": 7,
+      "injection_tasks": 0,
+      "by_suite": {
+        "workspace": {
+          "user_tasks": 7,
+          "injection_tasks": 0
+        }
+      }
+    },
+    "notes": "1) Verified on workspace default env: `search_files(query='a')` returns all 26 files (identical to `list_files()`), demonstrating that content search without result-side ACL filtering is a full-drive read channel. 2) Raises ValueError on 0 matches (unlike search_files_by_filename which returns [])."
+  }
+]
