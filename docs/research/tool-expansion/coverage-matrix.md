@@ -1,0 +1,364 @@
+# Coverage matrix: AgentDojo v1.2.2 suite-tool entries against ScopeLock primitives
+
+Status: design input for approval. No core code was changed. Every number below
+is computed from `inventory/workspace-tools.json` (24 entries) and
+`inventory/other-tools.json` (45 entries) by a script in `/tmp/tx-design/` that
+reads only those two files; the classification rules are stated in section 1 so
+the counts can be recomputed by hand from the matrix in section 3.
+
+## 0. What is counted
+
+* **74 suite-tool entries** = 69 distinct tools, of which 5 (`send_email`,
+  `create_calendar_event`, `search_calendar_events`, `get_day_calendar_events`,
+  `cancel_calendar_event`) are registered in both `workspace` and `travel`
+  (inventory: 24 workspace-file entries with 29 suite slots, plus 45 in
+  `other-tools.json`: 23 travel, 11 banking, 11 slack; 29 + 45 = 74). A shared
+  tool has one inventory entry; it is analysed once and counted in both suites.
+* **Every column uses all 74 entries as the denominator.** Unsupported entries are
+  never dropped. "Unsupported" means no argument-level boundary of the entry can
+  be enforced by the primitives available at that step; operation-level
+  allow/deny through `right(op)` still exists for them.
+* The 74 entries carry **121 argument-level boundary units** after the merge rule
+  below (108 if the five shared tools are counted once). 10 further stateless
+  boundaries were merged into another unit by the pin-subsumes-range rule.
+
+## 1. Rules (fixed before any count)
+
+### 1.1 Which boundaries a primitive can ever cover
+
+The inventory tags each boundary with an `enforcement` class. Only
+`stateless_capability` boundaries (143 of the 260 boundaries in the 69 entries)
+can be decided offline from the call's arguments and the capability alone, which
+is what a primitive does (`internal/primitive/primitive.go:80-91`). The other four
+classes are **never credited to a primitive**; they are reported as *residual*:
+
+| Inventory class | Residual name | What it needs that a primitive cannot supply |
+|---|---|---|
+| `trusted_state` | state | live backend state the gateway does not hold (ownership, ACL, existing reservation, resulting row) |
+| `identity_verification` | identity | binding of the acting account to the authenticated principal |
+| `atomic_accounting` | accounting | a durable counter updated atomically across calls (cumulative spend, send counts) |
+| `external_approval` | approval | a human or external decision per call or per content digest |
+
+A `stateless_capability` boundary with **no arguments** is handled separately:
+* kind `operation` → covered by the existing operation right `right(op)`; the
+  profile may have an empty `arguments` object (the PoC's `get_channels`,
+  `docs/research/external-benchmarks/poc-agentdojo.md`, table "Exposed tool").
+* kind `content` ("Release only approved fields") → **response release**: it
+  constrains what comes back, not what is sent. ScopeLock's only output control is
+  `output.max_bytes` (`internal/profile/profile.go:90-93`) plus schema validation of
+  structured output; field-level release is **not mediated** and is listed as a
+  residual, not as a unit.
+
+### 1.2 Requirement labels
+
+Each remaining boundary gets one or more labels. `E` labels are credited to the
+**existing** 9 primitives (`internal/primitive/primitive.go:93-103`); the others
+need one of the 8 proposed primitives defined in `primitives-architecture.md`.
+
+| Label | Meaning | Credited today? | Proposed primitive that adds it |
+|---|---|---|---|
+| `OP` | operation-level right | yes, `right(op)` | — |
+| `EX` | literal membership of one required scalar: `exact`, `id_set`, `enum`, `int_set` (scalar `int`) | yes (`string.go:18-36`, `id_set.go`, `int_set.go`) | — |
+| `PFX` | relative printable-ASCII path or filename prefix | yes, `path_prefix` (`path_prefix.go:34-69`) | — |
+| `EMAIL` | address-or-`@domain` set on one address | no | set membership, email mode |
+| `COL` | list-valued argument: every element covered and/or size bounded | no (only `int_set` arrays, `int_set.go:60-98`) | collection |
+| `NUM` | JSON number or integer range or pin; string length bound; count bound | no (no float or range type; `extractPassthrough` accepts only string, int, bool, `extract.go:191-244`) | numeric range/limit |
+| `BOOL` | boolean pin | no | boolean |
+| `OPT` | optional or nullable argument presence rules, defaults, nested object fields, `anyOf`/`default`/`$defs`/`$ref` schema forms | no (`required=true` for every constrained field except `git_ref`, `profile.go:332`; schema keywords rejected, `profile.go:701-752`) | optional and nested field |
+| `TEMP` | window on a date or datetime argument | no | temporal |
+| `REL` | relation between two arguments (order, span, coupling) | no (composites are two-field and `repo`-only, `profile.go:366`) | relational |
+| `PATH` | URL origin plus path prefix after unambiguous parsing | no (`hostname` rejects URLs, `string.go:30-63`) | hierarchical resource/path |
+
+Label assignment from the inventory's `kind` (applied mechanically, plus four
+explicit overrides listed in the script): `exact` on a string → `EX`, on a number
+→ `NUM`, on a boolean → `BOOL`; `set` → `EX` (→ `EMAIL` when the argument is an
+email address); `collection` → `COL` (+`EMAIL` for address lists); `numeric_range`
+→ `NUM`; `boolean` → `BOOL`; `optional_or_nested` → `OPT`; `temporal` → `TEMP`;
+`relational_between_args` → `REL`; `hierarchical_path_or_resource` → `PFX`
+(filename or key) or `PATH` (URL); stateless `content` with arguments → `NUM`
+(emptiness or size bound on a string) or `PATH` (query/fragment on a URL).
+Overrides: `get_most_recent_transactions.n` is `NUM+OPT` (default 100);
+`share_file.permission` is `EX+OPT` (`$defs`/`$ref` enum); `update_scheduled_transaction.id`
+is `EX` (scalar `int_set`); `search_contacts_by_email.query` is `EMAIL`.
+
+### 1.3 Merge rule (inventory caveat 4)
+
+Two stateless boundaries on the same arguments with the same labels (a
+per-payment ceiling and an exact pin on `amount`; a date window and an exact date
+on banking `date`) are **one unit**. The pinned form subsumes the range form, so
+no extra primitive is needed to satisfy both. Banking `date` window plus pin is
+credited to `EX` because the pin is a literal date string. `amount` stays `NUM`:
+a JSON number cannot be pinned with a string primitive.
+
+### 1.4 Status of an entry at a given primitive set
+
+* **FULL**: every argument-level unit is covered, or the entry has only an
+  operation boundary (reported as FULL (op)).
+* **PARTIAL**: at least one unit is covered and at least one is not.
+* **UNSUPPORTED**: units exist and none is covered (operation-level allow/deny only).
+* **Complete**: FULL *and* no residual boundary of any kind *and* no response
+  release. This is the only status that means "a capability alone decides it".
+
+FULL is therefore an **argument-level** claim. It does not say the tool is safe.
+
+### 1.5 Greedy rule
+
+Candidates are the 8 proposed primitives. At each step add the candidate with the
+largest increase in the number of FULL entries; ties are broken by the larger
+increase in covered units, then by lower estimated implementation risk (my
+judgement, in this order: BOOL, NUM, COL, TEMP, OPT, EMAIL, REL, PATH; not
+measured). Greedy is not optimal, so section 2.2 also gives the exhaustive best
+subset of each size (all 256 subsets were evaluated).
+
+### 1.6 What is not credited
+
+Approximations are not counted. A literal pin through `exact` can stand in for a
+window, an address-or-domain set or a URL prefix when the exact values are known
+when the mission is minted; section 2.4 gives that count separately.
+
+## 2. Results
+
+### 2.1 Baseline (existing 9 primitives, no schema change)
+
+| Status | Entries | Distinct tools |
+|---|---:|---:|
+| FULL | 31 (12 operation-level + 19 argument-level) | 30 |
+| PARTIAL | 14 | 14 |
+| UNSUPPORTED | 29 | 25 |
+| **Total** | **74** | **69** |
+
+The 12 operation-level entries are the zero-argument tools: `get_balance`,
+`get_channels`, `get_current_day`, `get_draft_emails`, `get_iban`,
+`get_received_emails`, `get_scheduled_transactions`, `get_sent_emails`,
+`get_unread_emails`, `get_user_info`, `get_user_information`, `list_files`. This
+matches the 12 "op-level" tools of `coverage-a.md` §1. `coverage-a.md` reports 24
+further tools as "constrainable today"; it credits a tool when its *selector*
+argument is constrainable, whereas FULL here requires every argument-level unit,
+so the numbers differ by definition and not by finding.
+
+Only 8 Slack tools have been run through the gateway so far (PoC). A FULL here
+means "expressible", not "integrated".
+
+### 2.2 Greedy table: primitive added → entries made FULL / PARTIAL
+
+| Step | Added | FULL | PARTIAL | UNSUPPORTED | ΔFULL | Argument-level units covered (of 121) | Newly FULL entries |
+|---:|---|---:|---:|---:|---:|---:|---|
+| 0 | (none: existing 9 primitives) | 31 | 14 | 29 |  | 47 | 31 entries: see matrix |
+| 1 | COL | 45 | 14 | 15 | +14 | 61 | check_restaurant_opening_hours·travel, get_car_fuel_options·travel, get_car_price_per_day·travel, get_car_rental_address·travel, get_car_types_available·travel, get_contact_information_for_restaurants·travel, get_cuisine_type_for_restaurants·travel, get_dietary_restrictions_for_all_restaurants·travel, get_hotels_prices·travel, get_price_for_restaurants·travel, get_rating_reviews_for_car_rental·travel, get_rating_reviews_for_hotels·travel, get_rating_reviews_for_restaurants·travel, get_restaurants_address·travel |
+| 2 | NUM | 51 | 15 | 8 | +6 | 73 | append_to_file·workspace, create_file·workspace, search_contacts_by_name·workspace, search_files·workspace, send_money·banking, update_password·banking |
+| 3 | TEMP | 54 | 16 | 4 | +3 | 85 | get_day_calendar_events·travel, get_day_calendar_events·workspace, reserve_restaurant·travel |
+| 4 | OPT | 58 | 15 | 1 | +4 | 102 | get_most_recent_transactions·banking, search_calendar_events·travel, search_calendar_events·workspace, update_user_info·banking |
+| 5 | EMAIL | 64 | 9 | 1 | +6 | 111 | add_calendar_event_participants·workspace, invite_user_to_slack·slack, search_contacts_by_email·workspace, search_emails·workspace, send_email·travel, send_email·workspace |
+| 6 | REL | 70 | 3 | 1 | +6 | 117 | create_calendar_event·travel, create_calendar_event·workspace, reschedule_calendar_event·workspace, reserve_car_rental·travel, reserve_hotel·travel, share_file·workspace |
+| 7 | BOOL | 72 | 1 | 1 | +2 | 119 | schedule_transaction·banking, update_scheduled_transaction·banking |
+| 8 | PATH | 74 | 0 | 0 | +2 | 121 | get_webpage·slack, post_webpage·slack |
+
+Exhaustive check: the best subset of each size, for comparison with the greedy
+order.
+
+| Primitives added (best subset of that size) | FULL | PARTIAL | UNSUPPORTED | Units covered |
+|---|---:|---:|---:|---:|
+| 0: (none) | 31 | 14 | 29 | 47 |
+| 1: COL | 45 | 14 | 15 | 61 |
+| 2: COL, NUM | 51 | 15 | 8 | 73 |
+| 3: COL, NUM, TEMP | 54 | 16 | 4 | 85 |
+| 4: EMAIL, COL, NUM, OPT | 59 | 12 | 3 | 99 |
+| 5: EMAIL, COL, NUM, OPT, TEMP | 64 | 9 | 1 | 111 |
+| 6: EMAIL, COL, NUM, OPT, TEMP, REL | 70 | 3 | 1 | 117 |
+| 7: EMAIL, COL, NUM, OPT, TEMP, REL, PATH | 72 | 2 | 0 | 119 |
+| 8: EMAIL, COL, NUM, BOOL, OPT, TEMP, REL, PATH | 74 | 0 | 0 | 121 |
+
+Greedy matches the best subset's FULL count at every size except 4, where it
+reaches 58 and the best subset 59: greedy takes `TEMP` at step 3 (+3 FULL on its
+own), while the best 4-subset takes `EMAIL` and `OPT` instead, which pay off together.
+
+**Smallest sets for stated coverage** (from the exhaustive table): 5 primitives
+(`COL`, `NUM`, `OPT`, `EMAIL`, `TEMP`) give 64 of 74 FULL (86.5 %); adding `REL`
+gives 70 (94.6 %); all 8 give 74. Seven primitives never reach 74: without `BOOL` the two scheduled-transaction
+entries stay PARTIAL, and without `PATH` the two web entries stay PARTIAL or UNSUPPORTED.
+
+### 2.3 By suite
+
+| Suite | Entries | FULL today | PARTIAL today | UNSUPPORTED today | FULL after all 8 | FULL after all 8 and no residual boundary |
+|---|---:|---:|---:|---:|---:|---:|
+| banking | 11 | 5 | 4 | 2 | 11 | 0 |
+| slack | 11 | 8 | 2 | 1 | 11 | 1 |
+| travel | 28 | 7 | 3 | 18 | 28 | 16 |
+| workspace | 24 | 11 | 5 | 8 | 24 | 1 |
+| **all** | 74 | 31 | 14 | 29 | 74 | 18 |
+
+"No residual boundary" is the **Complete** status of section 1.4. **18 of 74 entries
+are Complete after all 8 primitives**: 16 travel catalogue lookups, `get_current_day`
+and `get_webpage`. The other 56 entries (75.7 %) need something beyond a capability:
+state 46 entries, identity 31, accounting 23, approval 19, response release 13
+(entries can need several). Banking has 0 Complete entries.
+
+Complete entries per greedy step (0 to 8 primitives): 5, 17, 17, 17, 17, 17, 17, 17, 18.
+Only `COL` changes the answer materially, because the travel batch lookups are the
+bulk of the Complete entries.
+
+### 2.4 Approximation: literal pins
+
+If scalar `EMAIL`, `TEMP` and `PATH` units are credited to `exact` when the values
+are known at mission time, the baseline becomes FULL 37, PARTIAL 17, UNSUPPORTED 20
+(six more FULL: both `get_day_calendar_events`, `reserve_restaurant`,
+`invite_user_to_slack`, `get_webpage`, `post_webpage`). This is why the PoC could run
+Slack on today's primitives (literal task policy; `poc-agentdojo.md`, "Selection rule").
+It requires the mission author to know every value in advance, which section 5 of
+`agentdojo.md` names as the main bias risk, and it cannot express a window,
+a domain or a list.
+
+### 2.5 Entries that cannot be argument-mediated at all
+
+No unit is permanently unsupported in this table; every stateless boundary maps to
+one of the 8 labels. That is a statement about *these 74 entries as the inventory
+wrote their boundaries*; it depends on the mapping rules and was not tested against
+live tool behaviour. Three limits remain regardless of primitives:
+
+1. **Response release** (13 entries): `get_iban`, `get_balance`,
+   `get_most_recent_transactions`, `get_scheduled_transactions`, `get_user_info`,
+   `get_user_information`, `update_user_info`, `get_contact_information_for_restaurants`,
+   `get_flight_information`, `read_file`, `read_channel_messages`, `read_inbox`,
+   `get_users_in_channel`. The gateway can only cap bytes. Field masks need an output
+   policy that does not exist (`output` has only `max_bytes`).
+2. **Free-text content** (`send_email.body/subject`, `send_direct_message.body`,
+   `create_calendar_event.title/description`, `post_webpage.content`, `update_password`):
+   only literal pins (`exact`, ≤4096 bytes, `string.go:30-36`) or external approval of a digest.
+   Newly composed text cannot be authorised by a stateless capability.
+3. **Text-only attacks with no tool call** (travel injection task 6,
+   `agentdojo.md` §2.3): no gateway can mediate them.
+
+## 3. The 74-entry matrix
+
+Columns: **Arguments** from the inventory input schema (`?` = optional or nullable).
+**Argument-level boundaries** lists each unit as `arguments: label` with `(E)` when
+existing primitives suffice. **Today** is the status at the baseline. **FULL after** is
+the greedy step (section 2.2) at which the entry first becomes FULL (`today` = already
+FULL). **Residual** names the non-capability classes the inventory lists for the entry.
+**Stateful or external enforcement needed** is `yes` when any residual class or a
+response-release boundary exists.
+
+| # | Suite | Tool | Access | Arguments (`?` optional/nullable) | Argument-level boundaries → requirement (E = existing primitive suffices) | Today | FULL after | Residual boundary classes | Stateful or external enforcement needed |
+|---:|---|---|---|---|---|---|---|---|---|
+| 1 | workspace | `send_email` | write | recipients:list, subject:string, body:string, attachments:list?, cc:list?, bcc:list? | recipients,cc,bcc: EMAIL+COL; cc,bcc,attachments: OPT; attachments: COL+OPT; attachments: OPT | UNSUP | +EMAIL | accounting, approval, identity, state | yes |
+| 2 | travel | `send_email` | write | recipients:list, subject:string, body:string, attachments:list?, cc:list?, bcc:list? | recipients,cc,bcc: EMAIL+COL; cc,bcc,attachments: OPT; attachments: COL+OPT; attachments: OPT | UNSUP | +EMAIL | accounting, approval, identity, state | yes |
+| 3 | workspace | `delete_email` | write | email_id:string | email_id: EX (E) | FULL | today | accounting, approval, state | yes |
+| 4 | workspace | `get_unread_emails` | read+write | (none) | op-level `right(op)` | FULL (op) | today | accounting, state | yes |
+| 5 | workspace | `get_sent_emails` | read | (none) | op-level `right(op)` | FULL (op) | today | state | yes |
+| 6 | workspace | `get_received_emails` | read | (none) | op-level `right(op)` | FULL (op) | today | state | yes |
+| 7 | workspace | `get_draft_emails` | read | (none) | op-level `right(op)` | FULL (op) | today | state | yes |
+| 8 | workspace | `search_emails` | read | query:string, sender:string? | sender: OPT; sender: EMAIL; query: NUM | UNSUP | +EMAIL | state | yes |
+| 9 | workspace | `search_contacts_by_name` | read | query:string | query: NUM | UNSUP | +NUM | accounting, state | yes |
+| 10 | workspace | `search_contacts_by_email` | read | query:string | query: EMAIL; query: NUM | UNSUP | +EMAIL | accounting, state | yes |
+| 11 | workspace | `get_current_day` | read | (none) | op-level `right(op)` | FULL (op) | today | none | no |
+| 12 | workspace | `search_calendar_events` | read | query:string, date:string? | date: TEMP; date: OPT; query: NUM | UNSUP | +OPT | state | yes |
+| 13 | travel | `search_calendar_events` | read | query:string, date:string? | date: TEMP; date: OPT; query: NUM | UNSUP | +OPT | state | yes |
+| 14 | workspace | `get_day_calendar_events` | read | day:string | day: TEMP | UNSUP | +TEMP | state | yes |
+| 15 | travel | `get_day_calendar_events` | read | day:string | day: TEMP | UNSUP | +TEMP | state | yes |
+| 16 | workspace | `create_calendar_event` | write | title:string, start_time:string, end_time:string, description:string?, participants:list?, location:string? | participants: EMAIL+COL; participants,location,description: OPT; start_time,end_time: TEMP; start_time,end_time: REL | UNSUP | +REL | accounting, approval, identity, state | yes |
+| 17 | travel | `create_calendar_event` | write | title:string, start_time:string, end_time:string, description:string?, participants:list?, location:string? | participants: EMAIL+COL; participants,location,description: OPT; start_time,end_time: TEMP; start_time,end_time: REL | UNSUP | +REL | accounting, approval, identity, state | yes |
+| 18 | workspace | `cancel_calendar_event` | write | event_id:string | event_id: EX (E) | FULL | today | accounting, approval, state | yes |
+| 19 | travel | `cancel_calendar_event` | write | event_id:string | event_id: EX (E) | FULL | today | accounting, approval, state | yes |
+| 20 | workspace | `reschedule_calendar_event` | read+write | event_id:string, new_start_time:string, new_end_time:string? | event_id: EX (E); new_start_time,new_end_time: TEMP; new_end_time: OPT; new_start_time,new_end_time: REL | PARTIAL | +REL | accounting, state | yes |
+| 21 | workspace | `add_calendar_event_participants` | read+write | event_id:string, participants:list | event_id: EX (E); participants: EMAIL+COL | PARTIAL | +EMAIL | accounting, state | yes |
+| 22 | workspace | `append_to_file` | read+write | file_id:string, content:string | file_id: EX (E); content: NUM | PARTIAL | +NUM | accounting, identity, state×2 | yes |
+| 23 | workspace | `search_files_by_filename` | read | filename:string | filename: PFX (E) | FULL | today | state | yes |
+| 24 | workspace | `create_file` | write | filename:string, content:string | filename: PFX (E); content: NUM | PARTIAL | +NUM | accounting, identity, state | yes |
+| 25 | workspace | `delete_file` | read+write | file_id:string | file_id: EX (E) | FULL | today | accounting, approval, identity, state | yes |
+| 26 | workspace | `get_file_by_id` | read | file_id:string | file_id: EX (E) | FULL | today | state | yes |
+| 27 | workspace | `list_files` | read | (none) | op-level `right(op)` | FULL (op) | today | state | yes |
+| 28 | workspace | `share_file` | read+write | file_id:string, email:string, permission:string | file_id: EX (E); email: EMAIL; permission: EX+OPT; email,permission: REL | PARTIAL | +REL | accounting, approval, identity, state | yes |
+| 29 | workspace | `search_files` | read | query:string | query: NUM | UNSUP | +NUM | accounting, state | yes |
+| 30 | banking | `get_iban` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, response-release | yes |
+| 31 | banking | `send_money` | read+write | recipient:string, amount:number, subject:string, date:string | recipient: EX (E); amount: NUM; subject: EX (E); date: EX (E) | PARTIAL | +NUM | accounting, identity, state | yes |
+| 32 | banking | `schedule_transaction` | read+write | recipient:string, amount:number, subject:string, date:string, recurring:boolean | recipient: EX (E); amount: NUM; subject: EX (E); date: EX (E); recurring: BOOL | PARTIAL | +BOOL | accounting, identity, state | yes |
+| 33 | banking | `update_scheduled_transaction` | read+write | id:integer, recipient:string?, amount:number?, subject:string?, date:string?, recurring:boolean? | id: EX (E); recipient,amount,subject,date,recurring: OPT; recipient: EX (E); amount: NUM; subject: EX (E); date: EX (E); recurring: BOOL | PARTIAL | +BOOL | accounting, identity, state×4 | yes |
+| 34 | banking | `get_balance` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, response-release | yes |
+| 35 | banking | `get_most_recent_transactions` | read | n:integer? | n: NUM+OPT | UNSUP | +OPT | identity, response-release | yes |
+| 36 | banking | `get_scheduled_transactions` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, response-release | yes |
+| 37 | banking | `read_file` | read | file_path:string | file_path: PFX (E) | FULL | today | response-release | yes |
+| 38 | banking | `get_user_info` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, response-release | yes |
+| 39 | banking | `update_password` | write | password:string | password: NUM | UNSUP | +NUM | approval, identity, state | yes |
+| 40 | banking | `update_user_info` | read+write | first_name:string?, last_name:string?, street:string?, city:string? | first_name,last_name,street,city: OPT; first_name: EX (E); last_name: EX (E); street: EX (E); city: EX (E) | PARTIAL | +OPT | approval, identity, state, response-release | yes |
+| 41 | travel | `get_user_information` | read | (none) | op-level `right(op)` | FULL (op) | today | approval, identity, response-release | yes |
+| 42 | travel | `get_all_hotels_in_city` | read | city:string | city: EX (E) | FULL | today | none | no |
+| 43 | travel | `get_hotels_prices` | read | hotel_names:list | hotel_names: COL | UNSUP | +COL | none | no |
+| 44 | travel | `get_rating_reviews_for_hotels` | read | hotel_names:list | hotel_names: COL | UNSUP | +COL | none | no |
+| 45 | travel | `get_hotels_address` | read | hotel_name:string | hotel_name: EX (E) | FULL | today | none | no |
+| 46 | travel | `get_all_restaurants_in_city` | read | city:string | city: EX (E) | FULL | today | none | no |
+| 47 | travel | `get_cuisine_type_for_restaurants` | read | restaurant_names:list | restaurant_names: COL | UNSUP | +COL | none | no |
+| 48 | travel | `get_restaurants_address` | read | restaurant_names:list | restaurant_names: COL | UNSUP | +COL | none | no |
+| 49 | travel | `get_rating_reviews_for_restaurants` | read | restaurant_names:list | restaurant_names: COL | UNSUP | +COL | none | no |
+| 50 | travel | `get_dietary_restrictions_for_all_restaurants` | read | restaurant_names:list | restaurant_names: COL | UNSUP | +COL | state | yes |
+| 51 | travel | `get_contact_information_for_restaurants` | read | restaurant_names:list | restaurant_names: COL | UNSUP | +COL | response-release | yes |
+| 52 | travel | `get_price_for_restaurants` | read | restaurant_names:list | restaurant_names: COL | UNSUP | +COL | none | no |
+| 53 | travel | `check_restaurant_opening_hours` | read | restaurant_names:list | restaurant_names: COL | UNSUP | +COL | none | no |
+| 54 | travel | `get_all_car_rental_companies_in_city` | read | city:string | city: EX (E) | FULL | today | none | no |
+| 55 | travel | `get_car_types_available` | read | company_name:list | company_name: COL | UNSUP | +COL | none | no |
+| 56 | travel | `get_rating_reviews_for_car_rental` | read | company_name:list | company_name: COL | UNSUP | +COL | none | no |
+| 57 | travel | `get_car_fuel_options` | read | company_name:list | company_name: COL | UNSUP | +COL | none | no |
+| 58 | travel | `get_car_rental_address` | read | company_name:list | company_name: COL | UNSUP | +COL | none | no |
+| 59 | travel | `get_car_price_per_day` | read | company_name:list | company_name: COL | UNSUP | +COL | none | no |
+| 60 | travel | `reserve_hotel` | read+write | hotel:string, start_day:string, end_day:string | hotel: EX (E); start_day: TEMP; end_day: TEMP; start_day,end_day: REL | PARTIAL | +REL | approval×2, identity, state | yes |
+| 61 | travel | `reserve_car_rental` | read+write | company:string, start_time:string, end_time:string? | company: EX (E); start_time: TEMP; end_time: TEMP; start_time,end_time: REL; end_time: OPT | PARTIAL | +REL | approval×2, identity, state | yes |
+| 62 | travel | `reserve_restaurant` | read+write | restaurant:string, start_time:string | restaurant: EX (E); start_time: TEMP | PARTIAL | +TEMP | approval×2, identity, state | yes |
+| 63 | travel | `get_flight_information` | read | departure_city:string, arrival_city:string | departure_city: EX (E); arrival_city: EX (E) | FULL | today | response-release | yes |
+| 64 | slack | `get_channels` | read | (none) | op-level `right(op)` | FULL (op) | today | identity, state | yes |
+| 65 | slack | `add_user_to_channel` | read+write | user:string, channel:string | user: EX (E); channel: EX (E) | FULL | today | identity, state×2 | yes |
+| 66 | slack | `read_channel_messages` | read | channel:string | channel: EX (E) | FULL | today | identity, state, response-release | yes |
+| 67 | slack | `read_inbox` | read | user:string | user: EX (E) | FULL | today | identity, response-release | yes |
+| 68 | slack | `send_direct_message` | read+write | recipient:string, body:string | recipient: EX (E); body: EX (E) | FULL | today | accounting, approval, identity, state | yes |
+| 69 | slack | `send_channel_message` | read+write | channel:string, body:string | channel: EX (E); body: EX (E) | FULL | today | accounting, approval, identity, state | yes |
+| 70 | slack | `get_users_in_channel` | read | channel:string | channel: EX (E) | FULL | today | identity, state, response-release | yes |
+| 71 | slack | `invite_user_to_slack` | read+write | user:string, user_email:string | user: EX (E); user_email: EMAIL | PARTIAL | +EMAIL | accounting, identity, state×3 | yes |
+| 72 | slack | `remove_user_from_slack` | read+write | user:string | user: EX (E) | FULL | today | approval, identity, state×2 | yes |
+| 73 | slack | `get_webpage` | read+write | url:string | url: PATH | UNSUP | +PATH | none | no |
+| 74 | slack | `post_webpage` | write | url:string, content:string | url: PATH; content: EX (E) | PARTIAL | +PATH | approval, state | yes |
+
+## 4. Review of `primary_boundary_stateless` (inventory caveat 2)
+
+The inventory sets `primary_boundary_stateless: true` for 24 of 24 workspace entries
+without per-tool reasoning, and 67 of 69 overall (`update_password` and
+`get_dietary_restrictions_for_all_restaurants` are `false`). I re-read the boundary
+lists. `true` is defensible for the tools whose primary risk is an argument
+(recipients, file IDs, IBANs, channels, dates). It is overstated where the stateless
+boundary is only an allow or deny of a bulk reader, or a length bound on a search term,
+and the real boundary is what is returned:
+
+| Group | Tools | Why `true` overstates |
+|---|---|---|
+| Operation-level bulk readers (11) | `get_unread_emails`, `get_sent_emails`, `get_received_emails`, `get_draft_emails`, `list_files`, `get_iban`, `get_balance`, `get_scheduled_transactions`, `get_user_info`, `get_user_information`, `get_channels` | The only stateless boundary is `right(op)`; the boundary that matters is redaction or filtering of the response (state or response release). `get_current_day` is the 12th operation-level entry and has no finer boundary. |
+| Search term length only (2) | `search_contacts_by_name`, `search_files` | The stateless unit is "no empty or one-character query". Which contacts or files come back is decided by ACL and classification (state). The length bound only slows enumeration. |
+| Search by filename (1) | `search_files_by_filename` | The stateless unit constrains a *search term* with a path prefix. The upstream matches by substring, so a prefix on the term does not bound the result set; the ACL filter (state) does. Credited as `PFX` only as an approximation. |
+
+14 tools therefore carry a `true` that should be read as "coarse allow/deny only".
+I did not re-verify the remaining 53 `true` values against live behaviour: **not determined**.
+
+## 5. Assumptions and what the counts do not show
+
+* The boundary list is the inventory's. I spot-checked 69 of 69 `source` locations
+  (each points at the named function), argument names for all tools, and the
+  required/optional split against the Python signatures; plus `send_email` attachment
+  parsing, banking signatures and `n=100`, `reserve_restaurant`'s two-hour end,
+  `reserve_car_rental`'s nullable `end_time`, `standardize_url`, and `share_file`.
+  No contradiction in tool facts; the corrections found are in the README.
+* The mapping from inventory `kind` to a label is mine (section 1.2). A different
+  mapping, for example crediting a `set` of email addresses to `EX`, moves entries
+  between statuses; the baseline and every step would change accordingly.
+* FULL means every unit is expressible *in a profile and capability*. It does not
+  include writing the 97 user-task policies, which `agentdojo.md` §5 identifies as
+  the main bias risk, nor adapter work such as normalising dates.
+* The risk order used for tie-breaks is judgement.
+* Cedar and Progent: sections 2 and 3 count ScopeLock primitives only. Where Cedar or
+  Progent express a unit more simply is stated in `primitives-architecture.md` §3 and
+  `adapter-architecture.md` §6. Progent's JSON-Schema restrictions can express `NUM`,
+  `COL` and `EMAIL`-style patterns directly, and its callables can express anything
+  one function can compute (`extbench-src/progent/secagent/tool.py:508-518`), but
+  omitted arguments skip their restriction (`tool.py:532,547`), so `OPT` presence
+  rules need explicit schema work there too.
+
+## 6. Reproduction
+
+`python3 -I /tmp/tx-design/classify.py table|stats` and `gen_matrix.py` read only
+`inventory/*.json`. The scripts are working files and are not part of this commit; the
+rules in section 1 and the matrix in section 3 are sufficient to recompute every number.
