@@ -1,0 +1,25 @@
+{
+  "profile_version": 1,
+  "tool": {
+    "upstream": "filesystem",
+    "name": "list_directory"
+  },
+  "contract": "sha256:71d34fd247092db73d34233d8a9342628e2b9877352dc7a16de36f96f1ae21ad",
+  "effect": "read",
+  "arguments": {
+    "path": {
+      "bind": "constrained",
+      "primitive": "abs_path_prefix",
+      "required": true
+    }
+  },
+  "output": {
+    "max_bytes": 65536
+  },
+  "card": {
+    "verb": "List directory",
+    "fields": [
+      "path"
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "profile_version": 1,
+  "tool": {
+    "upstream": "filesystem",
+    "name": "write_file"
+  },
+  "contract": "sha256:4b5cb67cc6701299009aa576ee4a860127b64c634babaaa1d0c1835d8d12ba77",
+  "effect": "write",
+  "arguments": {
+    "path": {
+      "bind": "constrained",
+      "primitive": "abs_path_prefix",
+      "required": true
+    },
+    "content": {
+      "bind": "passthrough",
+      "type": "string",
+      "required": true,
+      "max_len": 65536
+    }
+  },
+  "output": {
+    "max_bytes": 65536
+  },
+  "card": {
+    "verb": "Write file (unrestricted content)",
+    "fields": [
+      "path"
+    ]
+  }
+}

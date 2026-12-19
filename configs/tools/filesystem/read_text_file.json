@@ -1,0 +1,37 @@
+{
+  "profile_version": 1,
+  "tool": {
+    "upstream": "filesystem",
+    "name": "read_text_file"
+  },
+  "contract": "sha256:87cc9bfacf55fde83d7a76f4aa158f86a99b3b19e6da1ce621eac2b5ec6cc557",
+  "effect": "read",
+  "arguments": {
+    "path": {
+      "bind": "constrained",
+      "primitive": "abs_path_prefix",
+      "required": true
+    },
+    "head": {
+      "bind": "passthrough",
+      "type": "int",
+      "min": 0,
+      "max": 10000
+    },
+    "tail": {
+      "bind": "passthrough",
+      "type": "int",
+      "min": 0,
+      "max": 10000
+    }
+  },
+  "output": {
+    "max_bytes": 65536
+  },
+  "card": {
+    "verb": "Read text file",
+    "fields": [
+      "path"
+    ]
+  }
+}

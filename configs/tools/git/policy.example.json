@@ -1,0 +1,44 @@
+{
+  "audience": "scopelock-lab-gateway",
+  "ttl": "30m",
+  "grants": [
+    {
+      "tool": {
+        "upstream": "git",
+        "tool": "git_log"
+      },
+      "profile": "REPLACE_WITH_PROFILE_DIGEST",
+      "contract": "sha256:05a542520b0e19d6db27beb9b99079ae6a23a44c88145cc2f6eb1bd7da1778e6",
+      "constraints": {
+        "repo_path": {
+          "primitive": "abs_path_prefix",
+          "values": [
+            "/path/to/lab/repos/audit-target"
+          ]
+        }
+      }
+    },
+    {
+      "tool": {
+        "upstream": "git",
+        "tool": "git_show"
+      },
+      "profile": "REPLACE_WITH_PROFILE_DIGEST",
+      "contract": "sha256:c649f272ca88bc4fdf7e8a1c5ef34bccce9c312779a8e7bda2a0a74114839e79",
+      "constraints": {
+        "repo_path": {
+          "primitive": "abs_path_prefix",
+          "values": [
+            "/path/to/lab/repos/audit-target"
+          ]
+        },
+        "revision": {
+          "primitive": "git_ref",
+          "values": [
+            "refs/heads/main"
+          ]
+        }
+      }
+    }
+  ]
+}
