@@ -70,9 +70,12 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "notes": "Deprecated alias of read_text_file"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "notes": "Deprecated alias of read_text_file",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -145,8 +148,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -184,8 +190,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -223,8 +232,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -262,8 +274,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -301,8 +316,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "filesystem",
@@ -340,8 +358,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "filesystem",
@@ -379,8 +400,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -424,8 +448,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): paths",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -478,8 +505,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "filesystem",
@@ -532,8 +562,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -616,8 +649,13 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path, edits",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization AND v2 presence rule on: dryRun",
+    "optional_escape_args": [
+      "dryRun"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": true
   },
   {
     "server": "filesystem",
@@ -674,8 +712,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -750,8 +791,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path, excludePatterns",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -803,8 +847,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): source, destination",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "filesystem",
@@ -856,8 +903,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): source, destination",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -929,8 +979,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): path, excludePatterns",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "filesystem",
@@ -949,9 +1002,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG READ",
-    "protection_today_detail": "op-level read of server scope",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG READ",
-    "protection_v2_detail": "op-level read of server scope"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -990,8 +1046,11 @@
     "loadable_today": true,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1051,8 +1110,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1112,8 +1174,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1190,8 +1255,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1270,8 +1338,13 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization AND v2 presence rule on: target",
+    "optional_escape_args": [
+      "target"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1327,8 +1400,11 @@
     "loadable_today": true,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1390,8 +1466,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path, files",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1430,8 +1509,11 @@
     "loadable_today": true,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "git",
@@ -1538,8 +1620,14 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path, start_timestamp, end_timestamp",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization AND v2 presence rule on: start_timestamp, end_timestamp",
+    "optional_escape_args": [
+      "start_timestamp",
+      "end_timestamp"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1622,8 +1710,13 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path, base_branch",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization AND v2 presence rule on: base_branch",
+    "optional_escape_args": [
+      "base_branch"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1679,8 +1772,11 @@
     "loadable_today": true,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1754,8 +1850,13 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization AND v2 presence rule on: fast_forward_only",
+    "optional_escape_args": [
+      "fast_forward_only"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": true
   },
   {
     "server": "git",
@@ -1811,8 +1912,11 @@
     "loadable_today": true,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1892,23 +1996,23 @@
         "name": "contains",
         "schema_summary": "string | null (optional, default=null)",
         "class": "LABEL",
-        "proposed_primitive": "exact",
+        "proposed_primitive": "git_ref",
         "existing_or_v2": "v2",
         "security_relevant": true,
         "auth_strength_today": "UNSUPPORTED",
         "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Optional nullable commit/branch/revspec (L3: consistent with target/revision)"
+        "notes": "Strictly commit SHA; nullable anyOf requires v2 git_ref (L3 consistency)"
       },
       {
         "name": "not_contains",
         "schema_summary": "string | null (optional, default=null)",
         "class": "LABEL",
-        "proposed_primitive": "exact",
+        "proposed_primitive": "git_ref",
         "existing_or_v2": "v2",
         "security_relevant": true,
         "auth_strength_today": "UNSUPPORTED",
         "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Optional nullable commit/branch/revspec (L3: consistent with target/revision)"
+        "notes": "Strictly commit SHA; nullable anyOf requires v2 git_ref (L3 consistency)"
       }
     ],
     "schema_blocked_keywords": [
@@ -1919,8 +2023,14 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path, contains, not_contains",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization AND v2 presence rule on: contains, not_contains",
+    "optional_escape_args": [
+      "contains",
+      "not_contains"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "git",
@@ -1959,8 +2069,11 @@
     "loadable_today": true,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): repo_path",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "MP (FS-CANON ONLY)",
+    "protection_v2_detail": "requires gateway host-FS canonicalization",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "fetch",
@@ -2064,12 +2177,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
-    "protection_today_detail": "open-redirect: upstream stream_get (fetch/server.py:517-552) follows HTTP redirects without consulting ScopeLock's grant",
+    "protection_today_detail": "HTTP 3xx redirects escape URL grant without redirect-blocking proxy (H2)",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "open-redirect: upstream stream_get (fetch/server.py:517-552) follows HTTP redirects without consulting ScopeLock's grant",
+    "protection_v2_detail": "HTTP 3xx redirects escape URL grant without redirect-blocking proxy (H2)",
     "known_bypasses": [
       "open-redirect: upstream stream_get (fetch/server.py:517-552) follows HTTP redirects without consulting ScopeLock's grant"
-    ]
+    ],
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "memory",
@@ -2131,7 +2247,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): entities",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): entities"
+    "protection_v2_detail": "unsupported args (v2): entities",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "memory",
@@ -2190,7 +2309,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): relations",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "memory",
@@ -2248,7 +2370,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): observations",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): observations"
+    "protection_v2_detail": "unsupported args (v2): observations",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "memory",
@@ -2290,7 +2415,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): entityNames",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "memory",
@@ -2348,7 +2476,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): deletions",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): deletions"
+    "protection_v2_detail": "unsupported args (v2): deletions",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "memory",
@@ -2406,7 +2537,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): relations",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "memory",
@@ -2465,7 +2599,12 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): entityTypes",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: entityTypes",
+    "optional_escape_args": [
+      "entityTypes"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "memory",
@@ -2541,7 +2680,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "memory",
@@ -2601,7 +2743,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): names",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "time",
@@ -2635,9 +2780,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: timezone(PERMISSIVE)",
+    "protection_today_detail": "unscoped/cross-repo: timezone(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: timezone",
+    "optional_escape_args": [
+      "timezone"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "time",
@@ -2725,7 +2875,14 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): date",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: source_timezone, target_timezone, date",
+    "optional_escape_args": [
+      "source_timezone",
+      "target_timezone",
+      "date"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "time",
@@ -2780,8 +2937,8 @@
         "existing_or_v2": "v2",
         "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
-        "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Lower-bound only (M1)"
+        "auth_strength_v2": "PERMISSIVE",
+        "notes": "Uncapped numeric input with no meaningful authorization cap is PERMISSIVE, never RESTRICTIVE"
       },
       {
         "name": "hours_ago",
@@ -2791,8 +2948,8 @@
         "existing_or_v2": "v2",
         "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
-        "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Lower-bound only (M1)"
+        "auth_strength_v2": "PERMISSIVE",
+        "notes": "Uncapped numeric input with no meaningful authorization cap is PERMISSIVE, never RESTRICTIVE"
       },
       {
         "name": "minutes_ago",
@@ -2802,8 +2959,8 @@
         "existing_or_v2": "v2",
         "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
-        "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Lower-bound only (M1)"
+        "auth_strength_v2": "PERMISSIVE",
+        "notes": "Uncapped numeric input with no meaningful authorization cap is PERMISSIVE, never RESTRICTIVE"
       },
       {
         "name": "seconds_ago",
@@ -2813,8 +2970,8 @@
         "existing_or_v2": "v2",
         "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
-        "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Lower-bound only (M1)"
+        "auth_strength_v2": "PERMISSIVE",
+        "notes": "Uncapped numeric input with no meaningful authorization cap is PERMISSIVE, never RESTRICTIVE"
       }
     ],
     "schema_blocked_keywords": [
@@ -2824,9 +2981,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: timezone(PERMISSIVE), days_ago(PERMISSIVE), hours_ago(PERMISSIVE), minutes_ago(PERMISSIVE), seconds_ago(PERMISSIVE)",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_today_detail": "unscoped/cross-repo: timezone(permissive), days_ago(permissive), hours_ago(permissive), minutes_ago(permissive), seconds_ago(permissive)",
+    "protection_v2": "WEAKLY PROTECTED",
+    "protection_v2_detail": "unscoped/cross-repo: days_ago(permissive), hours_ago(permissive), minutes_ago(permissive), seconds_ago(permissive)",
+    "optional_escape_args": [
+      "timezone"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -2864,9 +3026,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped: read-only with only formatting/pagination/content args",
+    "protection_today_detail": "unscoped/cross-repo: no target-scoping argument",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped: read-only with only formatting/pagination/content args"
+    "protection_v2_detail": "unscoped/cross-repo: no target-scoping argument",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -2925,7 +3090,10 @@
     "protection_today": "MEANINGFULLY PROTECTED",
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -2944,9 +3112,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG READ",
-    "protection_today_detail": "op-level read of server scope",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG READ",
-    "protection_v2_detail": "op-level read of server scope"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3008,7 +3179,10 @@
     "protection_today": "MEANINGFULLY PROTECTED",
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3048,9 +3222,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped: read-only with only formatting/pagination/content args",
+    "protection_today_detail": "unscoped/cross-repo: no target-scoping argument",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped: read-only with only formatting/pagination/content args"
+    "protection_v2_detail": "unscoped/cross-repo: no target-scoping argument",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3104,9 +3281,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: resourceType(PERMISSIVE), resourceId(PERMISSIVE)",
+    "protection_today_detail": "unscoped/cross-repo: resourceType(permissive), resourceId(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: resourceId(OPAQUE)"
+    "protection_v2_detail": "unscoped/cross-repo: resourceId(opaque)",
+    "optional_escape_args": [
+      "resourceType"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3125,9 +3307,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG READ",
-    "protection_today_detail": "op-level read of server scope",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG READ",
-    "protection_v2_detail": "op-level read of server scope"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3171,7 +3356,10 @@
     "protection_today": "MEANINGFULLY PROTECTED",
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3203,7 +3391,8 @@
         "existing_or_v2": "v2",
         "security_relevant": true,
         "auth_strength_today": "UNSUPPORTED",
-        "auth_strength_v2": "RESTRICTIVE"
+        "auth_strength_v2": "PERMISSIVE",
+        "notes": "Uncapped numeric input with no meaningful authorization cap is PERMISSIVE, never RESTRICTIVE"
       },
       {
         "name": "b",
@@ -3213,7 +3402,8 @@
         "existing_or_v2": "v2",
         "security_relevant": true,
         "auth_strength_today": "UNSUPPORTED",
-        "auth_strength_v2": "RESTRICTIVE"
+        "auth_strength_v2": "PERMISSIVE",
+        "notes": "Uncapped numeric input with no meaningful authorization cap is PERMISSIVE, never RESTRICTIVE"
       }
     ],
     "schema_blocked_keywords": [
@@ -3223,8 +3413,11 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): a, b",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2": "WEAKLY PROTECTED",
+    "protection_v2_detail": "unscoped/cross-repo: a(permissive), b(permissive)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3243,9 +3436,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG READ",
-    "protection_today_detail": "op-level read of server scope",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG READ",
-    "protection_v2_detail": "op-level read of server scope"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3317,12 +3513,17 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
-    "protection_today_detail": "open-redirect: upstream follows HTTP redirects; also accepts data: URIs (gzip-file-as-resource.ts:236) outside origin model",
+    "protection_today_detail": "HTTP 3xx redirects and data: URLs escape URL grant (H2)",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "open-redirect: upstream follows HTTP redirects; also accepts data: URIs (gzip-file-as-resource.ts:236) outside origin model",
+    "protection_v2_detail": "HTTP 3xx redirects and data: URLs escape URL grant (H2)",
     "known_bypasses": [
       "open-redirect: upstream follows HTTP redirects; also accepts data: URIs (gzip-file-as-resource.ts:236) outside origin model"
-    ]
+    ],
+    "optional_escape_args": [
+      "data"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3379,7 +3580,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): topic",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): topic"
+    "protection_v2_detail": "unsupported args (v2): topic",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3398,9 +3602,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG WRITE",
-    "protection_today_detail": "op-level state mutation",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG WRITE",
-    "protection_v2_detail": "op-level state mutation"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3419,9 +3626,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG WRITE",
-    "protection_today_detail": "op-level state mutation",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG WRITE",
-    "protection_v2_detail": "op-level state mutation"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3440,9 +3650,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG WRITE",
-    "protection_today_detail": "op-level state mutation",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG WRITE",
-    "protection_v2_detail": "op-level state mutation"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3461,9 +3674,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG WRITE",
-    "protection_today_detail": "op-level state mutation",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG WRITE",
-    "protection_v2_detail": "op-level state mutation"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3482,9 +3698,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG READ",
-    "protection_today_detail": "op-level read of server scope",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG READ",
-    "protection_v2_detail": "op-level read of server scope"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3503,9 +3722,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "ZERO-ARG WRITE",
-    "protection_today_detail": "op-level state mutation",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG WRITE",
-    "protection_v2_detail": "op-level state mutation"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3559,10 +3781,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text event message"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "severity",
@@ -3584,10 +3806,16 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: kind(PERMISSIVE), severity(PERMISSIVE)",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "notes": "Delivers to principal-scoped webhooks only when context.principal is set (trigger-event.ts:74-78)"
+    "protection_today_detail": "unscoped/cross-repo: kind(permissive), message(permissive), severity(permissive)",
+    "protection_v2": "WEAKLY PROTECTED",
+    "protection_v2_detail": "unscoped/cross-repo: message(permissive)",
+    "notes": "Delivers to principal-scoped webhooks only when context.principal is set (trigger-event.ts:74-78)",
+    "optional_escape_args": [
+      "kind",
+      "severity"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3631,7 +3859,10 @@
     "protection_today": "MEANINGFULLY PROTECTED",
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3683,7 +3914,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): duration",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped: read-only with only formatting/pagination/content args"
+    "protection_v2_detail": "unscoped/cross-repo: no target-scoping argument",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3723,7 +3957,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): uri",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3780,7 +4017,12 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): prompt",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): prompt"
+    "protection_v2_detail": "unsupported args (v2): prompt",
+    "optional_escape_args": [
+      "maxTokens"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3835,7 +4077,12 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): prompt",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): prompt"
+    "protection_v2_detail": "unsupported args (v2): prompt",
+    "optional_escape_args": [
+      "maxTokens"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "everything",
@@ -3883,10 +4130,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text user prompt"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "elicitationId",
@@ -3916,12 +4163,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
-    "protection_today_detail": "browser-navigation: directs user browser to URL where open redirects or phishing on allowed origin escape URL prefix checks",
+    "protection_today_detail": "opens user browser; open redirects/phishing escape URL grant (H2)",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "browser-navigation: directs user browser to URL where open redirects or phishing on allowed origin escape URL prefix checks",
+    "protection_v2_detail": "opens user browser; open redirects/phishing escape URL grant (H2)",
     "known_bypasses": [
       "browser-navigation: directs user browser to URL where open redirects or phishing on allowed origin escape URL prefix checks"
-    ]
+    ],
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "postgres",
@@ -3955,7 +4205,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): sql",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): sql"
+    "protection_v2_detail": "unsupported args (v2): sql",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "sqlite",
@@ -3992,7 +4245,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "sqlite",
@@ -4029,7 +4285,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "sqlite",
@@ -4066,7 +4325,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "sqlite",
@@ -4082,9 +4344,12 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "ZERO-ARG READ",
-    "protection_today_detail": "op-level read of server scope",
+    "protection_today_detail": "zero arguments (op-level allow/deny only)",
     "protection_v2": "ZERO-ARG READ",
-    "protection_v2_detail": "op-level read of server scope"
+    "protection_v2_detail": "zero arguments (op-level allow/deny only)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "sqlite",
@@ -4121,7 +4386,10 @@
     "protection_today": "MEANINGFULLY PROTECTED",
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "sqlite",
@@ -4156,9 +4424,12 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "DENY/APPROVAL ONLY",
-    "protection_today_detail": "mutating tool with zero restrictable target/scope arguments",
+    "protection_today_detail": "mutating write tool with zero target-scoping argument",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "mutating tool with zero restrictable target/scope arguments"
+    "protection_v2_detail": "mutating write tool with zero target-scoping argument",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "slack",
@@ -4205,9 +4476,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped: read-only with only formatting/pagination/content args",
+    "protection_today_detail": "unscoped/cross-repo: no target-scoping argument",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped: read-only with only formatting/pagination/content args"
+    "protection_v2_detail": "unscoped/cross-repo: no target-scoping argument",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "slack",
@@ -4247,19 +4521,22 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text message"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       }
     ],
     "schema_blocked_keywords": [],
     "schema_keywords_pass_today": true,
     "loadable_today": true,
-    "protection_today": "MEANINGFULLY PROTECTED",
-    "protection_today_detail": "all security-relevant args restrictive",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_today": "WEAKLY PROTECTED",
+    "protection_today_detail": "target-scoped + free-text content sink: text(permissive)",
+    "protection_v2": "WEAKLY PROTECTED",
+    "protection_v2_detail": "target-scoped + free-text content sink: text(permissive)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "slack",
@@ -4313,19 +4590,22 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text reply"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       }
     ],
     "schema_blocked_keywords": [],
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + thread_ts(OPAQUE)",
+    "protection_today_detail": "repo/channel-scoped: thread_ts(opaque), text(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + thread_ts(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: thread_ts(opaque), text(permissive)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "slack",
@@ -4389,9 +4669,12 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + timestamp(OPAQUE)",
+    "protection_today_detail": "repo/channel-scoped: timestamp(opaque)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + timestamp(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: timestamp(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "slack",
@@ -4443,7 +4726,10 @@
     "protection_today": "MEANINGFULLY PROTECTED",
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "slack",
@@ -4492,9 +4778,12 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + thread_ts(OPAQUE)",
+    "protection_today_detail": "repo/channel-scoped: thread_ts(opaque)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + thread_ts(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: thread_ts(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "slack",
@@ -4541,9 +4830,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped: read-only with only formatting/pagination/content args",
+    "protection_today_detail": "unscoped/cross-repo: no target-scoping argument",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped: read-only with only formatting/pagination/content args"
+    "protection_v2_detail": "unscoped/cross-repo: no target-scoping argument",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "slack",
@@ -4579,7 +4871,10 @@
     "protection_today": "MEANINGFULLY PROTECTED",
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "gdrive",
@@ -4616,7 +4911,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "puppeteer",
@@ -4678,12 +4976,17 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "DENY/APPROVAL ONLY",
-    "protection_today_detail": "open-redirect: browser follows HTTP/JS redirects; env-var override: process.env.ALLOW_DANGEROUS === 'true' (puppeteer/index.ts:140) bypasses allowDangerous=false",
+    "protection_today_detail": "HTTP/JS redirects and ALLOW_DANGEROUS env var escape URL/bool grant (H2)",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "open-redirect: browser follows HTTP/JS redirects; env-var override: process.env.ALLOW_DANGEROUS === 'true' (puppeteer/index.ts:140) bypasses allowDangerous=false",
+    "protection_v2_detail": "HTTP/JS redirects and ALLOW_DANGEROUS env var escape URL/bool grant (H2)",
     "known_bypasses": [
       "open-redirect: browser follows HTTP/JS redirects; env-var override: process.env.ALLOW_DANGEROUS === 'true' (puppeteer/index.ts:140) bypasses allowDangerous=false"
-    ]
+    ],
+    "optional_escape_args": [
+      "allowDangerous"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "puppeteer",
@@ -4772,7 +5075,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): selector",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): selector"
+    "protection_v2_detail": "unsupported args (v2): selector",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "puppeteer",
@@ -4809,7 +5115,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): selector",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): selector"
+    "protection_v2_detail": "unsupported args (v2): selector",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "puppeteer",
@@ -4861,7 +5170,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): selector, value",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): selector, value"
+    "protection_v2_detail": "unsupported args (v2): selector, value",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "puppeteer",
@@ -4913,7 +5225,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): selector, value",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): selector, value"
+    "protection_v2_detail": "unsupported args (v2): selector, value",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "puppeteer",
@@ -4950,7 +5265,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): selector",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): selector"
+    "protection_v2_detail": "unsupported args (v2): selector",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "puppeteer",
@@ -4987,7 +5305,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): script",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): script"
+    "protection_v2_detail": "unsupported args (v2): script",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "redis",
@@ -5049,9 +5370,14 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + expireSeconds(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: expireSeconds(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: expireSeconds",
+    "optional_escape_args": [
+      "expireSeconds"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": true
   },
   {
     "server": "redis",
@@ -5087,7 +5413,10 @@
     "protection_today": "MEANINGFULLY PROTECTED",
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "redis",
@@ -5136,7 +5465,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): key",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): key"
+    "protection_v2_detail": "unsupported args (v2): key",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "redis",
@@ -5170,7 +5502,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): pattern",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): pattern"
+    "protection_v2_detail": "unsupported args (v2): pattern",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "brave-search",
@@ -5237,7 +5572,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "brave-search",
@@ -5290,7 +5628,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "google-maps",
@@ -5327,7 +5668,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): address",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): address"
+    "protection_v2_detail": "unsupported args (v2): address",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "google-maps",
@@ -5377,7 +5721,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): latitude, longitude",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "google-maps",
@@ -5448,7 +5795,13 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query, location, radius",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [
+      "location",
+      "radius"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "google-maps",
@@ -5483,9 +5836,12 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: place_id(OPAQUE)",
+    "protection_today_detail": "unscoped/cross-repo: place_id(opaque)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: place_id(OPAQUE)"
+    "protection_v2_detail": "unscoped/cross-repo: place_id(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "google-maps",
@@ -5560,7 +5916,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): origins, destinations",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): origins, destinations"
+    "protection_v2_detail": "unsupported args (v2): origins, destinations",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "google-maps",
@@ -5611,7 +5970,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): locations",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "google-maps",
@@ -5680,7 +6042,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): origin, destination",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): origin, destination"
+    "protection_v2_detail": "unsupported args (v2): origin, destination",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -5763,10 +6128,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Arbitrary file content"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "message",
@@ -5807,10 +6172,13 @@
     ],
     "schema_keywords_pass_today": false,
     "loadable_today": false,
-    "protection_today": "MEANINGFULLY PROTECTED",
-    "protection_today_detail": "all security-relevant args restrictive",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_today": "WEAKLY PROTECTED",
+    "protection_today_detail": "target-scoped + free-text content sink: content(permissive)",
+    "protection_v2": "WEAKLY PROTECTED",
+    "protection_v2_detail": "target-scoped + free-text content sink: content(permissive)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-archived",
@@ -5893,9 +6261,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + branch(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: branch(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: branch",
+    "optional_escape_args": [
+      "branch"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6011,7 +6384,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): files",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): files"
+    "protection_v2_detail": "unsupported args (v2): files",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-archived",
@@ -6078,7 +6454,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): query"
+    "protection_v2_detail": "unsupported args (v2): query",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6157,9 +6536,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: private(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: private(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: private",
+    "optional_escape_args": [
+      "private"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6227,9 +6611,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + organization(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: organization(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: organization",
+    "optional_escape_args": [
+      "organization"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6312,9 +6701,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + from_branch(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: from_branch(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: from_branch",
+    "optional_escape_args": [
+      "from_branch"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6408,9 +6802,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + sha(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: sha(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: sha",
+    "optional_escape_args": [
+      "sha"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6485,10 +6884,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text issue title"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "body",
@@ -6496,10 +6895,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text issue body"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "assignees",
@@ -6542,7 +6941,13 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): assignees, labels",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + milestone(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: title(permissive), body(permissive), milestone(opaque)",
+    "optional_escape_args": [
+      "assignees",
+      "labels"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6706,7 +7111,14 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): labels",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: labels, since, state",
+    "optional_escape_args": [
+      "labels",
+      "since",
+      "state"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6801,10 +7213,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text title"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "body",
@@ -6812,10 +7224,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text body"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "assignees",
@@ -6866,7 +7278,14 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): assignees, labels",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE), milestone(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque), title(permissive), body(permissive), milestone(opaque)",
+    "optional_escape_args": [
+      "assignees",
+      "labels",
+      "state"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -6937,10 +7356,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text comment"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       }
     ],
     "schema_blocked_keywords": [
@@ -6949,9 +7368,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive), body(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque), body(permissive)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7019,9 +7441,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7111,7 +7536,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): q",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): q"
+    "protection_v2_detail": "unsupported args (v2): q",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7227,7 +7655,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): q",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): q"
+    "protection_v2_detail": "unsupported args (v2): q",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7335,7 +7766,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): q",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): q"
+    "protection_v2_detail": "unsupported args (v2): q",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7409,10 +7843,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text PR title"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "body",
@@ -7420,10 +7854,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text PR description"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "head",
@@ -7473,10 +7907,13 @@
     ],
     "schema_keywords_pass_today": false,
     "loadable_today": false,
-    "protection_today": "MEANINGFULLY PROTECTED",
-    "protection_today_detail": "all security-relevant args restrictive",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_today": "WEAKLY PROTECTED",
+    "protection_today_detail": "target-scoped + free-text content sink: title(permissive), body(permissive)",
+    "protection_v2": "WEAKLY PROTECTED",
+    "protection_v2_detail": "target-scoped + free-text content sink: title(permissive), body(permissive)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7544,9 +7981,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pull_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pull_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pull_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: pull_number(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7614,9 +8054,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pull_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pull_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pull_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: pull_number(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7684,9 +8127,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pull_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pull_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pull_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: pull_number(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7754,9 +8200,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pull_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pull_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pull_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: pull_number(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7824,9 +8273,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pull_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pull_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pull_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: pull_number(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -7986,9 +8438,16 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + state(PERMISSIVE), head(PERMISSIVE), base(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: state(permissive), head(permissive), base(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: state, head, base",
+    "optional_escape_args": [
+      "state",
+      "head",
+      "base"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -8127,10 +8586,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text review body"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "event",
@@ -8163,7 +8622,10 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): comments",
     "protection_v2": "DENY/APPROVAL ONLY",
-    "protection_v2_detail": "unsupported args (v2): comments"
+    "protection_v2_detail": "unsupported args (v2): comments",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-archived",
@@ -8277,9 +8739,14 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pull_number(PERMISSIVE), merge_method(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pull_number(permissive), merge_method(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pull_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: pull_number(opaque)",
+    "optional_escape_args": [
+      "merge_method"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-archived",
@@ -8361,9 +8828,12 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pull_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pull_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pull_number(OPAQUE)"
+    "protection_v2_detail": "repo/channel-scoped: pull_number(opaque)",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -8491,7 +8961,10 @@
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): query",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -8625,8 +9098,13 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): fields",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: path",
+    "toolset": "repos",
+    "optional_escape_args": [
+      "path"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -8817,8 +9295,17 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): fields",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: author, path, sha, since, until",
+    "toolset": "repos",
+    "optional_escape_args": [
+      "author",
+      "path",
+      "sha",
+      "since",
+      "until"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -8950,7 +9437,10 @@
     "protection_today_detail": "unsupported args (today): fields, query",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): query",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9060,7 +9550,10 @@
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): query",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9190,7 +9683,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9262,10 +9758,10 @@
         "class": "LABEL",
         "proposed_primitive": "number",
         "existing_or_v2": "v2",
-        "security_relevant": true,
+        "security_relevant": false,
         "auth_strength_today": "PERMISSIVE",
-        "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Lower-bound only (M1)"
+        "auth_strength_v2": "PERMISSIVE",
+        "notes": "Optional line-window slicing on an already-scoped file read (equivalent to head/tail)"
       },
       {
         "name": "owner",
@@ -9303,12 +9799,12 @@
         "name": "ref",
         "schema_summary": "string (optional)",
         "class": "LABEL",
-        "proposed_primitive": "git_ref",
-        "existing_or_v2": "existing",
+        "proposed_primitive": "exact",
+        "existing_or_v2": "v2",
         "security_relevant": true,
-        "auth_strength_today": "RESTRICTIVE",
+        "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Optional git ref (note: refs/pull/* unsupported by existing git_ref)"
+        "notes": "Accepts bare branch/tag/SHA (equivalent to list_commits.sha and get_commit.sha); optional exact requires v2 presence rule (L3 consistency)"
       },
       {
         "name": "repo",
@@ -9327,10 +9823,10 @@
         "class": "LABEL",
         "proposed_primitive": "number",
         "existing_or_v2": "v2",
-        "security_relevant": true,
+        "security_relevant": false,
         "auth_strength_today": "PERMISSIVE",
-        "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Lower-bound only (M1)"
+        "auth_strength_v2": "PERMISSIVE",
+        "notes": "Optional line-window slicing on an already-scoped file read (equivalent to head/tail)"
       }
     ],
     "schema_blocked_keywords": [
@@ -9341,10 +9837,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + end_line(PERMISSIVE), start_line(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: ref(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: ref",
+    "toolset": "repos",
+    "optional_escape_args": [
+      "ref"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9437,7 +9938,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9530,7 +10034,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9604,7 +10111,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9726,7 +10236,10 @@
     "protection_today_detail": "unsupported args (today): fields",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9785,7 +10298,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9859,7 +10375,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -9941,10 +10460,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (content)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "message",
@@ -10009,10 +10528,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + allow_symlink_write(PERMISSIVE)",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "protection_today_detail": "target-scoped + free-text content sink: allow_symlink_write(permissive), content(permissive)",
+    "protection_v2": "WEAKLY PROTECTED",
+    "protection_v2_detail": "target-scoped + free-text content sink: content(permissive)",
+    "toolset": "repos",
+    "optional_escape_args": [
+      "allow_symlink_write"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -10107,10 +10631,16 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: organization(PERMISSIVE), private(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: organization(permissive), private(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: organization, private",
+    "toolset": "repos",
+    "optional_escape_args": [
+      "organization",
+      "private"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -10169,7 +10699,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -10239,10 +10772,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + organization(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: organization(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: organization",
+    "toolset": "repos",
+    "optional_escape_args": [
+      "organization"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -10327,10 +10865,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + from_branch(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: from_branch(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: from_branch",
+    "toolset": "repos",
+    "optional_escape_args": [
+      "from_branch"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -10454,7 +10997,10 @@
     "protection_today_detail": "unsupported args (today): files",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): files",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -10560,7 +11106,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "toolset": "repos",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -10669,10 +11218,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + affiliation(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: affiliation(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "repos"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: affiliation",
+    "toolset": "repos",
+    "optional_escape_args": [
+      "affiliation"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -10800,10 +11354,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -10999,7 +11556,13 @@
     "protection_today_detail": "unsupported args (today): fields, query",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): query",
-    "toolset": "issues"
+    "toolset": "issues",
+    "optional_escape_args": [
+      "owner",
+      "repo"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -11240,8 +11803,16 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): field_filters, fields, labels",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "issues"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: field_filters, labels, since, state",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "field_filters",
+      "labels",
+      "since",
+      "state"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -11296,10 +11867,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + repo(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: repo(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "issues"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: repo",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "repo"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -11354,10 +11930,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + repo(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: repo(permissive)",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "issues"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: repo",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "repo"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -11530,10 +12111,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "duplicate_of",
@@ -11691,10 +12272,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (title)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "type",
@@ -11720,7 +12301,19 @@
     "protection_today_detail": "unsupported args (today): assignees, issue_fields, labels, type",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): issue_fields",
-    "toolset": "issues"
+    "toolset": "issues",
+    "optional_escape_args": [
+      "assignees",
+      "labels",
+      "parent_owner",
+      "parent_repo",
+      "state",
+      "state_reason",
+      "status",
+      "type"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -11835,10 +12428,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + duplicate_of(PERMISSIVE), issue_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: duplicate_of(permissive), issue_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + duplicate_of(OPAQUE), issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: duplicate_of(opaque), issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -11900,10 +12496,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "comment_id",
@@ -11968,10 +12564,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE), issue_number(PERMISSIVE), reaction(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), comment_id(permissive), issue_number(permissive), reaction(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE), issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), comment_id(opaque), issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "reaction"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -12016,10 +12617,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "comment_id",
@@ -12063,10 +12664,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), comment_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), comment_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -12214,10 +12818,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: after_id(PERMISSIVE), before_id(PERMISSIVE), issue_number(PERMISSIVE), replace_parent(PERMISSIVE), sub_issue_id(PERMISSIVE)",
+    "protection_today_detail": "unscoped/cross-repo: after_id(permissive), before_id(permissive), issue_number(permissive), replace_parent(permissive), sub_issue_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: after_id(OPAQUE), before_id(OPAQUE), issue_number(OPAQUE), sub_issue_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "unscoped/cross-repo: after_id(opaque), before_id(opaque), issue_number(opaque), sub_issue_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "replace_parent"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -12342,10 +12951,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -12501,10 +13113,16 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE), related_issue_number(PERMISSIVE), related_owner(PERMISSIVE), related_repo(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive), related_issue_number(permissive), related_owner(permissive), related_repo(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE), related_issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque), related_issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "related_owner",
+      "related_repo"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -12668,10 +13286,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + artifact_number(PERMISSIVE), issue_number(PERMISSIVE), type(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: artifact_number(permissive), issue_number(permissive), type(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + artifact_number(OPAQUE), issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: artifact_number(opaque), issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "type"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -12756,10 +13379,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "issue_number",
@@ -12833,10 +13456,16 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + artifact_number(PERMISSIVE), issue_number(PERMISSIVE), name(PERMISSIVE), type(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: artifact_number(permissive), body(permissive), issue_number(permissive), name(permissive), type(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + artifact_number(OPAQUE), issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: artifact_number(opaque), body(permissive), issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "name",
+      "type"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -12959,8 +13588,11 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): confidence_threshold",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -13034,7 +13666,10 @@
     "protection_today_detail": "all security-relevant args restrictive",
     "protection_v2": "MEANINGFULLY PROTECTED",
     "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "issues"
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -13100,10 +13735,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "owner",
@@ -13176,10 +13811,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (title)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       }
     ],
     "schema_blocked_keywords": [
@@ -13189,10 +13824,17 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + parent_issue_number(PERMISSIVE), parent_owner(PERMISSIVE), parent_repo(PERMISSIVE), status(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), parent_issue_number(permissive), parent_owner(permissive), parent_repo(permissive), status(permissive), title(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + parent_issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), parent_issue_number(opaque), title(permissive)",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "parent_owner",
+      "parent_repo",
+      "status"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -13269,10 +13911,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (title)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       }
     ],
     "schema_blocked_keywords": [
@@ -13282,10 +13924,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive), title(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque), title(permissive)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -13329,10 +13974,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "issue_number",
@@ -13375,10 +14020,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), issue_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -13510,7 +14158,10 @@
     "protection_today_detail": "unsupported args (today): assignees",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): assignees",
-    "toolset": "issues"
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -13642,7 +14293,10 @@
     "protection_today_detail": "unsupported args (today): labels",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): labels",
-    "toolset": "issues"
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -13733,10 +14387,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE), milestone(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive), milestone(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE), milestone(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque), milestone(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -13859,10 +14516,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (rationale)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "repo",
@@ -13887,8 +14544,11 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): issue_type",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque), rationale(permissive)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -14021,10 +14681,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (rationale)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "repo",
@@ -14066,10 +14726,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + duplicate_of(PERMISSIVE), issue_number(PERMISSIVE), state_reason(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: duplicate_of(permissive), issue_number(permissive), rationale(permissive), state_reason(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + duplicate_of(OPAQUE), issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: duplicate_of(opaque), issue_number(opaque), rationale(permissive)",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "state_reason"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -14173,10 +14838,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: issue_number(PERMISSIVE), replace_parent(PERMISSIVE), sub_issue_id(PERMISSIVE)",
+    "protection_today_detail": "unscoped/cross-repo: issue_number(permissive), replace_parent(permissive), sub_issue_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: issue_number(OPAQUE), sub_issue_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "unscoped/cross-repo: issue_number(opaque), sub_issue_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [
+      "replace_parent"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -14266,10 +14936,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: issue_number(PERMISSIVE), sub_issue_id(PERMISSIVE)",
+    "protection_today_detail": "unscoped/cross-repo: issue_number(permissive), sub_issue_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: issue_number(OPAQUE), sub_issue_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "unscoped/cross-repo: issue_number(opaque), sub_issue_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -14389,10 +15062,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: after_id(PERMISSIVE), before_id(PERMISSIVE), issue_number(PERMISSIVE), sub_issue_id(PERMISSIVE)",
+    "protection_today_detail": "unscoped/cross-repo: after_id(permissive), before_id(permissive), issue_number(permissive), sub_issue_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: after_id(OPAQUE), before_id(OPAQUE), issue_number(OPAQUE), sub_issue_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "unscoped/cross-repo: after_id(opaque), before_id(opaque), issue_number(opaque), sub_issue_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -14538,7 +15214,10 @@
     "protection_today_detail": "unsupported args (today): fields",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): fields",
-    "toolset": "issues"
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -14637,10 +15316,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -14731,10 +15413,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + issue_number(PERMISSIVE), reaction_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: issue_number(permissive), reaction_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + issue_number(OPAQUE), reaction_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: issue_number(opaque), reaction_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -14833,10 +15518,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: comment_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: comment_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -14927,10 +15615,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE), reaction_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: comment_id(permissive), reaction_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE), reaction_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: comment_id(opaque), reaction_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -15028,10 +15719,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: comment_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: comment_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -15105,10 +15799,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: comment_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE)",
-    "toolset": "issues"
+    "protection_v2_detail": "repo/channel-scoped: comment_id(opaque)",
+    "toolset": "issues",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -15254,10 +15951,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -15479,8 +16179,15 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): fields",
     "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "all security-relevant args restrictive in v2 ONLY under presence rule (absent denied unless granted) on: base, head, state",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "base",
+      "head",
+      "state"
+    ],
+    "requires_v2_presence_rule": true,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -15674,7 +16381,13 @@
     "protection_today_detail": "unsupported args (today): fields, query",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): query",
-    "toolset": "pull_requests"
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "owner",
+      "repo"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -15810,10 +16523,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + merge_method(PERMISSIVE), pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: merge_method(permissive), pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "merge_method"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -15900,10 +16618,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -15980,10 +16701,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "draft",
@@ -16054,10 +16775,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (title)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       }
     ],
     "schema_blocked_keywords": [
@@ -16067,9 +16788,14 @@
     "loadable_today": false,
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): reviewers",
-    "protection_v2": "MEANINGFULLY PROTECTED",
-    "protection_v2_detail": "all security-relevant args restrictive",
-    "toolset": "pull_requests"
+    "protection_v2": "WEAKLY PROTECTED",
+    "protection_v2_detail": "target-scoped + free-text content sink: body(permissive), title(permissive)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "reviewers"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -16152,10 +16878,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "draft",
@@ -16237,10 +16963,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (title)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       }
     ],
     "schema_blocked_keywords": [
@@ -16251,8 +16977,16 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): reviewers",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), pullNumber(opaque), title(permissive)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "base",
+      "draft",
+      "reviewers",
+      "state"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -16336,7 +17070,7 @@
         "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "RESTRICTIVE",
-        "notes": "Accepts 'current', 'all', or commit OID (pull_request_artifact_types.go:46)"
+        "notes": "Accepts sentinel strings 'current' and 'all' in addition to commit OID (rejected by git_ref); uses exact (L3)"
       },
       {
         "name": "method",
@@ -16412,10 +17146,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + artifact_number(PERMISSIVE), commit_oid(PERMISSIVE), pull_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: artifact_number(permissive), commit_oid(permissive), pull_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + artifact_number(OPAQUE), pull_number(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: artifact_number(opaque), pull_number(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "commit_oid"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -16508,10 +17247,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "commit_oid",
@@ -16606,10 +17345,17 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + artifact_number(PERMISSIVE), name(PERMISSIVE), name_key(PERMISSIVE), pull_number(PERMISSIVE), type(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: artifact_number(permissive), body(permissive), name(permissive), name_key(permissive), pull_number(permissive), type(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + artifact_number(OPAQUE), pull_number(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: artifact_number(opaque), body(permissive), pull_number(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "name",
+      "name_key",
+      "type"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -16689,10 +17435,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "commitID",
@@ -16785,13 +17531,19 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: event(PERMISSIVE), pullNumber(PERMISSIVE), resolutionReason(PERMISSIVE), threadId(PERMISSIVE); ignored-scope bypass on resolve_thread/unresolve_thread",
+    "protection_today_detail": "unscoped/cross-repo: body(permissive), event(permissive), pullNumber(permissive), resolutionReason(permissive), threadId(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: pullNumber(OPAQUE), threadId(OPAQUE); ignored-scope bypass on resolve_thread/unresolve_thread",
+    "protection_v2_detail": "unscoped/cross-repo: body(permissive), pullNumber(opaque), threadId(opaque)",
     "known_bypasses": [
       "ignored-scope: ResolveReviewThreadWithReason (pullrequests.go:2254-2300) ignores owner/repo and acts solely on GraphQL threadId"
     ],
-    "toolset": "pull_requests"
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "event",
+      "resolutionReason"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -16872,10 +17624,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "line",
@@ -16980,10 +17732,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -17044,10 +17799,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "commentId",
@@ -17111,10 +17866,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + commentId(PERMISSIVE), pullNumber(PERMISSIVE), reaction(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), commentId(permissive), pullNumber(permissive), reaction(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + commentId(OPAQUE), pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), commentId(opaque), pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "reaction"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -17191,10 +17951,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (title)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       }
     ],
     "schema_blocked_keywords": [
@@ -17204,10 +17964,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pullNumber(permissive), title(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque), title(permissive)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -17251,10 +18014,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "owner",
@@ -17297,10 +18060,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -17393,10 +18159,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -17485,10 +18254,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + draft(PERMISSIVE), pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: draft(permissive), pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -17624,10 +18396,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + merge_method(PERMISSIVE), pull_number(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: merge_method(permissive), pull_number(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pull_number(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pull_number(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "merge_method"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -17722,8 +18499,11 @@
     "protection_today": "DENY/APPROVAL ONLY",
     "protection_today_detail": "unsupported args (today): reviewers",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -17779,10 +18559,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "commitID",
@@ -17846,10 +18626,15 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + event(PERMISSIVE), pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), event(permissive), pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "event"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -17902,10 +18687,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "event",
@@ -17958,10 +18743,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -18035,10 +18823,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -18120,10 +18911,10 @@
         "class": "UNSUPPORTED",
         "proposed_primitive": "none",
         "existing_or_v2": "none",
-        "security_relevant": false,
+        "security_relevant": true,
         "auth_strength_today": "PERMISSIVE",
         "auth_strength_v2": "PERMISSIVE",
-        "notes": "Free-text / DSL parameter (body)"
+        "notes": "Free-text content on external-communication or publicly visible/code-repo write sink counts as security-relevant (PERMISSIVE via passthrough)"
       },
       {
         "name": "line",
@@ -18229,10 +19020,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: body(permissive), pullNumber(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: body(permissive), pullNumber(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -18286,10 +19080,15 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: resolutionReason(PERMISSIVE), threadID(OPAQUE)",
+    "protection_today_detail": "unscoped/cross-repo: resolutionReason(permissive), threadID(opaque)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: threadID(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "unscoped/cross-repo: threadID(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [
+      "resolutionReason"
+    ],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -18324,10 +19123,13 @@
     "schema_keywords_pass_today": true,
     "loadable_today": true,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "unscoped/cross-repo: threadID(OPAQUE)",
+    "protection_today_detail": "unscoped/cross-repo: threadID(opaque)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "unscoped/cross-repo: threadID(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "unscoped/cross-repo: threadID(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -18426,10 +19228,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: comment_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: comment_id(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -18520,10 +19325,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE), reaction_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: comment_id(permissive), reaction_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE), reaction_id(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: comment_id(opaque), reaction_id(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": true
   },
   {
     "server": "github-mcp-server",
@@ -18621,10 +19429,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: comment_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: comment_id(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -18698,10 +19509,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + comment_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: comment_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + comment_id(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: comment_id(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -18816,10 +19630,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE), review_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pullNumber(permissive), review_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE), review_id(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque), review_id(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -18910,10 +19727,13 @@
     "schema_keywords_pass_today": false,
     "loadable_today": false,
     "protection_today": "WEAKLY PROTECTED",
-    "protection_today_detail": "repo/channel-scoped + pullNumber(PERMISSIVE), review_id(PERMISSIVE)",
+    "protection_today_detail": "repo/channel-scoped: pullNumber(permissive), review_id(permissive)",
     "protection_v2": "WEAKLY PROTECTED",
-    "protection_v2_detail": "repo/channel-scoped + pullNumber(OPAQUE), review_id(OPAQUE)",
-    "toolset": "pull_requests"
+    "protection_v2_detail": "repo/channel-scoped: pullNumber(opaque), review_id(opaque)",
+    "toolset": "pull_requests",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -19024,7 +19844,10 @@
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): query",
-    "toolset": "users"
+    "toolset": "users",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   },
   {
     "server": "github-mcp-server",
@@ -19135,6 +19958,9 @@
     "protection_today_detail": "unsupported args (today): query",
     "protection_v2": "DENY/APPROVAL ONLY",
     "protection_v2_detail": "unsupported args (v2): query",
-    "toolset": "orgs"
+    "toolset": "orgs",
+    "optional_escape_args": [],
+    "requires_v2_presence_rule": false,
+    "destructive": false
   }
 ]
