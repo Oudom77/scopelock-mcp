@@ -1152,3 +1152,89 @@ func TestHTTPUpstreamRefusedWithoutCredentialOrAllowAnonymous(t *testing.T) {
 		t.Fatalf("declined anonymous HTTP prompt created state/registry.json: %v", statErr)
 	}
 }
+
+func TestApproveFileRecordsAllowAnonymous(t *testing.T) {
+	url := startLoopbackMCP(t, demoTools())
+	root := initWorkspace(t)
+	approvePath := filepath.Join(root, "reviewed-anon.json")
+
+	in := strings.Join([]string{
+		"list_directory",
+		"yes",
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	err := onboard.Run(context.Background(), onboard.Options{
+		Root:             root,
+		Upstream:         "anon",
+		URL:              url,
+		AllowAnonymous:   true,
+		AllowRoots:       []string{"/tmp/demo"},
+		WriteApproveFile: approvePath,
+		Interactive:      true,
+		In:               strings.NewReader(in),
+		Out:              &out,
+	})
+	must(t, err)
+
+	raw, err := os.ReadFile(approvePath)
+	must(t, err)
+	if !strings.Contains(string(raw), `"allow_anonymous": true`) {
+		t.Fatalf("expected allow_anonymous: true in approve file, got:\n%s", raw)
+	}
+	af, err := onboard.LoadApproveFile(approvePath)
+	must(t, err)
+	if !af.AllowAnonymous {
+		t.Fatalf("LoadApproveFile returned AllowAnonymous=false, want true")
+	}
+
+	// Replaying without repeating --allow-anonymous succeeds and propagates
+	// allow_anonymous into the signed registry.
+	rootReplay := initWorkspace(t)
+	var outReplay bytes.Buffer
+	err = onboard.Run(context.Background(), onboard.Options{
+		Root:        rootReplay,
+		Upstream:    "anon",
+		URL:         url,
+		ApproveFile: approvePath,
+		Interactive: false,
+		Out:         &outReplay,
+	})
+	must(t, err)
+	m := loadManifest(t, rootReplay)
+	if !m.Upstreams["anon"].AllowAnonymous {
+		t.Fatalf("replayed manifest missing allow_anonymous=true: %+v", m.Upstreams["anon"])
+	}
+	if m.Tools["anon/list_directory"].State != registry.Enabled {
+		t.Fatalf("expected anon/list_directory enabled on replay, got %s", m.Tools["anon/list_directory"].State)
+	}
+
+	// Supplying --credential alongside an allow_anonymous approve file must fail closed.
+	rootConflict := initWorkspace(t)
+	err = onboard.Run(context.Background(), onboard.Options{
+		Root:        rootConflict,
+		Upstream:    "anon",
+		URL:         url,
+		Credential:  "backend.secret",
+		ApproveFile: approvePath,
+		Interactive: false,
+		Out:         ioDiscard{},
+	})
+	if err == nil || !strings.Contains(err.Error(), "conflicts with --credential") {
+		t.Fatalf("expected conflict error when --credential passed with allow_anonymous approve file, got: %v", err)
+	}
+
+	// Non-anonymous approve file omits allow_anonymous.
+	nonAnon := &onboard.ApproveFile{
+		Version:  onboard.ApproveFileVersion,
+		Upstream: "fs",
+		Tools:    af.Tools,
+	}
+	nonAnonPath := filepath.Join(root, "reviewed-non-anon.json")
+	must(t, onboard.SaveApproveFile(nonAnonPath, nonAnon))
+	nonAnonRaw, err := os.ReadFile(nonAnonPath)
+	must(t, err)
+	if strings.Contains(string(nonAnonRaw), "allow_anonymous") {
+		t.Fatalf("expected allow_anonymous omitted when false, got:\n%s", nonAnonRaw)
+	}
+}

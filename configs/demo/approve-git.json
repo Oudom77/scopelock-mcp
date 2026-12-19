@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "upstream": "git",
+  "audience": "scopelock-lab-gateway",
+  "ttl": "30m",
+  "tools": {
+    "git_log": {
+      "contract": "sha256:05a542520b0e19d6db27beb9b99079ae6a23a44c88145cc2f6eb1bd7da1778e6",
+      "effect": "read",
+      "output_max_bytes": 65536,
+      "card_verb": "Read Git commit log",
+      "arguments": {
+        "end_timestamp": {
+          "bind": "forbidden"
+        },
+        "max_count": {
+          "bind": "passthrough",
+          "type": "int",
+          "min": 1,
+          "max": 100
+        },
+        "repo_path": {
+          "bind": "constrained",
+          "primitive": "abs_path_prefix",
+          "required": true
+        },
+        "start_timestamp": {
+          "bind": "forbidden"
+        }
+      },
+      "allowed_values": {
+        "repo_path": [
+          "/SCOPELOCK_DEMO_LAB/repos/audit-target"
+        ]
+      }
+    },
+    "git_show": {
+      "contract": "sha256:c649f272ca88bc4fdf7e8a1c5ef34bccce9c312779a8e7bda2a0a74114839e79",
+      "effect": "read",
+      "output_max_bytes": 65536,
+      "card_verb": "Show Git commit",
+      "arguments": {
+        "repo_path": {
+          "bind": "constrained",
+          "primitive": "abs_path_prefix",
+          "required": true
+        },
+        "revision": {
+          "bind": "constrained",
+          "primitive": "git_ref",
+          "required": true
+        }
+      },
+      "allowed_values": {
+        "repo_path": [
+          "/SCOPELOCK_DEMO_LAB/repos/audit-target"
+        ],
+        "revision": [
+          "refs/heads/main"
+        ]
+      }
+    }
+  }
+}

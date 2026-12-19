@@ -118,6 +118,12 @@ func run(ctx context.Context, opts Options) error {
 		if opts.TTL == "" && af.TTL != "" {
 			opts.TTL = af.TTL
 		}
+		if af.AllowAnonymous {
+			if strings.TrimSpace(opts.Credential) != "" {
+				return errors.New("onboard: approve file specifies allow_anonymous, which conflicts with --credential")
+			}
+			opts.AllowAnonymous = true
+		}
 	}
 
 	if opts.Audience == "" {
@@ -587,11 +593,12 @@ func run(ctx context.Context, opts Options) error {
 
 			newGrants := make([]policy.Grant, 0, len(staged))
 			approveOut := &ApproveFile{
-				Version:  ApproveFileVersion,
-				Upstream: upstream,
-				Audience: opts.Audience,
-				TTL:      opts.TTL,
-				Tools:    make(map[string]ApprovedTool, len(staged)),
+				Version:        ApproveFileVersion,
+				Upstream:       upstream,
+				AllowAnonymous: src.AllowAnonymous,
+				Audience:       opts.Audience,
+				TTL:            opts.TTL,
+				Tools:          make(map[string]ApprovedTool, len(staged)),
 			}
 			for _, st := range staged {
 				k := policy.ToolKey{Upstream: upstream, Tool: st.ToolName}
