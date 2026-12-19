@@ -240,6 +240,9 @@ func Command(root string, w io.Writer, args []string) error {
 				return err
 			}
 			fmt.Fprintln(w, "Edit", file, "(existing files preserved)")
+			if existing, loadErr := profile.LoadFileForTool(id, file, e.Definition); loadErr == nil && checkBindings(existing, e.Definition) == nil {
+				writeBindingSummary(w, existing)
+			}
 			e.Previewed = true
 		case "tools bind":
 			if !e.Previewed {
@@ -252,6 +255,7 @@ func Command(root string, w io.Writer, args []string) error {
 			if err = m.Review(target, raw); err != nil {
 				return err
 			}
+			writeBindingSummary(w, e.Profile)
 		case "tools enable":
 			if e.State != Reviewed {
 				return errors.New("bind the reviewed profile first")

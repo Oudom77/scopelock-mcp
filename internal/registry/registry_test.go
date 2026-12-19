@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"scopelock-mcp/configs/tools"
+	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/profile"
@@ -275,6 +276,552 @@ func TestNoInlineCredentials(t *testing.T) {
 	} {
 		if registry.New().AddSource("local", src) == nil {
 			t.Error("accepted inline credential or unsafe ref")
+		}
+	}
+}
+
+func intPtr(v int) *int       { return &v }
+func int64Ptr(v int64) *int64 { return &v }
+
+func TestCheckBindingsMatrix(t *testing.T) {
+	reviewTool := func(t *testing.T, toolName, schemaJSON string, args map[string]profile.ArgSpec, cardFields []string) error {
+		t.Helper()
+		m := registry.New()
+		must(t, m.AddSource("local", registry.Source{Command: []string{"standin"}}))
+		tool := &mcp.Tool{Name: toolName, InputSchema: json.RawMessage(schemaJSON)}
+		must(t, m.Discover("local", tool))
+		fp, err := toolcontract.Fingerprint(tool)
+		must(t, err)
+		p := profile.Profile{
+			ProfileVersion: profile.ProfileVersion,
+			Tool:           profile.ToolRef{Upstream: "local", Name: toolName},
+			Contract:       fp,
+			Effect:         "read",
+			Arguments:      args,
+			Output:         profile.OutputSpec{MaxBytes: 65536},
+			Card:           profile.CardSpec{Verb: "Call " + toolName, Fields: cardFields},
+		}
+		return m.Review("local/"+toolName, encoded(t, p))
+	}
+
+	pathSpec := profile.ArgSpec{Bind: "constrained", Primitive: "path_prefix", Required: true}
+
+	cases := []struct {
+		name       string
+		tool       string
+		schema     string
+		args       map[string]profile.ArgSpec
+		cardFields []string
+		wantOK     bool
+	}{
+		// Forbidden bindings
+		{
+			name:       "forbidden_optional_anyof",
+			tool:       "log_view",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"start_timestamp":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "start_timestamp": {Bind: "forbidden"}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "forbidden_optional_object_and_array",
+			tool:       "inspect",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"meta":{"type":"object","properties":{"k":{"type":"string"}}},"tags":{"type":"array","items":{"type":"string"}}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "meta": {Bind: "forbidden"}, "tags": {Bind: "forbidden"}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "forbidden_optional_enum_and_command",
+			tool:       "inspect",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"mode":{"type":"string","enum":["a","b"]},"shell":{"type":"string"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "mode": {Bind: "forbidden"}, "shell": {Bind: "forbidden"}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "forbidden_schema_required_string_refused",
+			tool:       "inspect",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"req":{"type":"string"}},"required":["path","req"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "req": {Bind: "forbidden"}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "forbidden_schema_required_anyof_refused",
+			tool:       "inspect",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"req":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["path","req"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "req": {Bind: "forbidden"}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+
+		// Integer passthrough
+		{
+			name:       "passthrough_int_within_schema_bounds",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer","minimum":1,"maximum":100,"default":10}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(1), Max: int64Ptr(50)}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "passthrough_int_at_safe_limits",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "offset": {Bind: "passthrough", Type: "int", Min: int64Ptr(profile.MinSafeInt), Max: int64Ptr(profile.MaxSafeInt)}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "passthrough_int_below_schema_minimum_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer","minimum":1}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(0), Max: int64Ptr(50)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_int_above_schema_maximum_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer","maximum":100}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(1), Max: int64Ptr(101)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_int_exclusive_bounds_accepted",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer","exclusiveMinimum":0,"exclusiveMaximum":10}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(1), Max: int64Ptr(9)}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "passthrough_int_exclusive_bounds_violated_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer","exclusiveMinimum":0,"exclusiveMaximum":10}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(0), Max: int64Ptr(9)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_int_outside_safe_max_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(0), Max: int64Ptr(profile.MaxSafeInt + 1)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_int_outside_safe_min_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(profile.MinSafeInt - 1), Max: int64Ptr(10)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_int_missing_max_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(1)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_int_missing_min_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Max: int64Ptr(10)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_int_min_gt_max_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"head":{"type":"integer"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "head": {Bind: "passthrough", Type: "int", Min: int64Ptr(10), Max: int64Ptr(5)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_int_on_number_schema_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"ratio":{"type":"number"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "ratio": {Bind: "passthrough", Type: "int", Min: int64Ptr(1), Max: int64Ptr(10)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+
+		// String passthrough
+		{
+			name:       "passthrough_string_max_len_limit",
+			tool:       "save_doc",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "content": {Bind: "passthrough", Type: "string", MaxLen: intPtr(65536), Required: true}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "passthrough_string_over_65536_refused",
+			tool:       "save_doc",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "content": {Bind: "passthrough", Type: "string", MaxLen: intPtr(65537)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_string_missing_max_len_refused",
+			tool:       "save_doc",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "content": {Bind: "passthrough", Type: "string"}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_string_within_schema_maxLength",
+			tool:       "save_doc",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string","maxLength":256}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "content": {Bind: "passthrough", Type: "string", MaxLen: intPtr(256)}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "passthrough_string_exceeding_schema_maxLength_refused",
+			tool:       "save_doc",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string","maxLength":256}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "content": {Bind: "passthrough", Type: "string", MaxLen: intPtr(257)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_string_on_integer_schema_refused",
+			tool:       "save_doc",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"count":{"type":"integer"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "count": {Bind: "passthrough", Type: "string", MaxLen: intPtr(16)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+
+		// Boolean passthrough
+		{
+			name:       "passthrough_bool_accepted",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"verbose":{"type":"boolean"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "verbose": {Bind: "passthrough", Type: "bool"}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "passthrough_bool_on_string_schema_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"verbose":{"type":"string"}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "verbose": {Bind: "passthrough", Type: "bool"}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+
+		// Enum string passthrough
+		{
+			name:       "passthrough_enum_with_allowlist_accepted",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"format":{"type":"string","enum":["json","text","yaml"]}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "format": {Bind: "passthrough", Type: "string", MaxLen: intPtr(16), Enum: []string{"json", "text"}}},
+			cardFields: []string{"path"},
+			wantOK:     true,
+		},
+		{
+			name:       "passthrough_enum_without_allowlist_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"format":{"type":"string","enum":["json","text"]}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "format": {Bind: "passthrough", Type: "string", MaxLen: intPtr(16)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_enum_undeclared_value_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"format":{"type":"string","enum":["json","text"]}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "format": {Bind: "passthrough", Type: "string", MaxLen: intPtr(16), Enum: []string{"xml"}}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+
+		// Arrays and objects refused as passthrough
+		{
+			name:       "passthrough_array_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"items":{"type":"array","items":{"type":"string"}}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "items": {Bind: "passthrough", Type: "string", MaxLen: intPtr(64)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+		{
+			name:       "passthrough_object_refused",
+			tool:       "read_file",
+			schema:     `{"type":"object","properties":{"path":{"type":"string"},"opts":{"type":"object","properties":{"k":{"type":"string"}}}},"required":["path"]}`,
+			args:       map[string]profile.ArgSpec{"path": pathSpec, "opts": {Bind: "passthrough", Type: "string", MaxLen: intPtr(64)}},
+			cardFields: []string{"path"},
+			wantOK:     false,
+		},
+
+		// Command/shell/script fields stay exact only
+		{
+			name:       "command_field_passthrough_refused",
+			tool:       "exec_helper",
+			schema:     `{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}`,
+			args:       map[string]profile.ArgSpec{"command": {Bind: "passthrough", Type: "string", MaxLen: intPtr(64), Required: true}},
+			cardFields: []string{},
+			wantOK:     false,
+		},
+		{
+			name:       "shell_description_passthrough_refused",
+			tool:       "helper",
+			schema:     `{"type":"object","properties":{"payload":{"type":"string","description":"shell snippet to execute"}},"required":["payload"]}`,
+			args:       map[string]profile.ArgSpec{"payload": {Bind: "passthrough", Type: "string", MaxLen: intPtr(64), Required: true}},
+			cardFields: []string{},
+			wantOK:     false,
+		},
+		{
+			name:       "script_tool_name_passthrough_refused",
+			tool:       "run_script",
+			schema:     `{"type":"object","properties":{"body":{"type":"string"}},"required":["body"]}`,
+			args:       map[string]profile.ArgSpec{"body": {Bind: "passthrough", Type: "string", MaxLen: intPtr(64), Required: true}},
+			cardFields: []string{},
+			wantOK:     false,
+		},
+		{
+			name:       "command_field_exact_accepted",
+			tool:       "exec_helper",
+			schema:     `{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}`,
+			args:       map[string]profile.ArgSpec{"command": {Bind: "constrained", Primitive: "exact", Required: true}},
+			cardFields: []string{"command"},
+			wantOK:     true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := reviewTool(t, tc.tool, tc.schema, tc.args, tc.cardFields)
+			if tc.wantOK && err != nil {
+				t.Fatalf("expected accept, got error: %v", err)
+			}
+			if !tc.wantOK && err == nil {
+				t.Fatalf("expected refusal, got nil error")
+			}
+		})
+	}
+}
+
+func TestScaffoldKeepsConstrainedDefaults(t *testing.T) {
+	tool := &mcp.Tool{
+		Name: "inspect_log",
+		InputSchema: json.RawMessage(`{
+			"type":"object",
+			"properties":{
+				"path":{"type":"string"},
+				"content":{"type":"string"},
+				"max_count":{"type":"integer","minimum":1,"maximum":100,"default":10},
+				"verbose":{"type":"boolean"},
+				"start_timestamp":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},
+				"command":{"type":"string"}
+			},
+			"required":["path"]
+		}`),
+	}
+	var buf bytes.Buffer
+	must(t, registry.Preview(&buf, "local", tool))
+	var doc struct{ Scaffold profile.Profile }
+	must(t, json.Unmarshal(buf.Bytes(), &doc))
+	wantPrimitives := map[string]string{
+		"path":            "path_prefix",
+		"content":         "exact",
+		"max_count":       "",
+		"verbose":         "",
+		"start_timestamp": "",
+		"command":         "exact",
+	}
+	for field, wantPrim := range wantPrimitives {
+		spec, ok := doc.Scaffold.Arguments[field]
+		if !ok {
+			t.Fatalf("missing scaffold argument %q", field)
+		}
+		if spec.Bind != "UNREVIEWED" || spec.Primitive != wantPrim {
+			t.Fatalf("%s: got %+v, want Bind=UNREVIEWED Primitive=%q", field, spec, wantPrim)
+		}
+		if spec.MaxLen != nil || spec.Min != nil || spec.Max != nil {
+			t.Fatalf("%s: scaffold must not silently populate passthrough bounds: %+v", field, spec)
+		}
+	}
+}
+
+func TestManifestSigningCoversPassthroughAndForbidden(t *testing.T) {
+	adminPub, adminKey, err := ed25519.GenerateKey(nil)
+	must(t, err)
+	issuerPub, issuerKey, err := auth.GenerateIssuerKey()
+	must(t, err)
+
+	tool := &mcp.Tool{
+		Name: "read_entry",
+		InputSchema: json.RawMessage(`{
+			"type":"object",
+			"properties":{
+				"path":{"type":"string"},
+				"max_count":{"type":"integer","minimum":1,"maximum":100},
+				"note":{"type":"string","maxLength":256},
+				"start_timestamp":{"anyOf":[{"type":"string"},{"type":"null"}]}
+			},
+			"required":["path"]
+		}`),
+	}
+	fp, err := toolcontract.Fingerprint(tool)
+	must(t, err)
+	makeManifest := func(maxCount int64, noteLen int) *registry.Manifest {
+		m := registry.New()
+		must(t, m.AddSource("local", registry.Source{Command: []string{"standin"}}))
+		must(t, m.Discover("local", tool))
+		p := profile.Profile{
+			ProfileVersion: profile.ProfileVersion,
+			Tool:           profile.ToolRef{Upstream: "local", Name: "read_entry"},
+			Contract:       fp,
+			Effect:         "read",
+			Arguments: map[string]profile.ArgSpec{
+				"path":            {Bind: "constrained", Primitive: "path_prefix", Required: true},
+				"max_count":       {Bind: "passthrough", Type: "int", Min: int64Ptr(1), Max: int64Ptr(maxCount)},
+				"note":            {Bind: "passthrough", Type: "string", MaxLen: intPtr(noteLen)},
+				"start_timestamp": {Bind: "forbidden"},
+			},
+			Output: profile.OutputSpec{MaxBytes: 65536},
+			Card:   profile.CardSpec{Verb: "Read entry", Fields: []string{"path"}},
+		}
+		must(t, m.Review("local/read_entry", encoded(t, p)))
+		must(t, m.Enable("local/read_entry"))
+		return m
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manifest.json")
+	anchor := filepath.Join(dir, "latest")
+	m := makeManifest(50, 100)
+	must(t, m.Publish(path, anchor, adminKey))
+	raw, err := os.ReadFile(path)
+	must(t, err)
+
+	// Valid manifest loads cleanly.
+	loaded, err := registry.Open(path, anchor, adminPub, issuerPub)
+	must(t, err)
+
+	// Tampering with any passthrough bound or forbidden binding in the signed manifest
+	// must cause gateway startup (registry.Open) to fail closed.
+	for name, tampered := range map[string][]byte{
+		"int_max_bound":     bytes.ReplaceAll(raw, []byte(`"max":50`), []byte(`"max":99`)),
+		"string_max_len":    bytes.ReplaceAll(raw, []byte(`"max_len":100`), []byte(`"max_len":200`)),
+		"forbidden_to_pass": bytes.ReplaceAll(raw, []byte(`"forbidden"`), []byte(`"passthrough"`)),
+	} {
+		t.Run("tamper_"+name, func(t *testing.T) {
+			if bytes.Equal(tampered, raw) {
+				t.Fatalf("test fixture did not mutate manifest for %s", name)
+			}
+			must(t, os.WriteFile(path, tampered, 0600))
+			if _, err := registry.Open(path, anchor, adminPub, issuerPub); err == nil {
+				t.Fatalf("gateway opened tampered manifest (%s)", name)
+			}
+		})
+	}
+	must(t, os.WriteFile(path, raw, 0600))
+
+	// A legitimately re-reviewed bound change also changes the profile digest,
+	// invalidating previously issued tokens.
+	pmOld, err := loaded.Profiles()
+	must(t, err)
+	now := time.Now()
+	reqOld, err := policy.Extract(pmOld, policy.ToolKey{Upstream: "local", Tool: "read_entry"}, []byte(`{"path":"docs/a.md","max_count":10}`), now)
+	must(t, err)
+	sc := policy.ScopeV2{Version: 2, Audience: "test", NotAfter: now.Add(time.Minute), Grants: []policy.Grant{reqOld.Grant()}}
+	tok, err := auth.Issue(issuerKey, "test", sc, pmOld)
+	must(t, err)
+
+	pmNew, err := makeManifest(60, 100).Profiles()
+	must(t, err)
+	reqNew, err := policy.Extract(pmNew, policy.ToolKey{Upstream: "local", Tool: "read_entry"}, []byte(`{"path":"docs/a.md","max_count":10}`), now)
+	must(t, err)
+	v, err := auth.NewVerifier(issuerPub, "test", pmNew)
+	must(t, err)
+	if _, err := v.Authorize(tok, reqNew); err == nil {
+		t.Fatal("stale token survived passthrough bound change")
+	}
+}
+
+func TestApprovalCardWordingForPassthroughAndForbidden(t *testing.T) {
+	tool := &mcp.Tool{
+		Name: "read_entry",
+		InputSchema: json.RawMessage(`{
+			"type":"object",
+			"properties":{
+				"path":{"type":"string"},
+				"max_count":{"type":"integer","minimum":1,"maximum":100},
+				"note":{"type":"string","maxLength":256},
+				"format":{"type":"string","enum":["json","text"]},
+				"verbose":{"type":"boolean"},
+				"start_timestamp":{"anyOf":[{"type":"string"},{"type":"null"}]}
+			},
+			"required":["path"]
+		}`),
+	}
+	fp, err := toolcontract.Fingerprint(tool)
+	must(t, err)
+	m := registry.New()
+	must(t, m.AddSource("local", registry.Source{Command: []string{"standin"}}))
+	must(t, m.Discover("local", tool))
+	p := profile.Profile{
+		ProfileVersion: profile.ProfileVersion,
+		Tool:           profile.ToolRef{Upstream: "local", Name: "read_entry"},
+		Contract:       fp,
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"path":            {Bind: "constrained", Primitive: "path_prefix", Required: true},
+			"max_count":       {Bind: "passthrough", Type: "int", Min: int64Ptr(1), Max: int64Ptr(50)},
+			"note":            {Bind: "passthrough", Type: "string", MaxLen: intPtr(128)},
+			"format":          {Bind: "passthrough", Type: "string", MaxLen: intPtr(16), Enum: []string{"json", "text"}},
+			"verbose":         {Bind: "passthrough", Type: "bool"},
+			"start_timestamp": {Bind: "forbidden"},
+		},
+		Output: profile.OutputSpec{MaxBytes: 65536},
+		Card:   profile.CardSpec{Verb: "Read entry", Fields: []string{"path"}},
+	}
+	must(t, m.Review("local/read_entry", encoded(t, p)))
+	must(t, m.Enable("local/read_entry"))
+	pm, err := m.Profiles()
+	must(t, err)
+
+	now := time.Now()
+	req, err := policy.Extract(pm, policy.ToolKey{Upstream: "local", Tool: "read_entry"}, []byte(`{"path":"docs/a.md","max_count":10,"note":"hello","format":"json","verbose":true}`), now)
+	must(t, err)
+	sc, err := (policy.ScopeV2{Version: 2, Audience: "test", NotAfter: now.Add(time.Minute), Grants: []policy.Grant{req.Grant()}}).Normalize(pm)
+	must(t, err)
+
+	card := approval.RenderCard(policy.ScopeV2{}, sc, pm)
+	if card.Mode != "diff" || len(card.Add) != 1 {
+		t.Fatalf("unexpected card: %+v", card)
+	}
+	gv := card.Add[0]
+	if len(gv.Fields) != 1 || gv.Fields[0].Field != "path" || gv.Fields[0].Primitive != "path_prefix" {
+		t.Fatalf("constrained fields polluted: %+v", gv.Fields)
+	}
+	for _, want := range []string{
+		"Read entry",
+		`format: not restricted by ScopeLock (bounded: string max_len=16 enum=["json", "text"])`,
+		"max_count: not restricted by ScopeLock (bounded: int 1..50)",
+		"note: not restricted by ScopeLock (bounded: string max_len=128)",
+		"verbose: not restricted by ScopeLock (bounded: bool)",
+		"start_timestamp: never sent",
+	} {
+		if !strings.Contains(gv.Verb, want) {
+			t.Errorf("card verb missing %q:\n%s", want, gv.Verb)
+		}
+		if !strings.Contains(gv.Summary(), want) {
+			t.Errorf("card summary missing %q:\n%s", want, gv.Summary())
 		}
 	}
 }
