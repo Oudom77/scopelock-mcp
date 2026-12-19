@@ -3,6 +3,7 @@ package adapter
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/approval"
@@ -48,6 +51,32 @@ type lab struct {
 	mock           *mocktool.Server
 	log            *audit.Recorder
 	uiLog          string
+	callUpstream   func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error)
+	sink           *countSink
+}
+
+type countSink struct {
+	inner      *audit.Recorder
+	mu         sync.Mutex
+	calls      int
+	panicAfter int
+}
+
+func (s *countSink) Record(ev audit.Event) error {
+	s.mu.Lock()
+	s.calls++
+	panicNow := s.panicAfter > 0 && s.calls >= s.panicAfter
+	s.mu.Unlock()
+	if panicNow {
+		panic("audit sink panic")
+	}
+	return s.inner.Record(ev)
+}
+
+func (s *countSink) PanicAfter(n int) {
+	s.mu.Lock()
+	s.panicAfter = n
+	s.mu.Unlock()
 }
 
 func check(t *testing.T, err error) {
@@ -62,6 +91,7 @@ func check(t *testing.T, err error) {
 func setup(t *testing.T) *lab {
 	t.Helper()
 	l := &lab{mock: mocktool.New(), log: &audit.Recorder{}, uiLog: filepath.Join(t.TempDir(), "audit.log")}
+	l.sink = &countSink{inner: l.log}
 	pub, priv, err := auth.GenerateIssuerKey()
 	check(t, err)
 	v, err := auth.NewVerifier(pub, "test", labpolicy.Profiles())
@@ -93,8 +123,15 @@ func setup(t *testing.T) *lab {
 	check(t, err)
 	_, err = legacy.Delegate(delegation.Request{Parent: auth.Encode(root), Grants: labpolicy.Grants(nil, nil, []string{"auth-log-01"}), TTL: time.Minute})
 	check(t, err)
-	gw, err := firewall.New(firewall.Config{Broker: l.br, Verifier: v, Revocation: rev, ApprovalClient: ac, Audit: l.log,
-		Upstream: up, Pins: pins, Delegation: legacy, OrchestratorToken: "orch", WorkerToken: "worker", ImplicitWorkerGrant: true})
+	gw, err := firewall.New(firewall.Config{Broker: l.br, Verifier: v, Revocation: rev, ApprovalClient: ac, Audit: l.sink,
+		Upstream: up, Pins: pins, Delegation: legacy, OrchestratorToken: "orch", WorkerToken: "worker", ImplicitWorkerGrant: true,
+		CallUpstream: func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+			if l.callUpstream != nil {
+				return l.callUpstream(ctx, client, name, args, verify)
+			}
+			return client.CallVerifiedEvidence(ctx, name, args, verify)
+		},
+	})
 	check(t, err)
 	l.gw = gw
 	if _, err := New(t.Context(), gw, ""); err == nil {
@@ -1023,4 +1060,272 @@ func TestAdapterCallPanicRecoveryAuditsAndNeverDispatches(t *testing.T) {
 	if last.Category != firewall.CategoryInternalError || last.Reason != "internal error" || last.Outcome != audit.Deny || last.BackendAttempted {
 		t.Fatalf("unexpected direct adapter panic audit event: %+v", last)
 	}
+}
+
+func TestAdapterCallPreAndPostDispatchPanic(t *testing.T) {
+	t.Run("panic before dispatch gives denied with 0 backend calls", func(t *testing.T) {
+		l := setup(t)
+		who := l.register(t, "pre-panic-host", "")
+		l.approve(t, who, scan(a, 80))
+
+		beforeExecs := l.mock.TotalExecutions()
+		beforeEvs := len(l.log.Events())
+		l.callUpstream = func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+			panic("injected pre-dispatch panic before verify/AUTH_DISPATCHING")
+		}
+		defer func() { l.callUpstream = nil }()
+
+		var got map[string]any
+		l.request(t, "call", who.Token, scan(a, 80), &got)
+		if l.mock.TotalExecutions() != beforeExecs {
+			t.Fatalf("pre-dispatch panic executed backend: %d -> %d", beforeExecs, l.mock.TotalExecutions())
+		}
+		if got["status"] != "denied" || got["reason"] != "internal_error" {
+			t.Fatalf("unexpected pre-dispatch adapter response: %v", got)
+		}
+		newEvs := l.log.Events()[beforeEvs:]
+		if len(newEvs) != 1 || newEvs[0].Category != firewall.CategoryInternalError || newEvs[0].ExecutionOutcome != audit.ExecutionDenied || newEvs[0].BackendAttempted || newEvs[0].Outcome != audit.Deny {
+			t.Fatalf("expected 1 pre-dispatch INTERNAL_ERROR/denied audit event, got %+v", newEvs)
+		}
+	})
+
+	t.Run("panic after dispatch in backend response handling gives unknown", func(t *testing.T) {
+		l := setup(t)
+		who := l.register(t, "post-panic-host", "")
+		l.approve(t, who, scan(a, 80))
+
+		beforeExecs := l.mock.TotalExecutions()
+		beforeEvs := len(l.log.Events())
+		l.callUpstream = func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+			// Run the real verified call (writing AUTH_DISPATCHING and
+			// executing on mocktool), then panic in response handling before
+			// returning to firewall.enforce.
+			_, _ = client.CallVerifiedEvidence(ctx, name, args, verify)
+			panic("injected post-dispatch response handling panic")
+		}
+		defer func() { l.callUpstream = nil }()
+
+		var got map[string]any
+		l.request(t, "call", who.Token, scan(a, 80), &got)
+		if l.mock.TotalExecutions() != beforeExecs+1 {
+			t.Fatalf("expected backend to have executed before response panic: %d -> %d", beforeExecs, l.mock.TotalExecutions())
+		}
+		msg, _ := got["message"].(string)
+		reqID, _ := got["request_id"].(string)
+		if got["status"] != audit.ExecutionUnknown ||
+			got["reason"] != "internal_error" ||
+			got["execution_outcome"] != audit.ExecutionUnknown ||
+			got["backend_attempted"] != true ||
+			got["backend_executed"] != true ||
+			reqID == "" {
+			t.Fatalf("unexpected post-dispatch adapter response: %v", got)
+		}
+		if strings.Contains(strings.ToLower(msg), "denied") || !strings.Contains(strings.ToLower(msg), "unknown") || !strings.Contains(strings.ToLower(msg), "retry") {
+			t.Fatalf("post-dispatch message must warn outcome unknown / do not retry, never denied: %q", msg)
+		}
+
+		newEvs := l.log.Events()[beforeEvs:]
+		if len(newEvs) != 2 {
+			t.Fatalf("expected AUTH_DISPATCHING + INTERNAL_ERROR audit events, got %+v", newEvs)
+		}
+		if newEvs[0].Category != firewall.CategoryPreDispatch || newEvs[0].RequestID != reqID {
+			t.Fatalf("expected correlated AUTH_DISPATCHING first, got %+v", newEvs[0])
+		}
+		last := newEvs[1]
+		if last.Category != firewall.CategoryInternalError ||
+			last.Outcome != audit.Deny ||
+			last.ExecutionOutcome != audit.ExecutionUnknown ||
+			!last.BackendAttempted ||
+			last.RequestID != reqID ||
+			last.CallID != reqID {
+			t.Fatalf("unexpected post-dispatch audit event: %+v", last)
+		}
+
+		var evResp struct {
+			Events []event `json:"events"`
+		}
+		l.request(t, "events?history=5", "", nil, &evResp)
+		if len(evResp.Events) == 0 {
+			t.Fatal("expected adapter timeline event")
+		}
+		tl := evResp.Events[len(evResp.Events)-1]
+		if tl.Kind != audit.ExecutionUnknown ||
+			tl.Detail["backend_attempted"] != true ||
+			tl.Detail["backend_executed"] != true ||
+			tl.Detail["execution_outcome"] != audit.ExecutionUnknown ||
+			tl.Detail["request_id"] != reqID {
+			t.Fatalf("unexpected adapter timeline event: %+v", tl)
+		}
+	})
+
+	t.Run("panic after dispatch inside adapter recover gives unknown", func(t *testing.T) {
+		l := setup(t)
+		who := l.register(t, "direct-post-panic-host", "")
+		l.approve(t, who, scan(a, 80))
+
+		sess, err := l.br.Sessions.Authenticate(who.Token)
+		check(t, err)
+		grants := l.grants(t, who.Context)
+		if len(grants) == 0 {
+			t.Fatal("expected approved mission grant")
+		}
+		// Build a direct *server holding the approved mission so we can drop
+		// its context entry after tools/call executes, forcing a panic in
+		// adapter.call's own post-HostCall s.allowed(caller) path.
+		tree := &mission{
+			id:      who.Context,
+			root:    sess.ID,
+			current: grants[0].GrantView,
+			grants:  []broker.GrantView{grants[0].GrantView},
+		}
+		s := &server{
+			ctx:       t.Context(),
+			gateway:   l.gw,
+			broker:    l.br,
+			contexts:  map[string]*mission{who.Context: tree},
+			hosts:     map[string]*member{},
+			members:   map[string]*member{},
+			proposals: map[string]*proposal{},
+			open:      map[proposalKey]*proposal{},
+		}
+
+		beforeExecs := l.mock.TotalExecutions()
+		beforeEvs := len(l.log.Events())
+		l.callUpstream = func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+			// Run the real verified call, then remove the mission context and
+			// return OutcomeUnknown so HostCall returns UPSTREAM_UNAVAILABLE
+			// and adapter.call falls through to s.allowed(caller), triggering
+			// a nil-deref panic recovered directly by adapter.call.
+			_, _ = client.CallVerifiedEvidence(ctx, name, args, verify)
+			s.mu.Lock()
+			delete(s.contexts, who.Context)
+			s.mu.Unlock()
+			return backend.CallEvidence{Outcome: backend.OutcomeUnknown, Attempted: true}, backend.ErrUnavailable
+		}
+		defer func() { l.callUpstream = nil }()
+
+		body, err := json.Marshal(scan(a, 80))
+		check(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/adapter/v1/call", bytes.NewReader(body))
+		req.Header.Set(firewall.HeaderSessionToken, who.Token)
+		w := httptest.NewRecorder()
+		s.call(w, req, sess)
+
+		if l.mock.TotalExecutions() != beforeExecs+1 {
+			t.Fatalf("expected backend to have executed before adapter panic: %d -> %d", beforeExecs, l.mock.TotalExecutions())
+		}
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected HTTP 200 unknown response, got %d: %s", w.Code, w.Body.String())
+		}
+		var got map[string]any
+		check(t, json.Unmarshal(w.Body.Bytes(), &got))
+		msg, _ := got["message"].(string)
+		reqID, _ := got["request_id"].(string)
+		if got["status"] != audit.ExecutionUnknown ||
+			got["reason"] != "internal_error" ||
+			got["execution_outcome"] != audit.ExecutionUnknown ||
+			got["backend_attempted"] != true ||
+			got["backend_executed"] != true ||
+			reqID == "" {
+			t.Fatalf("unexpected direct post-dispatch adapter response: %v", got)
+		}
+		if strings.Contains(strings.ToLower(msg), "denied") || !strings.Contains(strings.ToLower(msg), "unknown") || !strings.Contains(strings.ToLower(msg), "retry") {
+			t.Fatalf("direct post-dispatch message must warn outcome unknown / do not retry, never denied: %q", msg)
+		}
+
+		newEvs := l.log.Events()[beforeEvs:]
+		if len(newEvs) < 2 {
+			t.Fatalf("expected pre-dispatch + post-panic audit events, got %+v", newEvs)
+		}
+		if newEvs[0].Category != firewall.CategoryPreDispatch || newEvs[0].RequestID != reqID {
+			t.Fatalf("expected correlated AUTH_DISPATCHING first, got %+v", newEvs[0])
+		}
+		last := newEvs[len(newEvs)-1]
+		if last.Category != firewall.CategoryInternalError ||
+			last.Outcome != audit.Deny ||
+			last.ExecutionOutcome != audit.ExecutionUnknown ||
+			!last.BackendAttempted ||
+			last.RequestID != reqID ||
+			last.CallID != reqID {
+			t.Fatalf("unexpected direct post-dispatch audit event: %+v", last)
+		}
+		if len(s.events.history) == 0 {
+			t.Fatal("expected timeline event from adapter recover")
+		}
+		tl := s.events.history[len(s.events.history)-1]
+		if tl.Kind != audit.ExecutionUnknown ||
+			tl.Detail["backend_attempted"] != true ||
+			tl.Detail["backend_executed"] != true ||
+			tl.Detail["execution_outcome"] != audit.ExecutionUnknown ||
+			tl.Detail["request_id"] != reqID {
+			t.Fatalf("unexpected direct post-dispatch timeline event: %+v", tl)
+		}
+	})
+
+	t.Run("panic inside the adapter recover path still answers unknown", func(t *testing.T) {
+		l := setup(t)
+		who := l.register(t, "guarded-recover-host", "")
+		l.approve(t, who, scan(a, 80))
+
+		sess, err := l.br.Sessions.Authenticate(who.Token)
+		check(t, err)
+		grants := l.grants(t, who.Context)
+		if len(grants) == 0 {
+			t.Fatal("expected approved mission grant")
+		}
+		tree := &mission{
+			id:      who.Context,
+			root:    sess.ID,
+			current: grants[0].GrantView,
+			grants:  []broker.GrantView{grants[0].GrantView},
+		}
+		s := &server{
+			ctx:       t.Context(),
+			gateway:   l.gw,
+			broker:    l.br,
+			contexts:  map[string]*mission{who.Context: tree},
+			hosts:     map[string]*member{},
+			members:   map[string]*member{},
+			proposals: map[string]*proposal{},
+			open:      map[proposalKey]*proposal{},
+		}
+
+		beforeCalls := 0
+		l.sink.mu.Lock()
+		beforeCalls = l.sink.calls
+		l.sink.mu.Unlock()
+		l.callUpstream = func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+			_, _ = client.CallVerifiedEvidence(ctx, name, args, verify)
+			s.mu.Lock()
+			delete(s.contexts, who.Context)
+			s.mu.Unlock()
+			// Fail every audit write from the adapter recover path onward.
+			l.sink.PanicAfter(beforeCalls + 3)
+			return backend.CallEvidence{Outcome: backend.OutcomeUnknown, Attempted: true}, backend.ErrUnavailable
+		}
+		defer func() { l.callUpstream = nil }()
+
+		body, err := json.Marshal(scan(a, 80))
+		check(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/adapter/v1/call", bytes.NewReader(body))
+		req.Header.Set(firewall.HeaderSessionToken, who.Token)
+		w := httptest.NewRecorder()
+		s.call(w, req, sess)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected HTTP 200 unknown fallback, got %d: %s", w.Code, w.Body.String())
+		}
+		var got map[string]any
+		check(t, json.Unmarshal(w.Body.Bytes(), &got))
+		if got["status"] != audit.ExecutionUnknown ||
+			got["execution_outcome"] != audit.ExecutionUnknown ||
+			got["backend_attempted"] != true ||
+			got["backend_executed"] != true {
+			t.Fatalf("unexpected guarded adapter response: %v", got)
+		}
+		msg, _ := got["message"].(string)
+		if strings.Contains(strings.ToLower(msg), "denied") || !strings.Contains(strings.ToLower(msg), "unknown") {
+			t.Fatalf("guarded adapter message must warn unknown, never denied: %q", msg)
+		}
+	})
 }

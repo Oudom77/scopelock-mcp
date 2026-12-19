@@ -3,6 +3,7 @@ package firewall
 import (
 	"context"
 	"encoding/json"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -56,8 +57,71 @@ func (g *Gateway) HostCall(ctx context.Context, token, tool string, raw json.Raw
 	})
 }
 
+// DispatchMarker tracks whether a protected call has written its pre-dispatch
+// audit event and entered backend dispatch. Callers such as the host adapter
+// attach one to the request context with WithDispatchMarker so their own panic
+// recovery can distinguish pre-dispatch panics (denied, 0 backend calls) from
+// post-dispatch panics (execution outcome unknown).
+type DispatchMarker struct {
+	mu          sync.Mutex
+	dispatching bool
+	requestID   string
+}
+
+// Dispatched reports whether pre-dispatch audit logging succeeded and backend
+// dispatch began (and was not subsequently proven not_sent).
+func (m *DispatchMarker) Dispatched() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.dispatching
+}
+
+// RequestID returns the correlated call/request ID once dispatch has begun.
+func (m *DispatchMarker) RequestID() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.requestID
+}
+
+func (m *DispatchMarker) mark(requestID string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.dispatching = true
+	m.requestID = requestID
+	m.mu.Unlock()
+}
+
+func (m *DispatchMarker) clear() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.dispatching = false
+	m.mu.Unlock()
+}
+
+type dispatchMarkerCtxKey struct{}
+
+// WithDispatchMarker attaches a DispatchMarker to ctx.
+func WithDispatchMarker(ctx context.Context, m *DispatchMarker) context.Context {
+	return context.WithValue(ctx, dispatchMarkerCtxKey{}, m)
+}
+
+func dispatchMarkerFromContext(ctx context.Context) *DispatchMarker {
+	v, _ := ctx.Value(dispatchMarkerCtxKey{}).(*DispatchMarker)
+	return v
+}
+
 // RecordInternalError writes an audited fail-closed denial after a recovered
-// panic in the host adapter call path.
+// panic in the host adapter call path before dispatch.
 func (g *Gateway) RecordInternalError(endpoint, sessionID, contextID, tool string) Response {
 	name := "(unknown)"
 	if tool != "" {
@@ -69,4 +133,39 @@ func (g *Gateway) RecordInternalError(endpoint, sessionID, contextID, tool strin
 	ev.ExecutionOutcome = audit.ExecutionDenied
 	deny(&ev, CategoryInternalError, "internal error")
 	return g.record(ev, nil)
+}
+
+// RecordPostDispatchInternalError writes an audited unknown-outcome event
+// after a recovered panic in the host adapter call path when dispatch to the
+// backend had already begun.
+func (g *Gateway) RecordPostDispatchInternalError(endpoint, sessionID, contextID, tool, requestID string) Response {
+	name := "(unknown)"
+	if tool != "" {
+		name = audit.SanitizeToolName(tool)
+	}
+	ev := g.newEvent(endpoint, name)
+	if requestID != "" {
+		ev.RequestID = requestID
+		ev.CallID = requestID
+	}
+	if tool != "" && g.cfg.Registry != nil {
+		if route, ok := g.cfg.Registry.Resolve(tool); ok {
+			ev.Tool = tool
+			if g.cfg.Verifier != nil && g.cfg.Verifier.Profiles() != nil {
+				if prof, hasProf := g.cfg.Verifier.Profiles().Lookup(route.Key); hasProf {
+					ev.Effect = prof.Effect
+				}
+			}
+		}
+	}
+	ev.SessionID = sessionID
+	ev.ContextID = contextID
+	ev.BackendAttempted = true
+	ev.ExecutionOutcome = audit.ExecutionUnknown
+	deny(&ev, CategoryInternalError, postDispatchPanicReason)
+	resp := g.record(ev, nil)
+	resp.Decision = audit.ExecutionUnknown
+	resp.ExecutionOutcome = audit.ExecutionUnknown
+	resp.BackendExecuted = true
+	return resp
 }
