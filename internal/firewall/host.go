@@ -34,6 +34,7 @@ func (g *Gateway) HostCall(ctx context.Context, token, tool string, raw json.Raw
 	const endpoint = "adapter"
 	if g.cfg.Broker == nil || choose == nil {
 		ev := g.newEvent(endpoint, "(unknown)")
+		ev.ExecutionOutcome = audit.ExecutionDenied
 		deny(&ev, audit.SessionDenied, "host adapter unavailable")
 		return g.record(ev, nil)
 	}
@@ -41,6 +42,7 @@ func (g *Gateway) HostCall(ctx context.Context, token, tool string, raw json.Raw
 	s, err := reg.Authenticate(token)
 	if err != nil {
 		ev := g.newEvent(endpoint, "(unknown)")
+		ev.ExecutionOutcome = audit.ExecutionDenied
 		deny(&ev, audit.SessionDenied, "session authentication failed")
 		return g.record(ev, nil)
 	}
