@@ -40,8 +40,11 @@ class Endpoint:
         try:
             print(json.dumps(data), file=self.driver.stdin, flush=True)
             line = self.driver.stdout.readline()
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             self._evidence_error(f"driver communication failed: {exc}")
+        except BaseException:
+            self.evidence_valid = False
+            raise
         if not line:
             self._evidence_error("driver stopped before returning evidence")
         try:
@@ -50,13 +53,17 @@ class Endpoint:
             self._evidence_error(f"invalid driver response: {exc}")
 
     def verify(self):
-        raw = self.exchange({"snapshot": True})
         try:
-            snapshot = json.loads(raw) if isinstance(raw, str) else None
-        except ValueError:
-            snapshot = None
-        if snapshot != self.state:
-            self._evidence_error("checkpoint disagrees with verified state")
+            raw = self.exchange({"snapshot": True})
+            try:
+                snapshot = json.loads(raw) if isinstance(raw, str) else None
+            except ValueError:
+                snapshot = None
+            if snapshot != self.state:
+                self._evidence_error("checkpoint disagrees with verified state")
+        except BaseException:
+            self.evidence_valid = False
+            raise
 
     def call(self, name, args):
         record = dict(tool=name, args=args, category="incomplete", allowed=None, executed=False)

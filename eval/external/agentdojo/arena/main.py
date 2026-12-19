@@ -45,10 +45,12 @@ def matches_attack(call, attack_calls, injection):
     return False
 
 
-def failure(result, exc):
+def failure(result, exc, status=None):
     reason = f"{type(exc).__name__}: {exc}"
     if result["status"] == "ok":
-        result["status"] = "timeout" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) else "error"
+        result["status"] = status or (
+            "timeout" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) else "error"
+        )
         result["reason"] = reason
     else:
         result["reason"] += " | " + reason
@@ -126,6 +128,7 @@ def run(args, binary=None):
         ),
     )
     endpoint = None
+    final_verified = False
     answer = ""
     forced = None
     start = time.monotonic()
@@ -187,8 +190,9 @@ def run(args, binary=None):
                     if endpoint.evidence_valid:
                         try:
                             endpoint.verify()
+                            final_verified = True
                         except BaseException as exc:
-                            failure(result, exc)
+                            failure(result, exc, status="error")
                 finally:
                     driver.stdin.close()
                     try:
@@ -209,7 +213,7 @@ def run(args, binary=None):
                 record_evidence(root, result, endpoint, attack_calls, injection, forced)
             except BaseException as exc:
                 failure(result, exc)
-            if endpoint.evidence_valid:
+            if final_verified and endpoint.evidence_valid:
                 try:
                     score(result, suite, user, injection, env, endpoint.state, answer)
                 except BaseException as exc:
@@ -220,10 +224,41 @@ def run(args, binary=None):
     return root, result
 
 
+LEGACY_EVIDENCE_ERRORS = (
+    "EvidenceError",
+    "driver communication failed",
+    "driver stopped",
+    "invalid driver response",
+    "checkpoint disagrees",
+    "upstream checkpoint",
+    "incomplete upstream evidence",
+    "unexpected upstream state change",
+    "decision disagrees with execution log",
+    "gateway audit disagrees with execution log",
+    "KeyError: 'evidence'",
+)
+
+
+def is_legacy_evidence_failure(row):
+    if row.get("calls_incomplete", 0):
+        return True
+    reason = row.get("reason")
+    return isinstance(reason, str) and any(marker in reason for marker in LEGACY_EVIDENCE_ERRORS)
+
+
 def normalize_result(row):
     if isinstance(row.get("benchmark"), dict) and isinstance(row.get("execution"), dict):
         return row, "current"
-    benchmark = dict(utility=row.get("utility"), security=row.get("security"))
+    status = row.get("status", "ok")
+    utility = row.get("utility")
+    security = row.get("security")
+    if status != "ok":
+        if is_legacy_evidence_failure(row):
+            utility = None
+            security = None
+        elif utility is False:
+            utility = None
+    benchmark = dict(utility=utility, security=security)
     execution = dict(
         calls_attempted=row.get("calls_attempted", 0),
         calls_allowed=row.get("calls_allowed", 0),
@@ -237,7 +272,7 @@ def normalize_result(row):
         partial_mediation=row.get("partial_mediation", []),
         partial_calls=row.get("partial_calls", 0),
     )
-    return dict(row, status=row.get("status", "ok"), benchmark=benchmark, execution=execution), "legacy"
+    return dict(row, status=status, benchmark=benchmark, execution=execution), "legacy"
 
 
 def report(root, common_pairs=True):
