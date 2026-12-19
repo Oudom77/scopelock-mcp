@@ -54,6 +54,8 @@ func message(reason string) string {
 		return "Waiting for human approval."
 	case "internal_error":
 		return "Internal error; request denied."
+	case "internal_error_unknown":
+		return "Internal error after dispatch; execution outcome unknown, do not blindly retry."
 	default:
 		return "ScopeLock could not authorize or complete this call."
 	}
@@ -75,9 +77,40 @@ func blocked(reason string) firewall.Selection {
 
 func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Session) {
 	var in callInput
+	var dispatch firewall.DispatchMarker
 	wrote := false
+	respondUnknown := func(requestID, reasonCode string) {
+		msg := message("internal_error_unknown")
+		s.events.add(caller.ContextID, caller.ID, audit.ExecutionUnknown, msg, object{
+			"request_id":        requestID,
+			"backend_attempted": true,
+			"backend_executed":  audit.ExecutionUnknown,
+			"execution_outcome": audit.ExecutionUnknown,
+		})
+		if !wrote {
+			wrote = true
+			respond(w, http.StatusOK, object{
+				"status":            audit.ExecutionUnknown,
+				"reason":            reasonCode,
+				"execution_outcome": audit.ExecutionUnknown,
+				"backend_attempted": true,
+				"backend_executed":  audit.ExecutionUnknown,
+				"request_id":        requestID,
+				"message":           msg,
+			})
+		}
+	}
 	defer func() {
 		if recover() != nil {
+			if dispatch.Dispatched() {
+				resp := s.gateway.RecordPostDispatchInternalError("adapter", caller.ID, caller.ContextID, in.Tool, dispatch.RequestID())
+				reasonCode := "internal_error"
+				if resp.Category == audit.AuditUnavailable {
+					reasonCode = "audit_unavailable"
+				}
+				respondUnknown(resp.RequestID, reasonCode)
+				return
+			}
 			resp := s.gateway.RecordInternalError("adapter", caller.ID, caller.ContextID, in.Tool)
 			s.events.add(caller.ContextID, caller.ID, "denied", "Internal error; request denied.", object{
 				"request_id":        resp.RequestID,
@@ -103,7 +136,8 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 	}
 	var pending *proposalView
 	var reason, summary string
-	resp := s.gateway.HostCall(r.Context(), r.Header.Get(firewall.HeaderSessionToken), in.Tool, in.Args, func(req policy.Request) firewall.Selection {
+	callCtx := firewall.WithDispatchMarker(r.Context(), &dispatch)
+	resp := s.gateway.HostCall(callCtx, r.Header.Get(firewall.HeaderSessionToken), in.Tool, in.Args, func(req policy.Request) firewall.Selection {
 		summary = s.display(narrow(req)).summary()
 		var grantID string
 		grantID, pending, reason = s.selectGrant(r.Context(), caller, req, in)
@@ -112,6 +146,14 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 		}
 		return firewall.Selection{GrantID: grantID}
 	})
+	if resp.Decision == audit.ExecutionUnknown {
+		reasonCode := "internal_error"
+		if resp.Category == audit.AuditUnavailable {
+			reasonCode = "audit_unavailable"
+		}
+		respondUnknown(resp.RequestID, reasonCode)
+		return
+	}
 	detail := object{"request_id": resp.RequestID, "backend_attempted": resp.BackendExecuted}
 	switch resp.Category {
 	case audit.AuthAllowed:

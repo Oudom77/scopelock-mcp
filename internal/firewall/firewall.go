@@ -50,6 +50,8 @@ import (
 const (
 	CategoryInternalError = "INTERNAL_ERROR"
 	CategoryPreDispatch   = "AUTH_DISPATCHING"
+
+	postDispatchPanicReason = "internal error after dispatch; execution outcome unknown, do not blindly retry"
 )
 
 // Config wires the gateway's dependencies.
@@ -110,6 +112,18 @@ type Gateway struct {
 	missionCapID  string
 	missionHandle string
 	missionExp    time.Time
+
+	callUpstreamMu sync.RWMutex
+	callUpstream   func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error)
+}
+
+// SetCallUpstreamForTest overrides the upstream dispatch function used by
+// enforce so tests can inject panics before or after pre-dispatch commit.
+// Pass nil to restore the default (*backend.Client).CallVerifiedEvidence.
+func (g *Gateway) SetCallUpstreamForTest(fn func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error)) {
+	g.callUpstreamMu.Lock()
+	g.callUpstream = fn
+	g.callUpstreamMu.Unlock()
 }
 
 // New validates the configuration and returns a Gateway.
@@ -158,13 +172,14 @@ func New(cfg Config) (*Gateway, error) {
 
 // Response is the JSON document returned to the agent for every tool call.
 type Response struct {
-	Decision        string `json:"decision"`
-	Category        string `json:"category"`
-	Reason          string `json:"reason,omitempty"`
-	RequestID       string `json:"request_id"`
-	BackendExecuted bool   `json:"backend_executed"`
-	CapabilityID    string `json:"capability_id,omitempty"`
-	Result          any    `json:"result,omitempty"`
+	Decision         string `json:"decision"`
+	Category         string `json:"category"`
+	Reason           string `json:"reason,omitempty"`
+	RequestID        string `json:"request_id"`
+	BackendExecuted  bool   `json:"backend_executed"`
+	ExecutionOutcome string `json:"execution_outcome,omitempty"`
+	CapabilityID     string `json:"capability_id,omitempty"`
+	Result           any    `json:"result,omitempty"`
 }
 
 func newRequestID() string {
@@ -208,13 +223,14 @@ func (g *Gateway) finish(ev audit.Event, result any) *mcp.CallToolResult {
 func (g *Gateway) record(ev audit.Event, result any) Response {
 	auditErr := g.cfg.Audit.Record(ev)
 	resp := Response{
-		Decision:        ev.Outcome,
-		Category:        ev.Category,
-		Reason:          ev.Reason,
-		RequestID:       ev.RequestID,
-		BackendExecuted: ev.BackendAttempted,
-		CapabilityID:    ev.CapabilityID,
-		Result:          result,
+		Decision:         ev.Outcome,
+		Category:         ev.Category,
+		Reason:           ev.Reason,
+		RequestID:        ev.RequestID,
+		BackendExecuted:  ev.BackendAttempted,
+		ExecutionOutcome: ev.ExecutionOutcome,
+		CapabilityID:     ev.CapabilityID,
+		Result:           result,
 	}
 	if auditErr != nil {
 		resp.Category = audit.AuditUnavailable
@@ -226,9 +242,37 @@ func (g *Gateway) record(ev audit.Event, result any) Response {
 
 func (resp Response) toolResult() *mcp.CallToolResult {
 	isErr := resp.Decision != audit.Allow || resp.Category == audit.AuditUnavailable
-	body, err := json.Marshal(resp)
+	var body []byte
+	var err error
+	if resp.Decision == audit.ExecutionUnknown {
+		body, err = json.Marshal(struct {
+			Decision         string `json:"decision"`
+			Category         string `json:"category"`
+			Reason           string `json:"reason,omitempty"`
+			RequestID        string `json:"request_id"`
+			BackendAttempted bool   `json:"backend_attempted"`
+			BackendExecuted  string `json:"backend_executed"`
+			ExecutionOutcome string `json:"execution_outcome"`
+			CapabilityID     string `json:"capability_id,omitempty"`
+		}{
+			Decision:         audit.ExecutionUnknown,
+			Category:         resp.Category,
+			Reason:           resp.Reason,
+			RequestID:        resp.RequestID,
+			BackendAttempted: true,
+			BackendExecuted:  audit.ExecutionUnknown,
+			ExecutionOutcome: audit.ExecutionUnknown,
+			CapabilityID:     resp.CapabilityID,
+		})
+	} else {
+		body, err = json.Marshal(resp)
+	}
 	if err != nil {
-		body = []byte(`{"decision":"deny","category":"INTERNAL_ERROR","backend_executed":false}`)
+		if resp.Decision == audit.ExecutionUnknown {
+			body = []byte(`{"decision":"unknown","category":"INTERNAL_ERROR","reason":"internal error after dispatch; execution outcome unknown, do not blindly retry","backend_attempted":true,"backend_executed":"unknown","execution_outcome":"unknown"}`)
+		} else {
+			body = []byte(`{"decision":"deny","category":"INTERNAL_ERROR","backend_executed":false}`)
+		}
 		isErr = true
 	}
 	return &mcp.CallToolResult{
@@ -360,14 +404,25 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 		caller, _ := callerSessionFromContext(ctx)
 		ev.SessionID, ev.ContextID = caller.session.ID, caller.session.ContextID
 	}
+	marker := dispatchMarkerFromContext(ctx)
+	if marker == nil {
+		marker = &DispatchMarker{}
+	}
 	defer func() {
 		if recover() != nil {
-			deny(&ev, CategoryInternalError, "internal error")
-			if !ev.BackendAttempted {
-				ev.ExecutionOutcome = audit.ExecutionDenied
-			} else if ev.ExecutionOutcome == "" || ev.ExecutionOutcome == audit.ExecutionDenied {
+			if marker.Dispatched() || ev.BackendAttempted {
+				ev.Time = g.cfg.Now().UTC()
+				ev.BackendAttempted = true
 				ev.ExecutionOutcome = audit.ExecutionUnknown
+				deny(&ev, CategoryInternalError, postDispatchPanicReason)
+				resp = g.record(ev, nil)
+				resp.Decision = audit.ExecutionUnknown
+				resp.ExecutionOutcome = audit.ExecutionUnknown
+				resp.BackendExecuted = true
+				return
 			}
+			deny(&ev, CategoryInternalError, "internal error")
+			ev.ExecutionOutcome = audit.ExecutionDenied
 			resp = g.record(ev, nil)
 		}
 	}()
@@ -430,11 +485,11 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 		// A human decision can take minutes. Evaluate time at dispatch.
 		req.Now = g.cfg.Now()
 	}
-	return g.enforce(ctx, endpoint, &ev, capRef, grantID, req, args, route)
+	return g.enforce(ctx, endpoint, &ev, marker, capRef, grantID, req, args, route)
 }
 
 // enforce runs steps 3-9 of the pipeline for an already-parsed request.
-func (g *Gateway) enforce(ctx context.Context, endpoint string, ev *audit.Event, capRef, grantID string, req policy.Request, upstreamArgs map[string]any, route registry.Route) Response {
+func (g *Gateway) enforce(ctx context.Context, endpoint string, ev *audit.Event, marker *DispatchMarker, capRef, grantID string, req policy.Request, upstreamArgs map[string]any, route registry.Route) Response {
 	ev.ChecksPassed = []string{"typed_arguments"}
 	rateKey := callerRateKey(ctx, endpoint)
 
@@ -585,7 +640,15 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev *audit.Event,
 	checked := false
 	preAuditFailed := false
 	upstreamCtx := backend.WithRequestID(ctx, ev.CallID)
-	callEv, err := route.Client.CallVerifiedEvidence(upstreamCtx, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
+	callFn := func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+		return client.CallVerifiedEvidence(ctx, name, args, verify)
+	}
+	g.callUpstreamMu.RLock()
+	if g.callUpstream != nil {
+		callFn = g.callUpstream
+	}
+	g.callUpstreamMu.RUnlock()
+	callEv, err := callFn(upstreamCtx, route.Client, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
 		contract = g.cfg.Registry.Check(route, current)
 		if !contract.OK() || contract.Actual != req.Contract {
 			return fmt.Errorf("status %s", contract.Status)
@@ -616,9 +679,14 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev *audit.Event,
 			return err
 		}
 		checked = true
+		ev.Contract = preEv.Contract
+		marker.mark(ev.RequestID)
 		return nil
 	})
 	ev.BackendAttempted = callEv.Attempted
+	if !callEv.Attempted {
+		marker.clear()
+	}
 	if contract.Status != "" {
 		ev.Contract = audit.Contract{Status: contract.Status, Expected: contract.Expected, Actual: contract.Actual}
 	}
