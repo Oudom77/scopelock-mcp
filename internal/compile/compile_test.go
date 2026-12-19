@@ -17,6 +17,7 @@ import (
 	"github.com/eclipse-biscuit/biscuit-go/v2/datalog"
 	"github.com/eclipse-biscuit/biscuit-go/v2/parser"
 
+	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/compile"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/profile"
@@ -1408,5 +1409,110 @@ func TestRegistryPrimitiveAttenuation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAbsPathPrefixProfileAttenuationAndCard(t *testing.T) {
+	pub, priv := testKeys(t)
+	p, _ := profiletest.MustVerify(t, profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "fs", Name: "read_text_file"},
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"path": {Bind: "constrained", Primitive: "abs_path_prefix", Required: true},
+		},
+		Card:   profile.CardSpec{Verb: "Read file", Fields: []string{"path"}},
+		Output: profile.OutputSpec{MaxBytes: 65536},
+	}, json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false,"required":["path"]}`))
+
+	budget, err := p.EstimateFacts()
+	if err != nil || budget != profile.FixedAmbientFacts+32 {
+		t.Fatalf("EstimateFacts() = (%d, %v), want (%d, nil)", budget, err, profile.FixedAmbientFacts+32)
+	}
+
+	pm, err := policy.NewProfileMap(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeScope := func(paths ...string) policy.ScopeV2 {
+		return policy.ScopeV2{
+			Version:  2,
+			Audience: testAudience,
+			NotAfter: fixedExp,
+			Grants: []policy.Grant{
+				grantFor(t, p, map[string]policy.Constraint{
+					"path": {Primitive: "abs_path_prefix", Values: paths},
+				}),
+			},
+		}
+	}
+
+	// Root "/" must be refused at normalization.
+	if _, err := makeScope("/").Normalize(pm); err == nil {
+		t.Fatal("expected root '/' grant to be rejected")
+	}
+
+	parent, err := makeScope("/lab").Normalize(pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := makeScope("/lab/evidence").Normalize(pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wider, err := makeScope("/lab/evidence", "/etc").Normalize(pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := makeScope("/lab/evidence2").Normalize(pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !child.SubsetOf(parent) {
+		t.Fatal("narrowing /lab -> /lab/evidence must satisfy SubsetOf")
+	}
+	if parent.SubsetOf(child) {
+		t.Fatal("widening /lab/evidence -> /lab must fail SubsetOf")
+	}
+	if wider.SubsetOf(parent) {
+		t.Fatal("widening /lab -> {/lab/evidence, /etc} must fail SubsetOf")
+	}
+	if sibling.SubsetOf(child) {
+		t.Fatal("sibling /lab/evidence2 must not be subset of /lab/evidence")
+	}
+
+	rootTok := issueToken(t, priv, parent, pm)
+	narrowTok := attenuateToken(t, rootTok, child, pm)
+	wideTok := attenuateToken(t, rootTok, wider, pm)
+
+	// Narrowed token allows /lab/evidence and descendants, denies /lab/evidence2 and /lab/reports.
+	for _, allowed := range []string{`{"path":"/lab/evidence"}`, `{"path":"/lab/evidence/log.txt"}`} {
+		if err := authorizeCall(t, pub, narrowTok, p, allowed); err != nil {
+			t.Fatalf("narrow token should allow %s: %v", allowed, err)
+		}
+	}
+	for _, denied := range []string{`{"path":"/lab"}`, `{"path":"/lab/evidence2"}`, `{"path":"/lab/reports/a.md"}`, `{"path":"/etc/passwd"}`} {
+		if err := authorizeCall(t, pub, narrowTok, p, denied); err == nil {
+			t.Fatalf("narrow token should deny %s", denied)
+		}
+	}
+	// Holder-appended widening block cannot escape parent (/etc/passwd still denied by Biscuit conjunction).
+	if err := authorizeCall(t, pub, wideTok, p, `{"path":"/etc/passwd"}`); err == nil {
+		t.Fatal("widened token must still be denied /etc/passwd")
+	}
+
+	// Card rendering shows the folder in lossless diff mode.
+	card := approval.RenderCard(policy.ScopeV2{}, child, pm)
+	if card.Mode != "diff" || len(card.Add) != 1 || len(card.Add[0].Fields) != 1 {
+		t.Fatalf("expected diff card with 1 field, got %+v", card)
+	}
+	fv := card.Add[0].Fields[0]
+	if fv.Field != "path" || fv.Primitive != "abs_path_prefix" || len(fv.Display) != 1 || fv.Display[0] != "/lab/evidence" {
+		t.Fatalf("unexpected field view: %+v", fv)
+	}
+	if !strings.Contains(card.Add[0].Summary(), "/lab/evidence") {
+		t.Fatalf("card summary %q does not show folder /lab/evidence", card.Add[0].Summary())
 	}
 }

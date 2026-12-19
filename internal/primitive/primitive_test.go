@@ -240,6 +240,26 @@ func genPathArgRaw(rng *rand.Rand) json.RawMessage {
 	return raw
 }
 
+var (
+	absRootPool = []string{"lab", "Lab", "tmp"}
+	absSegPool  = []string{"ev", "evidence", "evidence2", "Evidence", "reports", "sub-1", "a_b", "README.md", "my file.txt"}
+)
+
+func genAbsPathVal(rng *rand.Rand) string {
+	depth := 1 + rng.Intn(5) // 1..5 segments (root "/" is forbidden)
+	segs := make([]string, depth)
+	segs[0] = absRootPool[rng.Intn(len(absRootPool))]
+	for i := 1; i < depth; i++ {
+		segs[i] = absSegPool[rng.Intn(len(absSegPool))]
+	}
+	return "/" + strings.Join(segs, "/")
+}
+
+func genAbsPathArgRaw(rng *rand.Rand) json.RawMessage {
+	raw, _ := json.Marshal(genAbsPathVal(rng))
+	return raw
+}
+
 var refPool = []string{
 	"refs/heads/main",
 	"refs/heads/release/v1",
@@ -323,6 +343,11 @@ func TestPropertiesAllPrimitives(t *testing.T) {
 			genArg: genPathArgRaw,
 		},
 		{
+			prim:   primitive.AbsPathPrefix{},
+			genVal: genAbsPathVal,
+			genArg: genAbsPathArgRaw,
+		},
+		{
 			prim:   primitive.GitRef{},
 			genVal: genGitRefConstraintVal,
 			genArg: genGitRefArgRaw,
@@ -384,6 +409,9 @@ func TestPropertiesAllPrimitives(t *testing.T) {
 							child[0] = child[0] + "/" + segPool[rng.Intn(len(segPool))]
 						}
 					}
+					if sp.prim.Name() == "abs_path_prefix" && rng.Intn(2) == 0 {
+						child[0] = child[0] + "/" + absSegPool[rng.Intn(len(absSegPool))]
+					}
 					if sp.prim.Name() == "cidr" && rng.Intn(2) == 0 {
 						if canonP, err := sp.prim.Canonical(child[0]); err == nil {
 							if pfx, err := netip.ParsePrefix(canonP); err == nil && pfx.Bits() < pfx.Addr().BitLen() {
@@ -425,11 +453,14 @@ func TestPropertiesAllPrimitives(t *testing.T) {
 				var attenuated *biscuit.Biscuit
 				var child []string
 				switch sp.prim.Name() {
-				case "hostname", "enum", "exact":
+				case "hostname", "enum", "exact", "abs_path_prefix":
 					// Include both valid narrowing and arbitrary holder checks.
 					// The latter must never authorize anything outside the parent.
 					child = []string{constraint[rng.Intn(len(constraint))]}
-					if ti%2 == 1 {
+					if sp.prim.Name() == "abs_path_prefix" && ti%4 == 0 {
+						// Narrow to a child path absent from the parent's symbol table.
+						child[0] = child[0] + "/" + absSegPool[rng.Intn(len(absSegPool))]
+					} else if ti%2 == 1 {
 						child = genSlice(rng, sp.genVal, 3)
 					}
 					block := tok.CreateBlock()
@@ -681,6 +712,162 @@ func TestCanonicalArgRejectsNonCanonicalAndAmbiguous(t *testing.T) {
 		upper, _ := p.CanonicalArg(json.RawMessage(`"Docs/a"`))
 		if p.Covers([]string{"docs"}, upper) {
 			t.Fatal("path_prefix must be case-sensitive")
+		}
+	})
+
+	t.Run("abs_path_prefix", func(t *testing.T) {
+		p := primitive.AbsPathPrefix{}
+		seg33 := strings.Repeat("/a", 33)
+		long1025 := "/" + strings.Repeat("a", 1024)
+		badInputs := []string{
+			``, `null`, `123`, `[]`, `{}`,
+			`""`, `"/"`, `"//"`, `"//lab"`, `"//lab/evidence"`,
+			`"/lab/evidence/"`, `"/lab//evidence"`, `"/lab/./evidence"`, `"/lab/../etc"`,
+			`"/."`, `"/.."`, `"."`, `".."`,
+			`"~/x"`, `"/~/x"`, `"/lab/~user"`, `"/lab/file~"`, `"~"`,
+			`"relative/x"`, `"lab/evidence"`,
+			`"\\"`, `"/lab\\evidence"`, `"/lab/a\\b"`,
+			`"%2e"`, `"/lab/%2e"`, `"/lab/%2e%2e"`, `"/lab/100%"`, `"/lab/%2f"`,
+			`"/lab/café"`, `"/lab/α"`, `"/lab/日本語"`,
+			`"/lab/a\u0000b"`, `"/lab/a\nb"`, `"/lab/a\rb"`, `"/lab/a\tb"`, `"/lab/a\u007fb"`,
+			`"/ lab"`, `"/lab "`, `"/lab/ evidence"`, `"/lab/evidence "`, `"/ "`,
+			`"` + seg33 + `"`, `"` + long1025 + `"`,
+		}
+		for _, raw := range badInputs {
+			if _, err := p.CanonicalArg(json.RawMessage(raw)); err == nil {
+				t.Errorf("abs_path_prefix.CanonicalArg(%s) should fail", raw)
+			}
+			var s string
+			if err := json.Unmarshal([]byte(raw), &s); err == nil {
+				if _, err := p.Canonical(s); err == nil {
+					t.Errorf("abs_path_prefix.Canonical(%q) should fail", s)
+				}
+			}
+		}
+
+		// Valid internal space inside a segment.
+		if _, err := p.CanonicalArg(json.RawMessage(`"/lab/my file.txt"`)); err != nil {
+			t.Errorf("internal space should be allowed: %v", err)
+		}
+
+		// Exact 1024-byte boundary accepted; 1025 rejected above.
+		exact1024 := "/" + strings.Repeat("a", 1023)
+		if len(exact1024) != 1024 {
+			t.Fatalf("len=%d", len(exact1024))
+		}
+		if _, err := p.Canonical(exact1024); err != nil {
+			t.Fatalf("1024-byte path should be valid: %v", err)
+		}
+		if _, err := p.CanonicalArg(json.RawMessage(`"` + exact1024 + `"`)); err != nil {
+			t.Fatalf("1024-byte arg should be valid: %v", err)
+		}
+
+		// Exact 32-segment boundary accepted (32 facts == MaxFacts); 33 rejected above.
+		seg32 := strings.Repeat("/a", 32)
+		arg32, err := p.CanonicalArg(json.RawMessage(`"` + seg32 + `"`))
+		if err != nil {
+			t.Fatalf("32 segments should be valid: %v", err)
+		}
+		if got := len(p.Facts("path", arg32)); got != 32 || got != p.MaxFacts() {
+			t.Fatalf("32-segment facts = %d, want 32 (MaxFacts=%d)", got, p.MaxFacts())
+		}
+
+		// Single segment emits 1 fact (never root "/").
+		arg1, err := p.CanonicalArg(json.RawMessage(`"/lab"`))
+		if err != nil {
+			t.Fatalf("/lab should be valid: %v", err)
+		}
+		facts1 := p.Facts("path", arg1)
+		if len(facts1) != 1 {
+			t.Fatalf("/lab facts = %d, want 1", len(facts1))
+		}
+
+		// Segment-aligned boundary safety:
+		// /lab/evidence covers /lab/evidence and /lab/evidence/file.txt, NOT /lab/evidence2.
+		evExact, _ := p.CanonicalArg(json.RawMessage(`"/lab/evidence"`))
+		evChild, _ := p.CanonicalArg(json.RawMessage(`"/lab/evidence/report.txt"`))
+		evSibling, _ := p.CanonicalArg(json.RawMessage(`"/lab/evidence2"`))
+		evSiblingChild, _ := p.CanonicalArg(json.RawMessage(`"/lab/evidence2/report.txt"`))
+		if !p.Covers([]string{"/lab/evidence"}, evExact) {
+			t.Fatal("/lab/evidence must cover /lab/evidence")
+		}
+		if !p.Covers([]string{"/lab/evidence"}, evChild) {
+			t.Fatal("/lab/evidence must cover /lab/evidence/report.txt")
+		}
+		if p.Covers([]string{"/lab/evidence"}, evSibling) {
+			t.Fatal("/lab/evidence must not cover /lab/evidence2")
+		}
+		if p.Covers([]string{"/lab/evidence"}, evSiblingChild) {
+			t.Fatal("/lab/evidence must not cover /lab/evidence2/report.txt")
+		}
+		if p.Covers([]string{"/lab/ev"}, evExact) {
+			t.Fatal("/lab/ev must not cover /lab/evidence")
+		}
+		// Case-sensitive: /Lab/evidence must not be covered by /lab/evidence.
+		upper, _ := p.CanonicalArg(json.RawMessage(`"/Lab/evidence"`))
+		if p.Covers([]string{"/lab/evidence"}, upper) {
+			t.Fatal("abs_path_prefix must be case-sensitive")
+		}
+
+		// Attenuation (SubsetOf): narrowing allowed, widening refused.
+		if !p.SubsetOf([]string{"/lab/evidence"}, []string{"/lab"}) {
+			t.Fatal("narrowing /lab -> /lab/evidence must be allowed")
+		}
+		if !p.SubsetOf([]string{"/lab/evidence/sub", "/lab/reports"}, []string{"/lab"}) {
+			t.Fatal("narrowing /lab -> {/lab/evidence/sub, /lab/reports} must be allowed")
+		}
+		if p.SubsetOf([]string{"/lab"}, []string{"/lab/evidence"}) {
+			t.Fatal("widening /lab/evidence -> /lab must be refused")
+		}
+		if p.SubsetOf([]string{"/lab/evidence2"}, []string{"/lab/evidence"}) {
+			t.Fatal("sibling widening /lab/evidence -> /lab/evidence2 must be refused")
+		}
+		if p.SubsetOf([]string{"/lab/evidence", "/etc"}, []string{"/lab"}) {
+			t.Fatal("partial widening adding /etc must be refused")
+		}
+		if p.SubsetOf([]string{"/"}, []string{"/lab"}) || p.SubsetOf([]string{"/lab"}, []string{"/"}) {
+			t.Fatal("root '/' must never participate in SubsetOf")
+		}
+
+		// Describe is lossless and sorted.
+		desc := p.Describe([]string{"/lab/reports", "/lab/evidence", "/lab/evidence"})
+		if len(desc) != 2 || desc[0] != "/lab/evidence" || desc[1] != "/lab/reports" {
+			t.Fatalf("unexpected Describe: %v", desc)
+		}
+
+		// Real Biscuit attenuation where narrowed child path is absent from parent's symbol table.
+		pub, priv := testKeypair(t)
+		parentTok := buildCheckToken(t, priv, p, "path", []string{"/lab"})
+		childBlock := parentTok.CreateBlock()
+		if err := childBlock.AddBlock(checkBlock(t, p, "path", []string{"/lab/evidence/sub"})); err != nil {
+			t.Fatalf("AddBlock child: %v", err)
+		}
+		narrowTok, err := parentTok.Append(cryptorand.Reader, childBlock.Build())
+		if err != nil {
+			t.Fatalf("Append child: %v", err)
+		}
+		subFile, err := p.CanonicalArg(json.RawMessage(`"/lab/evidence/sub/file.txt"`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !evalCheckToken(t, pub, narrowTok, p.Facts("path", subFile)) {
+			t.Fatal("narrowed Biscuit token must allow /lab/evidence/sub/file.txt")
+		}
+		if evalCheckToken(t, pub, narrowTok, p.Facts("path", evExact)) {
+			t.Fatal("narrowed Biscuit token must deny /lab/evidence outside child")
+		}
+		// Widening block appended by holder cannot escape parent /lab.
+		wideBlock := parentTok.CreateBlock()
+		if err := wideBlock.AddBlock(checkBlock(t, p, "path", []string{"/etc"})); err != nil {
+			t.Fatalf("AddBlock wide: %v", err)
+		}
+		wideTok, err := parentTok.Append(cryptorand.Reader, wideBlock.Build())
+		if err != nil {
+			t.Fatalf("Append wide: %v", err)
+		}
+		etcArg, _ := p.CanonicalArg(json.RawMessage(`"/etc/passwd"`))
+		if evalCheckToken(t, pub, wideTok, p.Facts("path", etcArg)) {
+			t.Fatal("widened Biscuit token must still deny /etc/passwd")
 		}
 	})
 
