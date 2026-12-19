@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -401,5 +402,176 @@ func exerciseAdapter(t *testing.T, rt *registry.Runtime, key ed25519.PrivateKey,
 	must(t, err)
 	if bytes.Count(log, []byte("\n")) != 6 {
 		t.Fatal("unexpected dispatch count", string(log))
+	}
+}
+
+func TestPassthroughAndForbiddenEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	pub, key, err := auth.GenerateIssuerKey()
+	must(t, err)
+	_, _, err = auth.WriteKeyPair(filepath.Join(dir, "secrets"), pub, key)
+	must(t, err)
+	const upstreamSecret = "0123456789abcdef0123456789abcdef0123456789abcdef"
+	must(t, os.WriteFile(filepath.Join(dir, "secrets", "repo.secret"), []byte(upstreamSecret+"\n"), 0600))
+
+	tool := &mcp.Tool{
+		Name:        "inspect_log",
+		Description: "Inspect repository log entries",
+		InputSchema: json.RawMessage(`{
+			"$schema":"https://json-schema.org/draft/2020-12/schema",
+			"type":"object",
+			"properties":{
+				"path":{"type":"string","title":"Path"},
+				"max_count":{"type":"integer","minimum":1,"maximum":100,"default":10,"title":"Max Count"},
+				"start_timestamp":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null,"title":"Start Timestamp"}
+			},
+			"required":["path"]
+		}`),
+	}
+
+	var calls atomic.Int64
+	var mu sync.Mutex
+	var seenArgs []string
+	srv := mcp.NewServer(&mcp.Implementation{Name: "repo-mock", Version: "1"}, nil)
+	srv.AddTool(tool, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		calls.Add(1)
+		mu.Lock()
+		seenArgs = append(seenArgs, string(req.Params.Arguments))
+		mu.Unlock()
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+upstreamSecret {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		mcpHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+
+	var out bytes.Buffer
+	run := func(args ...string) error {
+		out.Reset()
+		return registry.Command(dir, &out, args)
+	}
+	must(t, run("upstream", "add", "repo", "--url", ts.URL, "--credential", "repo.secret"))
+	must(t, run("tools", "discover", "repo"))
+	must(t, run("tools", "review", "repo/inspect_log"))
+
+	profPath := filepath.Join(dir, "configs", "tools", "repo", "inspect_log.json")
+	raw, err := os.ReadFile(profPath)
+	must(t, err)
+	var p profile.Profile
+	must(t, json.Unmarshal(raw, &p))
+	// Confirm scaffold did not silently choose passthrough or forbidden.
+	if p.Arguments["max_count"].Bind != "UNREVIEWED" || p.Arguments["start_timestamp"].Bind != "UNREVIEWED" {
+		t.Fatalf("unexpected scaffold bindings: %+v", p.Arguments)
+	}
+
+	// Reviewer writes one constrained, one bounded passthrough, and one forbidden binding.
+	p.Arguments["path"] = profile.ArgSpec{Bind: "constrained", Primitive: "path_prefix", Required: true}
+	p.Arguments["max_count"] = profile.ArgSpec{Bind: "passthrough", Type: "int", Min: int64Ptr(1), Max: int64Ptr(50)}
+	p.Arguments["start_timestamp"] = profile.ArgSpec{Bind: "forbidden"}
+	p.Card.Verb = "Inspect log"
+	p.Card.Fields = []string{"path"}
+	must(t, os.WriteFile(profPath, encoded(t, p), 0600))
+
+	must(t, run("tools", "bind", "repo/inspect_log"))
+	bindOut := out.String()
+	for _, want := range []string{
+		"max_count: not restricted by ScopeLock (bounded: int 1..50)",
+		"start_timestamp: never sent",
+	} {
+		if !strings.Contains(bindOut, want) {
+			t.Fatalf("tools bind output missing %q:\n%s", want, bindOut)
+		}
+	}
+	must(t, run("tools", "enable", "repo/inspect_log"))
+
+	// Start gateway runtime from the signed registry.
+	m, err := registry.Load(dir, pub)
+	must(t, err)
+	rt, err := m.Runtime(dir)
+	must(t, err)
+	cs := worker(t, rt, pub)
+
+	// Issue a single capability grant through approval.Service and check approval card wording.
+	svc, err := approval.NewService(approval.ServiceConfig{IssuerKey: key, Audience: "test", Profiles: rt.Profiles()})
+	must(t, err)
+	req, err := policy.Extract(rt.Profiles(), policy.ToolKey{Upstream: "repo", Tool: "inspect_log"}, []byte(`{"path":"docs/log.txt","max_count":10}`), time.Now())
+	must(t, err)
+	prop, err := svc.Submit(approval.ProposalInput{TaskSummary: "inspect logs", Grants: []policy.Grant{req.Grant()}})
+	must(t, err)
+	if prop.Diff.Mode != "diff" || len(prop.Diff.Add) != 1 {
+		t.Fatalf("unexpected approval card: %+v", prop.Diff)
+	}
+	for _, want := range []string{
+		"max_count: not restricted by ScopeLock (bounded: int 1..50)",
+		"start_timestamp: never sent",
+	} {
+		if !strings.Contains(prop.Diff.Add[0].Verb, want) {
+			t.Fatalf("approval card missing %q: %+v", want, prop.Diff.Add[0])
+		}
+	}
+	_, err = svc.Decide(prop.ID, approval.DecisionInput{Approve: true, Digest: prop.Digest})
+	must(t, err)
+	issued, _, err := svc.Consume(prop.ID)
+	must(t, err)
+
+	// Denied calls FIRST to prove strictly 0 upstream calls on every violation.
+	for _, tc := range []struct {
+		name string
+		args string
+	}{
+		{"below_min", `{"path":"docs/log.txt","max_count":0}`},
+		{"above_max", `{"path":"docs/log.txt","max_count":51}`},
+		{"non_integer", `{"path":"docs/log.txt","max_count":10.5}`},
+		{"forbidden_string", `{"path":"docs/log.txt","start_timestamp":"2026-01-01"}`},
+		{"forbidden_null", `{"path":"docs/log.txt","start_timestamp":null}`},
+		{"outside_constrained_path", `{"path":"secrets/other.txt","max_count":10}`},
+	} {
+		if invoke(t.Context(), cs, "repo__inspect_log", issued.Token, tc.args) {
+			t.Fatalf("%s: expected denial", tc.name)
+		}
+		if got := calls.Load(); got != 0 {
+			t.Fatalf("%s: expected 0 upstream calls, got %d", tc.name, got)
+		}
+	}
+
+	// Calls within bounds pass (including varying passthrough values and omitting optional passthrough)
+	// using the same signed capability.
+	for i, args := range []string{
+		`{"path":"docs/log.txt","max_count":10}`,
+		`{"path":"docs/log.txt","max_count":50}`,
+		`{"path":"docs/log.txt"}`,
+	} {
+		if !invoke(t.Context(), cs, "repo__inspect_log", issued.Token, args) {
+			t.Fatalf("call %d (%s) unexpectedly denied", i, args)
+		}
+		if got := calls.Load(); got != int64(i+1) {
+			t.Fatalf("call %d: expected %d upstream calls, got %d", i, i+1, got)
+		}
+	}
+
+	// Verify absent optional passthrough stayed absent on wire (gateway never fills defaults).
+	mu.Lock()
+	thirdArgs := seenArgs[2]
+	mu.Unlock()
+	if strings.Contains(thirdArgs, "max_count") || strings.Contains(thirdArgs, "start_timestamp") {
+		t.Fatalf("unexpected forwarded args on omitted optional passthrough: %s", thirdArgs)
+	}
+
+	// Tampering with a bound in the signed manifest on disk must make gateway startup fail.
+	manifestPath := filepath.Join(dir, "state", "registry.json")
+	signedBytes, err := os.ReadFile(manifestPath)
+	must(t, err)
+	tampered := bytes.ReplaceAll(signedBytes, []byte(`"max":50`), []byte(`"max":99`))
+	if bytes.Equal(tampered, signedBytes) {
+		t.Fatal("failed to tamper signed manifest")
+	}
+	must(t, os.WriteFile(manifestPath, tampered, 0600))
+	if _, err := registry.Load(dir, pub); err == nil {
+		t.Fatal("gateway loaded manifest with tampered passthrough bound")
 	}
 }

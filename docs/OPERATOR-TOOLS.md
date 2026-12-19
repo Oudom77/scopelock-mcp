@@ -88,6 +88,19 @@ Integer bounds above `2^53-1` (`9007199254740991`) or below `-(2^53-1)` (`-90071
 
 **Known limitation and disadvantage.** ScopeLock cannot interpret shell syntax, flag combinations or the downstream effects of a command. The scaffolder suggests `exact` for free-form strings, including flags and commands. A free-form command or shell argument requires an explicit `exact` binding. A separate mode with a fixed set of choices still uses `enum`. Name and description heuristics cannot identify every such argument. Review the actual semantics yourself. Even one approved literal can have dangerous effects. Leave the tool quarantined if you cannot safely approve an entire value. The fixture's `run_command` only echoes JSON and never runs the supplied text.
 
+### Reviewed `forbidden` and bounded `passthrough` bindings
+
+`scopelock-admin tools review` always scaffolds `UNREVIEWED` bindings with constrained/exact suggestions and never defaults to `forbidden` or `passthrough`. Operators may explicitly write either binding in a reviewed profile when needed (and omit those fields from `card.fields`, which lists only constrained fields):
+
+* **`bind: "forbidden"`** excludes an optional property of any schema shape (including unsupported keywords such as `anyOf` or nested objects/arrays). The gateway rejects any call that includes a forbidden property before dispatch (0 upstream calls). Binding a schema-required property as `forbidden` is refused at review time. Review output and approval cards list forbidden arguments as `never sent`.
+* **`bind: "passthrough"`** forwards an argument without Biscuit scope constraints — **pass-through values are not restricted by ScopeLock** beyond static type and bounds checks. Every pass-through binding requires explicit bounds matching its schema type:
+  * `type: "int"` (schema `"integer"`): explicit `min` and `max` (`min <= max`) within the schema's own bounds (`minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`) and `[-(2^53-1), 2^53-1]`.
+  * `type: "string"` (schema `"string"`): explicit `max_len` in `1..65536` (and `<= maxLength` when declared). String properties with a schema `enum` still require a reviewed subset `enum` allowlist.
+  * `type: "bool"` (schema `"boolean"`): allowed with no extra bounds.
+  * Arrays, objects, and command/shell/script fields stay refused as `passthrough` (command fields require `constrained` with `exact`).
+
+Review output (`tools bind`) and approval cards explicitly mark pass-through arguments as `not restricted by ScopeLock (bounded: …)` and forbidden arguments as `never sent`. Both bindings and their bounds are covered by the profile digest and the signed registry manifest: tampering with any bound in `state/registry.json` causes gateway startup to fail closed, and changing a bound in a new review invalidates previously issued capabilities.
+
 ## Grant access
 
 The launcher starts the bundled mock only for the local `lab` endpoint configured with `backend.secret`. Run external HTTP servers separately. The gateway starts stdio programs itself.

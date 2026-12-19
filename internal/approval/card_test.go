@@ -1,11 +1,13 @@
 package approval
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/primitive"
 	"scopelock-mcp/internal/profile"
 	"scopelock-mcp/internal/profile/profiletest"
 )
@@ -407,5 +410,85 @@ func TestWideningEditRequiresFullReapproval(t *testing.T) {
 				t.Fatalf("signed authority differs from displayed scope: %v", err)
 			}
 		})
+	}
+}
+
+func TestBrowserUIAndCardSupportAbsPathPrefix(t *testing.T) {
+	// Render the browser approval dashboard template and verify its JS `known`
+	// primitive set includes every registered primitive (including abs_path_prefix),
+	// so the Approve button is not disabled for grants using them.
+	var html bytes.Buffer
+	if err := dashboardTmpl.Execute(&html, struct{ CSRF, Ceiling string }{"csrf-token", "ceiling"}); err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`const known = new Set\(\[([^\]]+)\]\)`)
+	m := re.FindStringSubmatch(html.String())
+	if len(m) != 2 {
+		t.Fatal("missing known primitive set in browser approval UI")
+	}
+	knownJS := m[1]
+	for _, name := range primitive.Names() {
+		if !strings.Contains(knownJS, "'"+name+"'") {
+			t.Errorf("browser approval UI known primitive set missing %q: %s", name, knownJS)
+		}
+	}
+
+	// RenderCard describes abs_path_prefix in diff mode like path_prefix, and
+	// Service can submit, approve, and issue a grant for it.
+	p, _ := profiletest.MustVerify(t, profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "fs", Name: "inspect"},
+		Effect:         "read",
+		Arguments: map[string]profile.ArgSpec{
+			"path": {Bind: "constrained", Primitive: "abs_path_prefix", Required: true},
+		},
+		Output: profile.OutputSpec{MaxBytes: 65536},
+		Card:   profile.CardSpec{Verb: "Inspect folder", Fields: []string{"path"}},
+	}, json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false,"required":["path"]}`))
+	profiles, err := policy.NewProfileMap(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := p.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceConfig{IssuerKey: key, Audience: "test", Profiles: profiles})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prop, err := svc.Submit(ProposalInput{
+		TaskSummary: "Inspect evidence directory",
+		Grants: []policy.Grant{{
+			Tool:     policy.ToolKey{Upstream: "fs", Tool: "inspect"},
+			Contract: p.Contract,
+			Profile:  d,
+			Constraints: map[string]policy.Constraint{
+				"path": {Primitive: "abs_path_prefix", Values: []string{"/lab/evidence"}},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prop.Diff.Mode != "diff" || len(prop.Diff.Add) != 1 || len(prop.Diff.Add[0].Fields) != 1 {
+		t.Fatalf("expected diff card with 1 field, got: %+v", prop.Diff)
+	}
+	fv := prop.Diff.Add[0].Fields[0]
+	if fv.Field != "path" || fv.Primitive != "abs_path_prefix" || !slices.Equal(fv.Display, []string{"/lab/evidence"}) {
+		t.Fatalf("unexpected abs_path_prefix field view: %+v", fv)
+	}
+	if !strings.Contains(prop.Diff.Add[0].Summary(), "path /lab/evidence") {
+		t.Fatalf("unexpected summary: %s", prop.Diff.Add[0].Summary())
+	}
+	if _, err := svc.Decide(prop.ID, DecisionInput{Approve: true, Digest: prop.Digest}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Consume(prop.ID); err != nil {
+		t.Fatal(err)
 	}
 }

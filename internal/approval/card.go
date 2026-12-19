@@ -8,6 +8,7 @@ import (
 
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/primitive"
+	"scopelock-mcp/internal/profile"
 )
 
 type FieldView struct {
@@ -47,7 +48,7 @@ func Describe(g policy.Grant, profiles *policy.ProfileMap) (GrantView, bool) {
 	if err != nil {
 		return GrantView{}, false
 	}
-	v := GrantView{Op: op, Verb: p.Card.Verb, Fields: []FieldView{}}
+	v := GrantView{Op: op, Verb: describeVerb(p), Fields: []FieldView{}}
 	for _, name := range p.Card.Fields {
 		c, ok := g.Constraints[name]
 		if !ok {
@@ -70,6 +71,58 @@ func Describe(g policy.Grant, profiles *policy.ProfileMap) (GrantView, bool) {
 		v.Fields = append(v.Fields, FieldView{name, c.Primitive, values})
 	}
 	return v, len(v.Fields) == len(g.Constraints)
+}
+
+func describeVerb(p *profile.Profile) string {
+	var passthrough, forbidden []string
+	for name, spec := range p.Arguments {
+		switch spec.Bind {
+		case "passthrough":
+			passthrough = append(passthrough, name)
+		case "forbidden":
+			forbidden = append(forbidden, name)
+		}
+	}
+	if len(passthrough) == 0 && len(forbidden) == 0 {
+		return p.Card.Verb
+	}
+	slices.Sort(passthrough)
+	slices.Sort(forbidden)
+	notes := make([]string, 0, len(passthrough)+len(forbidden))
+	for _, name := range passthrough {
+		notes = append(notes, name+": not restricted by ScopeLock (bounded: "+passthroughBounds(p.Arguments[name])+")")
+	}
+	for _, name := range forbidden {
+		notes = append(notes, name+": never sent")
+	}
+	return p.Card.Verb + " [" + strings.Join(notes, "; ") + "]"
+}
+
+func passthroughBounds(spec profile.ArgSpec) string {
+	switch spec.Type {
+	case "int":
+		if spec.Min != nil && spec.Max != nil {
+			return "int " + strconv.FormatInt(*spec.Min, 10) + ".." + strconv.FormatInt(*spec.Max, 10)
+		}
+		return "int"
+	case "string":
+		parts := []string{"string"}
+		if spec.MaxLen != nil {
+			parts = append(parts, "max_len="+strconv.Itoa(*spec.MaxLen))
+		}
+		if len(spec.Enum) > 0 {
+			quoted := make([]string, len(spec.Enum))
+			for i, v := range spec.Enum {
+				quoted[i] = strconv.Quote(v)
+			}
+			parts = append(parts, "enum=["+strings.Join(quoted, ", ")+"]")
+		}
+		return strings.Join(parts, " ")
+	case "bool":
+		return "bool"
+	default:
+		return spec.Type
+	}
 }
 
 func (v GrantView) Summary() string {
