@@ -842,8 +842,8 @@ func TestHostFlags(t *testing.T) {
 		name, dir         string
 		gateway, approval []string
 	}{
-		{"up", "", []string{"--implicit-worker-grant"}, nil},
-		{"opencode", home, []string{"--host-adapter"}, []string{"--host-ui-secret", filepath.Join(home, "host-ui.secret")}},
+		{"up", "", []string{"--require-broker-session=false", "--implicit-worker-grant"}, nil},
+		{"opencode", home, []string{"--host-adapter", "--require-broker-session"}, []string{"--host-ui-secret", filepath.Join(home, "host-ui.secret")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gateway, approval := hostFlags(tc.dir)

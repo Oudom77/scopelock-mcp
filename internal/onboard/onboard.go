@@ -45,6 +45,7 @@ type Options struct {
 	URL              string
 	Stdio            string
 	Credential       string
+	AllowAnonymous   bool
 	AllowRoots       []string
 	Tools            []string
 	PolicyPath       string
@@ -183,13 +184,14 @@ func run(ctx context.Context, opts Options) error {
 			upstreamExists = true
 			src = existing
 			// If flags were also supplied, ensure they match the registered source.
-			if opts.URL != "" || opts.Stdio != "" || opts.Credential != "" {
+			if opts.URL != "" || opts.Stdio != "" || opts.Credential != "" || opts.AllowAnonymous {
 				want := registry.Source{
-					URL:        opts.URL,
-					Command:    strings.Fields(opts.Stdio),
-					Credential: opts.Credential,
+					URL:            opts.URL,
+					Command:        strings.Fields(opts.Stdio),
+					Credential:     opts.Credential,
+					AllowAnonymous: opts.AllowAnonymous,
 				}
-				if want.URL != existing.URL || !slices.Equal(want.Command, existing.Command) || want.Credential != existing.Credential {
+				if want.URL != existing.URL || !slices.Equal(want.Command, existing.Command) || want.Credential != existing.Credential || want.AllowAnonymous != existing.AllowAnonymous {
 					return fmt.Errorf("onboard: upstream %q is already registered with a different transport or credential", upstream)
 				}
 			}
@@ -200,6 +202,7 @@ func run(ctx context.Context, opts Options) error {
 		urlVal := strings.TrimSpace(opts.URL)
 		stdioVal := strings.TrimSpace(opts.Stdio)
 		credVal := strings.TrimSpace(opts.Credential)
+		allowAnon := opts.AllowAnonymous
 		if urlVal != "" && stdioVal != "" {
 			return errors.New("onboard: specify either --stdio or --url, not both")
 		}
@@ -226,20 +229,37 @@ func run(ctx context.Context, opts Options) error {
 				return fmt.Errorf("onboard: unsupported transport %q (want stdio or url)", transport)
 			}
 			if credVal == "" {
-				credVal, err = promptLine(reader, opts.Out, "Credential .secret basename under secrets/ (leave empty for anonymous): ")
+				if urlVal != "" {
+					credVal, err = promptLine(reader, opts.Out, "Credential .secret basename under secrets/ (leave empty only if anonymous): ")
+				} else {
+					credVal, err = promptLine(reader, opts.Out, "Credential .secret basename under secrets/ (leave empty for none): ")
+				}
 				if err != nil {
 					return err
 				}
 			}
+			if urlVal != "" && credVal == "" && !allowAnon {
+				ans, err := promptLine(reader, opts.Out, "No credential provided for HTTP upstream. Allow anonymous access? (type \"yes\" to confirm): ")
+				if err != nil {
+					return err
+				}
+				if strings.EqualFold(strings.TrimSpace(ans), "yes") {
+					allowAnon = true
+				} else {
+					return errors.New("onboard: HTTP upstream requires --credential or explicit --allow-anonymous")
+				}
+			}
 		}
 		src = registry.Source{
-			URL:        urlVal,
-			Command:    strings.Fields(stdioVal),
-			Credential: credVal,
+			URL:            urlVal,
+			Command:        strings.Fields(stdioVal),
+			Credential:     credVal,
+			AllowAnonymous: allowAnon,
 		}
 		opts.URL = urlVal
 		opts.Stdio = stdioVal
 		opts.Credential = credVal
+		opts.AllowAnonymous = allowAnon
 	}
 
 	// Step 2: Connect and discover tools.
@@ -277,6 +297,9 @@ func run(ctx context.Context, opts Options) error {
 			if src.Credential != "" {
 				addArgs = append(addArgs, "--credential", src.Credential)
 			}
+			if src.AllowAnonymous {
+				addArgs = append(addArgs, "--allow-anonymous")
+			}
 			if err := runRegistryCommand(opts.Root, io.Discard, addArgs); err != nil {
 				return err
 			}
@@ -303,6 +326,9 @@ func run(ctx context.Context, opts Options) error {
 	slices.Sort(toolNames)
 
 	if len(toolNames) == 0 {
+		if src.AllowAnonymous {
+			fmt.Fprintf(opts.Out, "*** WARNING: ANONYMOUS UPSTREAM (no credential) — %s has allow_anonymous=true in the signed manifest ***\n", safe(upstream))
+		}
 		fmt.Fprintf(opts.Out, "Upstream %q advertised no tools.\n", safe(upstream))
 		return nil
 	}
@@ -334,6 +360,9 @@ func run(ctx context.Context, opts Options) error {
 	}
 	fmt.Fprintf(opts.Out, "Upstream: %s (%s) — %d tool(s) discovered (%s)\n",
 		safe(upstream), transportLabel, len(toolNames), modeNote)
+	if src.AllowAnonymous {
+		fmt.Fprintf(opts.Out, "*** WARNING: ANONYMOUS UPSTREAM (no credential) — %s has allow_anonymous=true in the signed manifest ***\n", safe(upstream))
+	}
 	renderStatusTable(opts.Out, "Discovered tools:", initialRows)
 
 	// Phase 1: Review, validate, and stage all selected tools BEFORE touching

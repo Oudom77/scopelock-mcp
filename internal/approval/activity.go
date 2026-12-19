@@ -57,6 +57,7 @@ func loadActivity(auditPath, execLogPath string, limit int, pm *policy.ProfileMa
 	}
 
 	var events []audit.Event
+	preDispatchIdx := map[string]int{}
 	if auditPath != "" {
 		if f, err := os.Open(auditPath); err == nil {
 			defer f.Close()
@@ -67,6 +68,16 @@ func loadActivity(auditPath, execLogPath string, limit int, pm *policy.ProfileMa
 				// Read-only UI polling must not displace execution evidence.
 				if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.RequestID != "" &&
 					!(ev.Principal == "host-ui" && (ev.Tool == "activity" || ev.Tool == "proposals")) {
+					if ev.Category == "AUTH_DISPATCHING" {
+						preDispatchIdx[ev.RequestID] = len(events)
+						events = append(events, ev)
+						continue
+					}
+					if idx, ok := preDispatchIdx[ev.RequestID]; ok {
+						events[idx] = ev
+						delete(preDispatchIdx, ev.RequestID)
+						continue
+					}
 					events = append(events, ev)
 				}
 			}
@@ -167,6 +178,13 @@ func summarizeEvent(ev audit.Event, pm *policy.ProfileMap) string {
 			return "withdraw_proposal " + pid
 		}
 		return "withdraw_proposal"
+	case "operator_decide":
+		pid, _ := ev.Params["proposal_id"].(string)
+		status, _ := ev.Params["status"].(string)
+		if pid != "" && status != "" {
+			return fmt.Sprintf("operator_decide %s (%s)", pid, status)
+		}
+		return "operator_decide"
 	default:
 		return ev.Tool
 	}
@@ -182,6 +200,9 @@ func simplifyReason(ev audit.Event) string {
 		}
 		if ev.Category == audit.AuthAllowed {
 			return "Signature, scope, revocation & SHA-256 pin verified"
+		}
+		if ev.Category == "AUTH_DISPATCHING" {
+			return "Authorized pre-dispatch (completion record missing)"
 		}
 		if ev.Category == audit.TaskCapabilityIssued {
 			return "Active approved mission capability returned"

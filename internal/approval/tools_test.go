@@ -60,7 +60,7 @@ func TestOperatorToolsAuthRequired(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := registry.New()
-	if err := m.AddSource("demo", registry.Source{URL: "https://mcp.example.invalid/mcp"}); err != nil {
+	if err := m.AddSource("demo", registry.Source{URL: "https://mcp.example.invalid/mcp", AllowAnonymous: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Discover("demo", &mcp.Tool{
@@ -141,16 +141,25 @@ func TestOperatorToolsAuthRequired(t *testing.T) {
 		}
 	}
 
-	// Operator bearer succeeds.
+	// Operator bearer succeeds and surfaces allow_anonymous=true for the anonymous HTTP upstream.
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/operator/tools", nil)
 	req.Header.Set("Authorization", "Bearer "+opSec)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
 		t.Fatalf("operator bearer GET /operator/tools returned %d, want 200", resp.StatusCode)
+	}
+	var toolsResp OperatorToolsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&toolsResp); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(toolsResp.Tools) != 1 || !toolsResp.Tools[0].AllowAnonymous {
+		t.Fatalf("expected allow_anonymous=true on anonymous HTTP upstream tool, got %+v", toolsResp.Tools)
 	}
 
 	// Host UI bearer succeeds and records an audit event without leaking secret.
@@ -444,7 +453,7 @@ func TestOperatorToolsRegistryJSONAndAllowedValues(t *testing.T) {
 	if !ok {
 		t.Fatal("missing repo/inspect_log")
 	}
-	if en.PublicName != "repo__inspect_log" || en.Status != "enabled" || en.Effect != "read" || en.EffectSummary != "READ (read-only)" {
+	if en.PublicName != "repo__inspect_log" || en.Status != "enabled" || en.Effect != "read" || en.EffectSummary != "READ (read-only)" || en.AllowAnonymous {
 		t.Fatalf("unexpected enabled tool header: %+v", en)
 	}
 	if en.ContractHash != inspectFP || en.ProfileDigest != inspectDigest {
@@ -540,7 +549,7 @@ func TestOperatorToolsEscapingScriptESCAndBidi(t *testing.T) {
 	evilProp := `<script>x</script>` + "\x1b[31m\u202eprop\u2066name\u2069"
 
 	m := registry.New()
-	if err := m.AddSource("evil", registry.Source{URL: "https://evil.example.invalid/mcp"}); err != nil {
+	if err := m.AddSource("evil", registry.Source{URL: "https://evil.example.invalid/mcp", Credential: "evil.secret"}); err != nil {
 		t.Fatal(err)
 	}
 	tool := &mcp.Tool{
@@ -740,7 +749,7 @@ func TestOperatorToolsEscapingScriptESCAndBidi(t *testing.T) {
 		}
 	}
 	html := htmlBuf.String()
-	for _, want := range []string{`id="tabBtnTools"`, `id="tabTools"`, `id="toolDetailCard"`, `scopelock-admin add`, `Not restricted by ScopeLock`} {
+	for _, want := range []string{`id="tabBtnTools"`, `id="tabTools"`, `id="toolDetailCard"`, `scopelock-admin add`, `Not restricted by ScopeLock`, `allow_anonymous`, `ANONYMOUS HTTP`} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("dashboard HTML missing %q", want)
 		}

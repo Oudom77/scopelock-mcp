@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { resolveHomeRealpath } from "./config.ts"
 import type { ScopeLockPluginConfig } from "./types.ts"
 
@@ -5,7 +7,12 @@ const SECRET_FILENAMES = [
   "adapter.secret",
   "host-ui.secret",
   "approval.secret",
+  "gateway-approval.secret",
   "gateway.secret",
+  "backend.secret",
+  "orch.secret",
+  "worker.secret",
+  "github.secret",
   "issuer.key",
   "scopelock.secret",
 ]
@@ -38,7 +45,7 @@ const BUILTIN_TOOLS = new Set([
   "fetch",
 ])
 
-// Glob/wildcard patterns that could reach ScopeLock secrets under ~/.config
+// Glob/wildcard patterns that could reach ScopeLock secrets under ~/.config or workspace secrets/
 const SECRET_GLOB_PATTERNS = [
   /\.config\/[^\s"'`]*sco[^\s"'`]*[\*\?\[]/i,
   /\.config\/s[\*\?\[]/i,
@@ -48,11 +55,83 @@ const SECRET_GLOB_PATTERNS = [
   /\.config\/[^\s"'`]*\*\.sec/i,
   /scopelock\/[^\s"'`]*[\*\?\[]/i,
   /(?:^|[\s/"'`])\*\.secret(?:\b|$|[\s"'`])/i,
+  /(?:^|[\s"'`=:/])secrets\/(?:[^\s"'`]*\.(?:secret|key)|registry-admin(?:\/|$|\b)|[\*\?\[])/i,
+  /(?:^|[\s"'`=:/])secrets\/(?:adapter|host-ui|approval|gateway-approval|gateway|backend|orch|worker|github|scopelock)\b/i,
   /\*adapter\*secret/i,
   /\*host-ui\*secret/i,
   /\*approval\*secret/i,
+  /\*gateway-approval\*secret/i,
+  /\*backend\*secret/i,
+  /\*orch\*secret/i,
+  /\*worker\*secret/i,
+  /\*github\*secret/i,
   /\*issuer\*key/i,
+  /\*registry-admin\*key/i,
 ]
+
+const PORT_ENV_KEYS = [
+  "SCOPELOCK_BACKEND_PORT",
+  "SCOPELOCK_MOCK_CONTROL_PORT",
+  "SCOPELOCK_GATEWAY_PORT",
+  "SCOPELOCK_APPROVAL_PORT",
+] as const
+
+function parsePortNumber(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw >= 1 && raw <= 65535 ? raw : null
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().replace(/^["']|["']$/g, "")
+    if (!/^\d{1,5}$/.test(trimmed)) return null
+    const n = Number.parseInt(trimmed, 10)
+    return n >= 1 && n <= 65535 ? n : null
+  }
+  return null
+}
+
+function readConfiguredServicePorts(cfg: ScopeLockPluginConfig): number[] {
+  const out = new Set<number>([
+    cfg.adapterPort,
+    cfg.approvalPort,
+    8090,
+    8095,
+    18090,
+    18095,
+    9000,
+    9001,
+  ])
+  const extra = cfg as ScopeLockPluginConfig & {
+    backendPort?: number
+    controlPort?: number
+    workspaceRoot?: string
+  }
+  for (const cand of [extra.backendPort, extra.controlPort]) {
+    const p = parsePortNumber(cand)
+    if (p !== null) out.add(p)
+  }
+  for (const key of PORT_ENV_KEYS) {
+    const p = parsePortNumber(process.env[key])
+    if (p !== null) out.add(p)
+  }
+  const envDir = typeof extra.workspaceRoot === "string" && extra.workspaceRoot.trim()
+    ? extra.workspaceRoot.trim()
+    : process.cwd()
+  try {
+    const raw = readFileSync(join(envDir, ".env"), "utf-8")
+    for (const line of raw.split(/\r?\n/)) {
+      const noComment = line.split("#", 1)[0]
+      const eq = noComment.indexOf("=")
+      if (eq <= 0) continue
+      const key = noComment.slice(0, eq).trim()
+      if (!(PORT_ENV_KEYS as readonly string[]).includes(key)) continue
+      const p = parsePortNumber(noComment.slice(eq + 1))
+      if (p !== null) out.add(p)
+    }
+  } catch {
+    // Missing or unreadable .env is ignored; defaults and process.env still apply.
+  }
+  return Array.from(out)
+}
 
 function collectStrings(value: unknown, out: string[], depth = 0): void {
   if (depth > 8 || value === null || value === undefined) return
@@ -158,8 +237,8 @@ export function checkBuiltinToolGuard(
     }
   }
 
-  // 4. Check ScopeLock service ports (configured + standard 8090/8095/18090/18095)
-  const ports = Array.from(new Set([cfg.adapterPort, cfg.approvalPort, 8090, 8095, 18090, 18095]))
+  // 4. Check ScopeLock service ports (configured gateway/approval/backend/control + defaults)
+  const ports = readConfiguredServicePorts(cfg)
   const hasNetTool =
     /\/dev\/(?:tcp|udp)\b|\b(?:socket|nc|ncat|netcat|socat|telnet|curl|wget|python3?|perl|ruby|node|bun|urllib|http\.client|requests)\b/i.test(
       joined,

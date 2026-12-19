@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"scopelock-mcp/configs/tools"
+	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/revocation"
@@ -758,5 +760,107 @@ func TestWithdrawPendingAndApprovedProposals(t *testing.T) {
 	}
 	if _, _, err := svc.Consume(sub2.Proposal.ID); !errors.Is(err, ErrCancelled) {
 		t.Fatalf("Consume after Withdraw = %v, want ErrCancelled", err)
+	}
+}
+
+func TestOperatorDecideEmitsAuditEvent(t *testing.T) {
+	_, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := revocation.New(filepath.Join(t.TempDir(), "revoked.json"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceConfig{
+		IssuerKey:  priv,
+		Audience:   "scopelock-lab-gateway",
+		Ceiling:    testCeiling(),
+		Revocation: rev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditPath := filepath.Join(t.TempDir(), "audit.log")
+	gwSec := strings.Repeat("1", 64)
+	opSec := strings.Repeat("2", 64)
+	srv, err := NewHTTPServer(ServerConfig{
+		Service:        svc,
+		GatewaySecret:  gwSec,
+		OperatorSecret: opSec,
+		AuditLogPath:   auditPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	client, err := NewClient(ts.URL, gwSec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decide := func(payload string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/operator/decide", strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+opSec)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("decide got %d, want 200", resp.StatusCode)
+		}
+	}
+
+	// 1. Operator approves proposal -> APPROVAL_GRANTED audit event with principal=operator.
+	sub1, err := client.Submit(context.Background(), ProposalInput{
+		TaskSummary: "Approve test",
+		Grants:      labpolicy.Grants([]string{"192.168.56.110"}, []int{80}, nil),
+		TTLSeconds:  300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decide(`{"proposal_id":"` + sub1.Proposal.ID + `","digest":"` + sub1.Proposal.Digest + `","approve":true}`)
+
+	// 2. Operator denies proposal -> APPROVAL_DENIED audit event with principal=operator.
+	sub2, err := client.Submit(context.Background(), ProposalInput{
+		TaskSummary: "Deny test",
+		Grants:      labpolicy.Grants([]string{"192.168.56.110"}, []int{443}, nil),
+		TTLSeconds:  300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decide(`{"proposal_id":"` + sub2.Proposal.ID + `","digest":"` + sub2.Proposal.Digest + `","approve":false,"reason":"not needed"}`)
+
+	raw, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), opSec) || strings.Contains(string(raw), gwSec) {
+		t.Fatalf("audit log leaked operator or gateway secret: %s", raw)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 operator decision audit lines, got %d:\n%s", len(lines), raw)
+	}
+	var ev1, ev2 audit.Event
+	if err := json.Unmarshal([]byte(lines[0]), &ev1); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &ev2); err != nil {
+		t.Fatal(err)
+	}
+	if ev1.Principal != "operator" || ev1.Tool != "operator_decide" || ev1.Category != audit.ApprovalGranted || ev1.Outcome != audit.Allow || ev1.CapabilityID == "" || ev1.Params["proposal_id"] != sub1.Proposal.ID {
+		t.Fatalf("unexpected approve audit event: %+v", ev1)
+	}
+	if ev2.Principal != "operator" || ev2.Tool != "operator_decide" || ev2.Category != audit.ApprovalDenied || ev2.Outcome != audit.Deny || ev2.Params["proposal_id"] != sub2.Proposal.ID {
+		t.Fatalf("unexpected deny audit event: %+v", ev2)
 	}
 }

@@ -190,6 +190,7 @@ func TestOfflineDelegationGitHubStandIn(t *testing.T) {
 		Now:               clk.Now,
 		OrchestratorToken: orchSecret,
 		WorkerToken:       workerSecret,
+		AllowLegacyBearer: true,
 	})
 	if err != nil {
 		t.Fatalf("new gateway: %v", err)

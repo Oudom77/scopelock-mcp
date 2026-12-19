@@ -112,6 +112,7 @@ func Command(root string, w io.Writer, args []string) error {
 		url := fs.String("url", "", "HTTP(S) endpoint")
 		stdio := fs.String("stdio", "", "program and space-separated arguments, no shell")
 		credential := fs.String("credential", "", "name of backend .secret file")
+		allowAnonymous := fs.Bool("allow-anonymous", false, "explicitly allow an unauthenticated HTTP upstream (reviewed and signed in manifest)")
 		lab := fs.Bool("lab-profiles", false, "install the two pre-reviewed embedded lab definitions")
 		if err = fs.Parse(args[3:]); err != nil {
 			return err
@@ -119,8 +120,12 @@ func Command(root string, w io.Writer, args []string) error {
 		if fs.NArg() != 0 {
 			return errors.New("unexpected arguments")
 		}
-		if err = m.AddSource(target, Source{URL: *url, Command: strings.Fields(*stdio), Credential: *credential}); err != nil {
+		src := Source{URL: *url, Command: strings.Fields(*stdio), Credential: *credential, AllowAnonymous: *allowAnonymous}
+		if err = m.AddSource(target, src); err != nil {
 			return err
+		}
+		if *allowAnonymous {
+			fmt.Fprintf(w, "Upstream %s: allow_anonymous=true (WARNING: unauthenticated HTTP upstream %s)\n", target, src.URL)
 		}
 		if *lab {
 			if target != "lab" || *url == "" {
@@ -240,6 +245,7 @@ func Command(root string, w io.Writer, args []string) error {
 				return err
 			}
 			fmt.Fprintln(w, "Edit", file, "(existing files preserved)")
+			writeUpstreamAuthSummary(w, id, m.Upstreams[id])
 			if existing, loadErr := profile.LoadFileForTool(id, file, e.Definition); loadErr == nil && checkBindings(existing, e.Definition) == nil {
 				writeBindingSummary(w, existing)
 			}
@@ -255,6 +261,7 @@ func Command(root string, w io.Writer, args []string) error {
 			if err = m.Review(target, raw); err != nil {
 				return err
 			}
+			writeUpstreamAuthSummary(w, id, m.Upstreams[id])
 			writeBindingSummary(w, e.Profile)
 		case "tools enable":
 			if e.State != Reviewed {
@@ -285,4 +292,10 @@ func Command(root string, w io.Writer, args []string) error {
 		}
 	}
 	return m.Publish(path, anchor, key)
+}
+
+func writeUpstreamAuthSummary(w io.Writer, id string, src Source) {
+	if len(src.Command) == 0 && src.AllowAnonymous {
+		fmt.Fprintf(w, "Upstream %s auth: allow_anonymous=true (WARNING: unauthenticated HTTP upstream %s)\n", id, src.URL)
+	}
 }

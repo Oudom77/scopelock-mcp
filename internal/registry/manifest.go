@@ -34,9 +34,10 @@ const (
 )
 
 type Source struct {
-	Command    []string `json:"command,omitempty"`
-	URL        string   `json:"url"`
-	Credential string   `json:"credential_file"`
+	Command        []string `json:"command,omitempty"`
+	URL            string   `json:"url"`
+	Credential     string   `json:"credential_file"`
+	AllowAnonymous bool     `json:"allow_anonymous,omitempty"`
 }
 type Entry struct {
 	Previewed     bool             `json:"previewed,omitempty"`
@@ -64,6 +65,9 @@ func (s Source) validate(id string) error {
 		if s.URL != "" || s.Command[0] == "" {
 			return errors.New("registry: expected one transport")
 		}
+		if s.AllowAnonymous {
+			return errors.New("registry: allow_anonymous only applies to HTTP upstreams")
+		}
 		for _, arg := range s.Command {
 			// A stdio command is a literal argv, never a credential channel.
 			opt, _, _ := strings.Cut(strings.ToLower(arg), "=")
@@ -82,6 +86,12 @@ func (s Source) validate(id string) error {
 	u, err := url.Parse(s.URL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return errors.New("registry: invalid upstream URL")
+	}
+	if s.Credential == "" && !s.AllowAnonymous {
+		return errors.New("registry: HTTP upstream requires credential_file unless allow_anonymous is explicitly set")
+	}
+	if s.Credential != "" && s.AllowAnonymous {
+		return errors.New("registry: allow_anonymous cannot be combined with credential_file")
 	}
 	return nil
 }

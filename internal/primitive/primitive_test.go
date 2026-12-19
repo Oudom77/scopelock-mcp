@@ -957,4 +957,17 @@ func TestHostnameAndByteIdentity(t *testing.T) {
 	if _, err = e.CanonicalArg([]byte(`"\ud800"`)); err == nil {
 		t.Fatal("surrogate accepted")
 	}
+	if _, err = e.Canonical("hello\x00world"); err == nil {
+		t.Fatal("exact Canonical accepted NUL byte")
+	}
+	if _, err = e.CanonicalArg([]byte(`"hello\u0000world"`)); err == nil {
+		t.Fatal("exact CanonicalArg accepted NUL byte")
+	}
+	en, _ := primitive.Lookup("enum")
+	if _, err = en.Canonical("a\x00b"); err == nil {
+		t.Fatal("enum Canonical accepted NUL byte")
+	}
+	if _, err = en.CanonicalArg([]byte(`"a\u0000b"`)); err == nil {
+		t.Fatal("enum CanonicalArg accepted NUL byte")
+	}
 }

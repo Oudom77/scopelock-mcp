@@ -453,6 +453,7 @@ flags:`)
 	urlFlag := fs.String("url", "", "HTTP(S) MCP endpoint URL")
 	stdioFlag := fs.String("stdio", "", "stdio program and space-separated arguments (no shell)")
 	credFlag := fs.String("credential", "", "optional basename of .secret file under secrets/")
+	allowAnonymous := fs.Bool("allow-anonymous", false, "explicitly allow an unauthenticated HTTP upstream (reviewed and signed in manifest)")
 	var allowRoots []string
 	fs.Func("allow-root", "allowed absolute directory prefix for abs_path_prefix arguments (repeatable)", func(v string) error {
 		allowRoots = append(allowRoots, v)
@@ -495,6 +496,7 @@ flags:`)
 		URL:              *urlFlag,
 		Stdio:            *stdioFlag,
 		Credential:       *credFlag,
+		AllowAnonymous:   *allowAnonymous,
 		AllowRoots:       allowRoots,
 		Tools:            splitList(*toolsFlag),
 		PolicyPath:       *policyFlag,

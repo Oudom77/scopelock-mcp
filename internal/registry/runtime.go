@@ -21,6 +21,9 @@ import (
 )
 
 func (s Source) client(root string) (*backend.Client, error) {
+	if len(s.Command) == 0 && s.Credential == "" && !s.AllowAnonymous {
+		return nil, errors.New("registry: anonymous HTTP upstream is not allowed")
+	}
 	var secret string
 	if s.Credential != "" {
 		var err error

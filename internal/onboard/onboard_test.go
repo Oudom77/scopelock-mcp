@@ -236,19 +236,21 @@ func TestDryRunChangesNothingAndPrintsGuidance(t *testing.T) {
 
 	var out bytes.Buffer
 	err := onboard.Run(context.Background(), onboard.Options{
-		Root:        root,
-		Upstream:    "demo",
-		URL:         url,
-		AllowRoots:  []string{"/tmp/demo-root"},
-		DryRun:      true,
-		Interactive: false,
-		Out:         &out,
+		Root:           root,
+		Upstream:       "demo",
+		URL:            url,
+		AllowAnonymous: true,
+		AllowRoots:     []string{"/tmp/demo-root"},
+		DryRun:         true,
+		Interactive:    false,
+		Out:            &out,
 	})
 	must(t, err)
 
 	text := out.String()
 	for _, want := range []string{
 		"DRY RUN",
+		"ANONYMOUS UPSTREAM (no credential)",
 		"suggestion, not a decision",
 		"NOT RESTRICTED by ScopeLock",
 		"Effective authority for demo/write_file",
@@ -313,6 +315,7 @@ func TestInteractiveDemoToolsAllowRootAndForbiddenEnforcement(t *testing.T) {
 		Root:             root,
 		Upstream:         "local",
 		URL:              url,
+		AllowAnonymous:   true,
 		AllowRoots:       []string{"/tmp/repo"},
 		WriteApproveFile: approvePath,
 		Interactive:      true,
@@ -323,6 +326,7 @@ func TestInteractiveDemoToolsAllowRootAndForbiddenEnforcement(t *testing.T) {
 
 	text := out.String()
 	for _, want := range []string{
+		"ANONYMOUS UPSTREAM (no credential)",
 		"suggestion, not a decision",
 		"*** NOT RESTRICTED by ScopeLock ***",
 		"max_count",
@@ -366,12 +370,13 @@ func TestInteractiveDemoToolsAllowRootAndForbiddenEnforcement(t *testing.T) {
 	root2 := initWorkspace(t)
 	var out2 bytes.Buffer
 	err = onboard.Run(context.Background(), onboard.Options{
-		Root:        root2,
-		Upstream:    "local",
-		URL:         url,
-		ApproveFile: approvePath,
-		Interactive: false,
-		Out:         &out2,
+		Root:           root2,
+		Upstream:       "local",
+		URL:            url,
+		AllowAnonymous: true,
+		ApproveFile:    approvePath,
+		Interactive:    false,
+		Out:            &out2,
 	})
 	must(t, err)
 	m2 := loadManifest(t, root2)
@@ -674,12 +679,13 @@ func TestApproveFileRejectsTamperedBindings(t *testing.T) {
 	must(t, os.WriteFile(apPath, raw, 0o600))
 
 	err = onboard.Run(context.Background(), onboard.Options{
-		Root:        root,
-		Upstream:    "git",
-		URL:         url,
-		ApproveFile: apPath,
-		Interactive: false,
-		Out:         ioDiscard{},
+		Root:           root,
+		Upstream:       "git",
+		URL:            url,
+		AllowAnonymous: true,
+		ApproveFile:    apPath,
+		Interactive:    false,
+		Out:            ioDiscard{},
 	})
 	if err == nil {
 		t.Fatal("expected approve-file with unbound arguments to be refused")
@@ -712,14 +718,15 @@ func TestInteractivePromptsUpstreamTransportAndAllowRootValidation(t *testing.T)
 	url := startLoopbackMCP(t, demoTools())
 
 	in := strings.Join([]string{
-		"demo",                 // upstream name
-		"url",                  // transport
-		url,                    // HTTP endpoint URL
-		"",                     // anonymous (no credential)
+		"demo",                    // upstream name
+		"url",                     // transport
+		url,                       // HTTP endpoint URL
+		"",                        // anonymous (no credential)
+		"yes",                     // confirm anonymous HTTP access
 		"read_text_file,git_show", // select two tools
-		"yes",                  // confirm read_text_file (path from --allow-root)
-		"refs/heads/main",      // git_show revision (git_ref; repo_path from --allow-root)
-		"git_show",             // confirm git_show by tool name
+		"yes",                     // confirm read_text_file (path from --allow-root)
+		"refs/heads/main",         // git_show revision (git_ref; repo_path from --allow-root)
+		"git_show",                // confirm git_show by tool name
 	}, "\n") + "\n"
 
 	var out bytes.Buffer
@@ -731,8 +738,14 @@ func TestInteractivePromptsUpstreamTransportAndAllowRootValidation(t *testing.T)
 		Out:         &out,
 	})
 	must(t, err)
+	if !strings.Contains(out.String(), "ANONYMOUS UPSTREAM (no credential)") {
+		t.Fatalf("expected anonymous upstream warning in output:\n%s", out.String())
+	}
 
 	m := loadManifest(t, root)
+	if !m.Upstreams["demo"].AllowAnonymous {
+		t.Fatal("expected demo upstream to have allow_anonymous=true in signed manifest")
+	}
 	for _, enabled := range []string{"read_text_file", "git_show"} {
 		if m.Tools["demo/"+enabled].State != registry.Enabled {
 			t.Fatalf("demo/%s state=%s, want enabled", enabled, m.Tools["demo/"+enabled].State)
@@ -781,11 +794,12 @@ func TestSanitizesUpstreamControlCharactersAndEscapeSequences(t *testing.T) {
 
 	var out bytes.Buffer
 	err := onboard.Run(context.Background(), onboard.Options{
-		Root:   t.TempDir(),
-		Upstream: "evil",
-		URL:    url,
-		DryRun: true,
-		Out:    &out,
+		Root:           t.TempDir(),
+		Upstream:       "evil",
+		URL:            url,
+		AllowAnonymous: true,
+		DryRun:         true,
+		Out:            &out,
 	})
 	must(t, err)
 
@@ -805,11 +819,12 @@ func TestSanitizesUpstreamControlCharactersAndEscapeSequences(t *testing.T) {
 	t.Cleanup(errSrv.Close)
 
 	err = onboard.Run(context.Background(), onboard.Options{
-		Root:     t.TempDir(),
-		Upstream: "errsrv",
-		URL:      errSrv.URL,
-		DryRun:   true,
-		Out:      ioDiscard{},
+		Root:           t.TempDir(),
+		Upstream:       "errsrv",
+		URL:            errSrv.URL,
+		AllowAnonymous: true,
+		DryRun:         true,
+		Out:            ioDiscard{},
 	})
 	if err == nil {
 		t.Fatal("expected error from failing upstream server")
@@ -833,14 +848,15 @@ func TestAtomicApplyRollbackOnPolicyWriteFailure(t *testing.T) {
 
 	var out bytes.Buffer
 	err := onboard.Run(context.Background(), onboard.Options{
-		Root:        root,
-		Upstream:    "local",
-		URL:         url,
-		AllowRoots:  []string{"/tmp/repo"},
-		PolicyPath:  badPolicyPath,
-		Interactive: true,
-		In:          strings.NewReader(in),
-		Out:         &out,
+		Root:           root,
+		Upstream:       "local",
+		URL:            url,
+		AllowAnonymous: true,
+		AllowRoots:     []string{"/tmp/repo"},
+		PolicyPath:     badPolicyPath,
+		Interactive:    true,
+		In:             strings.NewReader(in),
+		Out:            &out,
 	})
 	if err == nil {
 		t.Fatal("expected error when policy write fails")
@@ -884,6 +900,7 @@ func TestInteractiveEffectOverride(t *testing.T) {
 		Root:             root,
 		Upstream:         "fs",
 		URL:              url,
+		AllowAnonymous:   true,
 		AllowRoots:       []string{"/tmp/work"},
 		WriteApproveFile: approvePath,
 		Interactive:      true,
@@ -963,13 +980,14 @@ func TestExistingProfileDiffInteractiveAndApproveFile(t *testing.T) {
 
 		var out bytes.Buffer
 		err := onboard.Run(context.Background(), onboard.Options{
-			Root:        root,
-			Upstream:    "local",
-			URL:         url,
-			AllowRoots:  []string{"/tmp/repo"},
-			Interactive: true,
-			In:          strings.NewReader(in),
-			Out:         &out,
+			Root:           root,
+			Upstream:       "local",
+			URL:            url,
+			AllowAnonymous: true,
+			AllowRoots:     []string{"/tmp/repo"},
+			Interactive:    true,
+			In:             strings.NewReader(in),
+			Out:            &out,
 		})
 		must(t, err)
 
@@ -1000,13 +1018,14 @@ func TestExistingProfileDiffInteractiveAndApproveFile(t *testing.T) {
 
 		var out bytes.Buffer
 		err := onboard.Run(context.Background(), onboard.Options{
-			Root:        root,
-			Upstream:    "local",
-			URL:         url,
-			AllowRoots:  []string{"/tmp/repo"},
-			Interactive: true,
-			In:          strings.NewReader(in),
-			Out:         &out,
+			Root:           root,
+			Upstream:       "local",
+			URL:            url,
+			AllowAnonymous: true,
+			AllowRoots:     []string{"/tmp/repo"},
+			Interactive:    true,
+			In:             strings.NewReader(in),
+			Out:            &out,
 		})
 		must(t, err)
 
@@ -1026,12 +1045,13 @@ func TestExistingProfileDiffInteractiveAndApproveFile(t *testing.T) {
 
 		var out bytes.Buffer
 		err := onboard.Run(context.Background(), onboard.Options{
-			Root:        root,
-			Upstream:    "local",
-			URL:         url,
-			ApproveFile: afPath,
-			Interactive: false,
-			Out:         &out,
+			Root:           root,
+			Upstream:       "local",
+			URL:            url,
+			AllowAnonymous: true,
+			ApproveFile:    afPath,
+			Interactive:    false,
+			Out:            &out,
 		})
 		if err == nil || !strings.Contains(err.Error(), "differs from approve-file") {
 			t.Fatalf("expected refusal for differing existing profile, got: %v", err)
@@ -1057,12 +1077,13 @@ func TestExistingProfileDiffInteractiveAndApproveFile(t *testing.T) {
 
 		var out bytes.Buffer
 		err := onboard.Run(context.Background(), onboard.Options{
-			Root:        root,
-			Upstream:    "local",
-			URL:         url,
-			ApproveFile: afPath,
-			Interactive: false,
-			Out:         &out,
+			Root:           root,
+			Upstream:       "local",
+			URL:            url,
+			AllowAnonymous: true,
+			ApproveFile:    afPath,
+			Interactive:    false,
+			Out:            &out,
 		})
 		must(t, err)
 		if state := loadManifest(t, root).Tools["local/list_directory"].State; state != registry.Enabled {
@@ -1074,3 +1095,60 @@ func TestExistingProfileDiffInteractiveAndApproveFile(t *testing.T) {
 type ioDiscard struct{}
 
 func (ioDiscard) Write(p []byte) (int, error) { return len(p), nil }
+
+func TestHTTPUpstreamRefusedWithoutCredentialOrAllowAnonymous(t *testing.T) {
+	url := startLoopbackMCP(t, demoTools())
+
+	// 1. Dry-run with HTTP URL and neither Credential nor AllowAnonymous must fail.
+	err := onboard.Run(context.Background(), onboard.Options{
+		Root:     t.TempDir(),
+		Upstream: "open",
+		URL:      url,
+		DryRun:   true,
+		Out:      ioDiscard{},
+	})
+	if err == nil || !strings.Contains(err.Error(), "allow_anonymous") {
+		t.Fatalf("expected dry-run HTTP upstream without credential or allow_anonymous to fail, got: %v", err)
+	}
+
+	// 2. Interactive run with --url and neither Credential nor AllowAnonymous must fail
+	//    and leave no registry file behind.
+	root := initWorkspace(t)
+	err = onboard.Run(context.Background(), onboard.Options{
+		Root:        root,
+		Upstream:    "open",
+		URL:         url,
+		AllowRoots:  []string{"/tmp/work"},
+		Interactive: true,
+		In:          strings.NewReader("list_directory\nyes\n"),
+		Out:         ioDiscard{},
+	})
+	if err == nil || !strings.Contains(err.Error(), "allow_anonymous") {
+		t.Fatalf("expected interactive HTTP upstream without credential or allow_anonymous to fail, got: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, "state", "registry.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("refused anonymous HTTP upstream created state/registry.json: %v", statErr)
+	}
+
+	// 3. Interactive transport prompt declining anonymous HTTP access is refused.
+	root2 := initWorkspace(t)
+	declineIn := strings.Join([]string{
+		"open", // upstream name
+		"url",  // transport
+		url,    // HTTP URL
+		"",     // no credential
+		"no",   // decline anonymous access
+	}, "\n") + "\n"
+	err = onboard.Run(context.Background(), onboard.Options{
+		Root:        root2,
+		Interactive: true,
+		In:          strings.NewReader(declineIn),
+		Out:         ioDiscard{},
+	})
+	if err == nil || !strings.Contains(err.Error(), "--allow-anonymous") {
+		t.Fatalf("expected declined interactive anonymous HTTP prompt to fail, got: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(root2, "state", "registry.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("declined anonymous HTTP prompt created state/registry.json: %v", statErr)
+	}
+}

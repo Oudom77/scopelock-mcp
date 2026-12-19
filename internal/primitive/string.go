@@ -28,7 +28,7 @@ func (p stringPrimitive) MaxFacts() int {
 var dnsProfile = idna.New(idna.MapForLookup(), idna.StrictDomainName(true), idna.BidiRule(), idna.VerifyDNSLength(true))
 
 func (p stringPrimitive) Canonical(s string) (string, error) {
-	if !utf8.ValidString(s) || strings.ContainsRune(s, utf8.RuneError) || len(s) > 4096 {
+	if !utf8.ValidString(s) || strings.ContainsRune(s, utf8.RuneError) || strings.IndexByte(s, 0) >= 0 || len(s) > 4096 {
 		return "", errors.New("invalid or oversized string")
 	}
 	if p != "hostname" {

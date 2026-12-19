@@ -54,7 +54,7 @@ func TestBuildServerWiresSignedRegistryToToolsEndpoint(t *testing.T) {
 
 	// Build and publish a signed registry with one enabled tool and one quarantined tool.
 	m := registry.New()
-	if err := m.AddSource("repo", registry.Source{URL: "https://repo.example.invalid/mcp"}); err != nil {
+	if err := m.AddSource("repo", registry.Source{URL: "https://repo.example.invalid/mcp", Credential: "repo.secret"}); err != nil {
 		t.Fatal(err)
 	}
 	readTool := &mcp.Tool{

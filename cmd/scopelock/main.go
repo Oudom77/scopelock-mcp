@@ -529,9 +529,9 @@ func tailLog(path string, maxLines int) string {
 // must never receive the UI credential, even as a command-line argument.
 func hostFlags(home string) (gateway, approval []string) {
 	if home == "" {
-		return []string{"--implicit-worker-grant"}, nil
+		return []string{"--require-broker-session=false", "--implicit-worker-grant"}, nil
 	}
-	return []string{"--host-adapter"}, []string{"--host-ui-secret", filepath.Join(home, "host-ui.secret")}
+	return []string{"--host-adapter", "--require-broker-session"}, []string{"--host-ui-secret", filepath.Join(home, "host-ui.secret")}
 }
 
 // Only reserve ports and launch the bundled mock for its signed local source.

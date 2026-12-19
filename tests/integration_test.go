@@ -813,30 +813,83 @@ type failingAuditSink struct{}
 
 func (failingAuditSink) Record(audit.Event) error { return errors.New("disk full") }
 
-func TestAuditFailureReportsExecutionHonestly(t *testing.T) {
-	env, err := labenv.Start(labenv.Options{AuditSink: failingAuditSink{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer env.Close()
-	ctx := context.Background()
-	worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer worker.Close()
+type failOnNthAuditSink struct {
+	failAt int
+	mu     sync.Mutex
+	events []audit.Event
+	calls  int
+}
 
-	before := env.Mock.TotalExecutions()
-	r, err := worker.Call(ctx, "scan_tcp", scanArgs(auth.Encode(env.RootToken), "192.168.56.110", 80))
-	if err != nil {
-		t.Fatal(err)
+func (f *failOnNthAuditSink) Record(ev audit.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.calls == f.failAt {
+		return errors.New("disk full")
 	}
-	if env.Mock.TotalExecutions() != before+1 {
-		t.Fatalf("expected backend execution before audit write failure")
-	}
-	if r.Category != audit.AuditUnavailable || !r.BackendExecuted || r.Decision != audit.Allow || !r.IsError {
-		t.Fatalf("audit failure did not honestly report execution: %+v", r.Response)
-	}
+	f.events = append(f.events, ev)
+	return nil
+}
+
+func TestAuditFailureReportsExecutionHonestly(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Always-failing audit sink fails closed BEFORE backend dispatch (0 calls).
+	t.Run("pre_dispatch_fails_closed", func(t *testing.T) {
+		env, err := labenv.Start(labenv.Options{AuditSink: failingAuditSink{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer env.Close()
+		worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer worker.Close()
+
+		before := env.Mock.TotalExecutions()
+		r, err := worker.Call(ctx, "scan_tcp", scanArgs(auth.Encode(env.RootToken), "192.168.56.110", 80))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Mock.TotalExecutions() != before {
+			t.Fatalf("failing pre-dispatch audit sink must stop backend execution (got %d, want %d)", env.Mock.TotalExecutions(), before)
+		}
+		if r.Category != audit.AuditUnavailable || r.BackendExecuted || r.Decision != audit.Deny || !r.IsError {
+			t.Fatalf("pre-dispatch audit failure did not fail closed: %+v", r.Response)
+		}
+	})
+
+	// 2. If the pre-dispatch record succeeds and the post-dispatch write fails,
+	//    pre-dispatch evidence is preserved and execution is reported honestly.
+	t.Run("post_dispatch_reports_execution_honestly", func(t *testing.T) {
+		sink := &failOnNthAuditSink{failAt: 2}
+		env, err := labenv.Start(labenv.Options{AuditSink: sink})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer env.Close()
+		worker, err := mcpclient.Connect(ctx, env.WorkerURL, env.WorkerToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer worker.Close()
+
+		before := env.Mock.TotalExecutions()
+		r, err := worker.Call(ctx, "scan_tcp", scanArgs(auth.Encode(env.RootToken), "192.168.56.110", 80))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Mock.TotalExecutions() != before+1 {
+			t.Fatalf("expected backend execution when pre-dispatch audit succeeded")
+		}
+		if r.Category != audit.AuditUnavailable || !r.BackendExecuted || r.Decision != audit.Allow || !r.IsError {
+			t.Fatalf("post-dispatch audit failure did not honestly report execution: %+v", r.Response)
+		}
+		if len(sink.events) != 1 || sink.events[0].Category != firewall.CategoryPreDispatch {
+			t.Fatalf("expected preserved pre-dispatch audit event, got %+v", sink.events)
+		}
+	})
 }
 
 func TestInvalidArgumentsDoNotLeakBearerMaterial(t *testing.T) {

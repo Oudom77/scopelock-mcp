@@ -42,6 +42,7 @@ const (
 
 type lab struct {
 	http, operator *http.Client
+	gw             *firewall.Gateway
 	svc            *approval.Service
 	br             *broker.Broker
 	mock           *mocktool.Server
@@ -95,6 +96,7 @@ func setup(t *testing.T) *lab {
 	gw, err := firewall.New(firewall.Config{Broker: l.br, Verifier: v, Revocation: rev, ApprovalClient: ac, Audit: l.log,
 		Upstream: up, Pins: pins, Delegation: legacy, OrchestratorToken: "orch", WorkerToken: "worker", ImplicitWorkerGrant: true})
 	check(t, err)
+	l.gw = gw
 	if _, err := New(t.Context(), gw, ""); err == nil {
 		t.Fatal("empty adapter secret accepted")
 	}
@@ -938,5 +940,87 @@ func TestDisplayFallbackAndUpstreamKey(t *testing.T) {
 	req.Tool.Upstream = "other"
 	if key == keyFor("caller", req) {
 		t.Fatal("proposal collision")
+	}
+}
+
+func TestAdapterCallPanicRecoveryAuditsAndNeverDispatches(t *testing.T) {
+	l := setup(t)
+	who := l.register(t, "panic-host", "")
+	// Corrupt internal server map to force a nil-dereference panic inside call/selectGrant
+	// (which runs inside HostCall's GrantSelector and is recovered by firewall.protected).
+	s := &server{
+		ctx:     t.Context(),
+		gateway: l.gw,
+		broker:  l.br,
+		client:  nil,
+		// contexts deliberately nil to trigger panic on dereference in checkLocked/selectGrant.
+		contexts:  map[string]*mission{},
+		hosts:     map[string]*member{},
+		members:   map[string]*member{},
+		proposals: map[string]*proposal{},
+		open:      map[proposalKey]*proposal{},
+	}
+	sess, err := l.br.Sessions.Authenticate(who.Token)
+	check(t, err)
+
+	// 1. Panic inside HostCall's GrantSelector -> recovered by firewall.protected,
+	//    returns status="denied", reason="internal_error", 0 backend calls, audited denial.
+	body, err := json.Marshal(scan(a, 80))
+	check(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/adapter/v1/call", bytes.NewReader(body))
+	req.Header.Set(firewall.HeaderSessionToken, who.Token)
+	w := httptest.NewRecorder()
+	s.call(w, req, sess)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 denied response after recovered panic, got %d: %s", w.Code, w.Body.String())
+	}
+	var got result
+	check(t, json.Unmarshal(w.Body.Bytes(), &got))
+	if got.Status != "denied" || got.Reason != "internal_error" {
+		t.Fatalf("unexpected response after panic: %+v", got)
+	}
+	if l.mock.TotalExecutions() != 0 {
+		t.Fatalf("panicking adapter call dispatched %d backend calls, want 0", l.mock.TotalExecutions())
+	}
+	ev, ok := l.log.Last()
+	if !ok || ev.Category != firewall.CategoryInternalError || ev.Reason != "internal error" || ev.Outcome != audit.Deny || ev.BackendAttempted {
+		t.Fatalf("expected audited INTERNAL_ERROR denial, got %+v", ev)
+	}
+
+	// 2. Panic directly in adapter.call (outside HostCall, e.g. nil contexts in allowed()).
+	//    Ensure adapter.call's own defer recover() also audits INTERNAL_ERROR and never panics.
+	beforeCount := len(l.log.Events())
+	s2 := &server{
+		ctx:     t.Context(),
+		gateway: l.gw,
+		broker:  l.br,
+		// contexts is nil; s2.call's post-HostCall s2.allowed(caller) panics if reached,
+		// or nil s2.contexts inside selectGrant panics inside HostCall. Trigger a direct
+		// panic outside HostCall by passing a nil Request body to decode.
+		contexts: nil,
+	}
+	req2 := httptest.NewRequest(http.MethodPost, "/adapter/v1/call", nil)
+	req2.Body = nil // io.ReadAll(nil) panics before HostCall is ever reached
+	req2.Header.Set(firewall.HeaderSessionToken, who.Token)
+	w2 := httptest.NewRecorder()
+	s2.call(w2, req2, sess)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 denied response from adapter recover, got %d: %s", w2.Code, w2.Body.String())
+	}
+	var got2 result
+	check(t, json.Unmarshal(w2.Body.Bytes(), &got2))
+	if got2.Status != "denied" || got2.Reason != "internal_error" {
+		t.Fatalf("unexpected response from adapter recover: %+v", got2)
+	}
+	if l.mock.TotalExecutions() != 0 {
+		t.Fatalf("direct adapter panic dispatched %d backend calls, want 0", l.mock.TotalExecutions())
+	}
+	evs := l.log.Events()
+	if len(evs) != beforeCount+1 {
+		t.Fatalf("expected 1 new audited event from adapter recover, got %d -> %d", beforeCount, len(evs))
+	}
+	last := evs[len(evs)-1]
+	if last.Category != firewall.CategoryInternalError || last.Reason != "internal error" || last.Outcome != audit.Deny || last.BackendAttempted {
+		t.Fatalf("unexpected direct adapter panic audit event: %+v", last)
 	}
 }

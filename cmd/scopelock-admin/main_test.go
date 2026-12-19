@@ -43,4 +43,9 @@ func TestAddCmdDryRunAndNonInteractiveRefusal(t *testing.T) {
 	if _, err := os.Stat("configs"); !os.IsNotExist(err) {
 		t.Fatalf("dry-run created configs directory: %v", err)
 	}
+
+	// HTTP upstream with neither --credential nor --allow-anonymous is refused.
+	if err := addCmd([]string{"anon", "--url", ts.URL + "/mcp", "--dry-run"}); err == nil {
+		t.Fatal("expected addCmd HTTP upstream without --credential or --allow-anonymous to be refused")
+	}
 }
