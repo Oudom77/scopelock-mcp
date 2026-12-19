@@ -18,6 +18,7 @@ type property struct {
 	Enum        []any
 	Items       json.RawMessage
 	Description string
+	Examples    []any
 }
 
 func schemaProperties(t *mcp.Tool) (map[string]property, []string, error) {
@@ -51,6 +52,31 @@ func commandField(tool, name string, prop property) bool {
 	description := strings.ToLower(prop.Description)
 	for _, word := range []string{"command", "shell", "cmd", "script"} {
 		if strings.Contains(name, word) || strings.Contains(description, word) {
+			return true
+		}
+	}
+	return false
+}
+func absPathField(name string, prop property) bool {
+	switch name {
+	case "repo_path", "repopath", "root_path", "dir_path", "directory_path", "workspace_path", "local_path":
+		return true
+	}
+	if strings.Contains(name, "abs_path") || strings.Contains(name, "abspath") || strings.Contains(name, "absolute") {
+		return true
+	}
+	format := strings.ToLower(prop.Format)
+	if strings.Contains(format, "abs") || format == "filepath" || format == "posix-path" {
+		return true
+	}
+	desc := strings.ToLower(prop.Description)
+	for _, cue := range []string{"absolute", "full path", "starts with /", "starting with /", "leading /", "leading slash"} {
+		if strings.Contains(desc, cue) {
+			return true
+		}
+	}
+	for _, ex := range prop.Examples {
+		if s, ok := ex.(string); ok && strings.HasPrefix(s, "/") {
 			return true
 		}
 	}
@@ -90,7 +116,11 @@ func scaffold(id string, t *mcp.Tool, fp string) (profile.Profile, error) {
 		case prop.Type == "string" && (prop.Format == "ipv4" || prop.Format == "ipv6" || prop.Format == "cidr" || name == "target" || name == "host" || name == "ip"):
 			spec.Primitive = "cidr"
 		case prop.Type == "string" && strings.Contains(name, "path"):
-			spec.Primitive = "path_prefix"
+			if absPathField(name, prop) {
+				spec.Primitive = "abs_path_prefix"
+			} else {
+				spec.Primitive = "path_prefix"
+			}
 		case (name == "port" || name == "ports") && (prop.Type == "integer" || prop.Type == "array"):
 			spec.Primitive = "int_set"
 			if prop.Type == "integer" {

@@ -825,3 +825,44 @@ func TestApprovalCardWordingForPassthroughAndForbidden(t *testing.T) {
 		}
 	}
 }
+
+func TestScaffoldAbsPathPrefixSuggestion(t *testing.T) {
+	tool := &mcp.Tool{
+		Name: "inspect_tree",
+		InputSchema: json.RawMessage(`{
+			"type":"object",
+			"properties":{
+				"repo_path":{"type":"string","description":"The path to the Git repository."},
+				"abs_path":{"type":"string"},
+				"file_path":{"type":"string","description":"Absolute path to the target file."},
+				"log_path":{"type":"string","examples":["/var/log/service.log"]},
+				"target_path":{"type":"string","format":"absolute-path"},
+				"path":{"type":"string","description":"Repository-relative file path"},
+				"configPath":{"type":"string"}
+			},
+			"required":["repo_path","path"]
+		}`),
+	}
+	var buf bytes.Buffer
+	must(t, registry.Preview(&buf, "local", tool))
+	var doc struct{ Scaffold profile.Profile }
+	must(t, json.Unmarshal(buf.Bytes(), &doc))
+	want := map[string]string{
+		"repo_path":   "abs_path_prefix",
+		"abs_path":    "abs_path_prefix",
+		"file_path":   "abs_path_prefix",
+		"log_path":    "abs_path_prefix",
+		"target_path": "abs_path_prefix",
+		"path":        "path_prefix",
+		"configPath":  "path_prefix",
+	}
+	for field, wantPrim := range want {
+		spec, ok := doc.Scaffold.Arguments[field]
+		if !ok {
+			t.Fatalf("missing scaffold argument %q", field)
+		}
+		if spec.Bind != "UNREVIEWED" || spec.Primitive != wantPrim {
+			t.Errorf("%s: got Bind=%q Primitive=%q, want Bind=UNREVIEWED Primitive=%q", field, spec.Bind, spec.Primitive, wantPrim)
+		}
+	}
+}
