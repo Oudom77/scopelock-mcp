@@ -506,6 +506,97 @@ func TestLabAncestorSafetyChecks(t *testing.T) {
 	})
 }
 
+func TestLabRootSafetyChecks(t *testing.T) {
+	requireBashAndGit(t)
+	repo := repoRoot(t)
+	initScript := filepath.Join(repo, "scripts", "lab-init-fs-git.sh")
+	resetScript := filepath.Join(repo, "scripts", "demo-reset.sh")
+
+	t.Run("non_existent_root_created_0700", func(t *testing.T) {
+		root := filepath.Join(safeTempDir(t), "fresh-lab")
+		if out, err := runScript(t, initScript, nil, root); err != nil {
+			t.Fatalf("lab-init failed: %v\n%s", err, out)
+		}
+		info, err := os.Stat(root)
+		if err != nil {
+			t.Fatalf("stat %s: %v", root, err)
+		}
+		if got := info.Mode().Perm(); got != 0o700 {
+			t.Fatalf("new lab root mode = %04o, want 0700", got)
+		}
+	})
+
+	t.Run("group_writable_root_refused_on_init", func(t *testing.T) {
+		root := filepath.Join(safeTempDir(t), "gw-root")
+		if err := os.Mkdir(root, 0o770); err != nil {
+			t.Fatalf("mkdir gw-root: %v", err)
+		}
+		if err := os.Chmod(root, 0o770); err != nil {
+			t.Fatalf("chmod gw-root: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+
+		out, err := runScript(t, initScript, nil, root)
+		if err == nil {
+			t.Fatalf("expected lab-init to refuse group-writable root, but it succeeded:\n%s", out)
+		}
+		if !strings.Contains(out, "group- or world-writable") || !strings.Contains(out, root) {
+			t.Fatalf("expected refusal message naming group-writable root %s, got:\n%s", root, out)
+		}
+		if _, statErr := os.Stat(filepath.Join(root, ".scopelock-lab")); !os.IsNotExist(statErr) {
+			t.Fatalf("expected no .scopelock-lab marker after refused init")
+		}
+	})
+
+	t.Run("group_writable_root_refused_on_reset", func(t *testing.T) {
+		root := filepath.Join(safeTempDir(t), "lab")
+		if out, err := runScript(t, initScript, nil, root); err != nil {
+			t.Fatalf("lab-init failed: %v\n%s", err, out)
+		}
+		if err := os.Chmod(root, 0o770); err != nil {
+			t.Fatalf("chmod root: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+
+		out, err := runScript(t, resetScript, nil, root)
+		if err == nil {
+			t.Fatalf("expected demo-reset to refuse group-writable root, but it succeeded:\n%s", out)
+		}
+		if !strings.Contains(out, "group- or world-writable") || !strings.Contains(out, root) {
+			t.Fatalf("expected refusal message naming group-writable root %s, got:\n%s", root, out)
+		}
+		if _, err := os.Stat(filepath.Join(root, ".scopelock-lab")); err != nil {
+			t.Fatalf("expected lab marker to remain intact after refused reset: %v", err)
+		}
+		if out, err := runScript(t, initScript, nil, "--check-only", root); err == nil {
+			t.Fatalf("expected --check-only to refuse group-writable root, but it succeeded:\n%s", out)
+		}
+	})
+
+	t.Run("root_with_preplanted_symlink_refused_on_init", func(t *testing.T) {
+		root := filepath.Join(safeTempDir(t), "planted-root")
+		if err := os.Mkdir(root, 0o700); err != nil {
+			t.Fatalf("mkdir planted-root: %v", err)
+		}
+		victimDir := safeTempDir(t)
+		if err := os.Symlink(victimDir, filepath.Join(root, "evidence")); err != nil {
+			t.Fatalf("plant symlink evidence -> victimDir: %v", err)
+		}
+
+		out, err := runScript(t, initScript, nil, root)
+		if err == nil {
+			t.Fatalf("expected lab-init to refuse root with pre-planted symlink, but it succeeded:\n%s", out)
+		}
+		entries, err := os.ReadDir(victimDir)
+		if err != nil {
+			t.Fatalf("readdir victimDir: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("expected victimDir to remain empty, found %d entries", len(entries))
+		}
+	})
+}
+
 func listStdioServerTools(t *testing.T, ctx context.Context, argv ...string) []string {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)

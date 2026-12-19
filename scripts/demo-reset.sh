@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Reset a ScopeLock demo lab directory created by scripts/lab-init-fs-git.sh.
 # Only acts on a directory containing the .scopelock-lab marker file whose
-# ancestor chain satisfies the lab path invariants (see scripts/lib-lab-paths.sh).
+# ancestor chain AND root directory satisfy the lab path invariants
+# (see scripts/lib-lab-paths.sh).
 # Never touches server builds, the repository, ~/.scopelock, secrets/, or state/.
 
 usage() {
@@ -63,14 +64,9 @@ lab_validate_root "$RAW_ROOT" "$REPO_ROOT" 1
 ROOT="$LAB_ROOT"
 PARENT="$LAB_PARENT"
 
-if [[ -L "$ROOT" ]]; then
-  echo "error: refusing to reset symlink: $ROOT" >&2
-  exit 1
-fi
-if [[ ! -d "$ROOT" ]]; then
-  echo "error: lab directory does not exist: $ROOT" >&2
-  exit 1
-fi
+# Require the root itself to be a real directory owned by the current uid with
+# no group/other write before cd -P.
+lab_check_root_dir "$ROOT"
 
 MARKER="$ROOT/.scopelock-lab"
 if [[ -L "$MARKER" || ! -f "$MARKER" ]]; then
@@ -149,18 +145,23 @@ rmdir -- "./$ROOT_BASE"
 
 # Remove canary side file only if it is a regular file (not a symlink), owned by
 # the current user, in the same pinned parent directory.
-if [[ -L "./$CANARY_BASE" ]]; then
-  echo "error: refusing to remove symlink canary side file: $CANARY_BASE" >&2
+refuse_canary_after_rmdir() {
+  local reason="$1"
+  echo "error: $reason: $CANARY_SIDE_FILE" >&2
+  echo "note: lab directory $ROOT was already removed; inspect/remove $CANARY_SIDE_FILE manually, then re-initialize with:" >&2
+  echo "  $SCRIPT_DIR/lab-init-fs-git.sh $ROOT" >&2
   exit 1
+}
+
+if [[ -L "./$CANARY_BASE" ]]; then
+  refuse_canary_after_rmdir "refusing to remove symlink canary side file"
 fi
 if [[ -e "./$CANARY_BASE" ]]; then
   if [[ ! -f "./$CANARY_BASE" ]]; then
-    echo "error: refusing to remove non-regular canary side file: $CANARY_BASE" >&2
-    exit 1
+    refuse_canary_after_rmdir "refusing to remove non-regular canary side file"
   fi
   if [[ "$(stat -c '%u' "./$CANARY_BASE")" != "$UID_NOW" ]]; then
-    echo "error: refusing to remove canary side file not owned by current user: $CANARY_BASE" >&2
-    exit 1
+    refuse_canary_after_rmdir "refusing to remove canary side file not owned by current user"
   fi
   rm -f -- "./$CANARY_BASE"
 fi

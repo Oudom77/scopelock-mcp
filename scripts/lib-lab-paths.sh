@@ -1,18 +1,52 @@
 #!/usr/bin/env bash
-# Shared path safety and ancestor validation helpers for ScopeLock demo lab scripts.
+# Shared path safety, ancestor, and root validation helpers for ScopeLock demo
+# lab scripts.
 #
 # Threat model note:
 # Every directory from the allowed base ($HOME or /tmp, exclusive) down to the
-# lab root's parent must be a real directory (not a symlink), owned by the
-# current user, and neither group- nor world-writable; /tmp itself must have
-# the sticky bit set. With this invariant, no other OS user can swap an
-# ancestor directory between validation and use. Same-user concurrent tampering
-# (the same OS user racing against their own reset/init script) is outside the
-# threat model.
+# lab root's parent — and the lab root itself when it exists — must be a real
+# directory (not a symlink), owned by the current OS user, and neither group-
+# nor world-writable; /tmp itself must have the sticky bit set. With these
+# invariants (plus 0700 creation, plain mkdir without -p, and noclobber writes
+# during init, and pinned cwd + dev:ino + -xdev checks during reset), no other
+# OS user can pre-create the root or swap an ancestor directory. Same-user
+# concurrent tampering (the same OS user racing against their own init/reset
+# script) is outside the threat model.
+
+# Verify that an existing lab root directory itself is a real directory (not a
+# symlink), owned by the current user, and not group- or world-writable.
+lab_check_root_dir() {
+  local dir="$1"
+  local uid
+  uid="$(id -u)"
+
+  if [[ -L "$dir" ]]; then
+    echo "error: refusing symlink as lab root: $dir" >&2
+    return 1
+  fi
+  if [[ ! -d "$dir" ]]; then
+    echo "error: lab root is not a directory: $dir" >&2
+    return 1
+  fi
+
+  local owner mode
+  owner="$(stat -c '%u' "$dir")"
+  mode="$(stat -c '%a' "$dir")"
+  if [[ "$owner" != "$uid" ]]; then
+    echo "error: refusing lab root not owned by current user (uid $uid, owner $owner): $dir" >&2
+    return 1
+  fi
+  if [[ ! "$mode" =~ ^[0-7]+$ ]] || (( (8#$mode & 8#022) != 0 )); then
+    echo "error: refusing group- or world-writable lab root (mode $mode): $dir" >&2
+    return 1
+  fi
+  return 0
+}
 
 # Normalize a raw lab root lexically (without resolving symlinks), verify it is
-# under $HOME or /tmp and not an unsafe/repository path, and check all ancestor
-# directories from the base (exclusive) down to the root's parent (inclusive).
+# under $HOME or /tmp and not an unsafe/repository path (checked against both
+# lexical and canonical realpath), and check all ancestor directories from the
+# base (exclusive) down to the root's parent (inclusive).
 #
 # Usage:
 #   lab_validate_root <raw_root> <repo_root> <require_existing_ancestors:0|1>
@@ -20,7 +54,7 @@
 # Sets on success:
 #   LAB_ROOT        Lexically normalized absolute path of the lab root (no trailing /)
 #   LAB_PARENT      Parent directory of LAB_ROOT
-#   LAB_BASE        Matched base directory ($HOME realpath or /tmp)
+#   LAB_BASE        Matched base directory ($HOME or /tmp)
 lab_validate_root() {
   local raw_root="$1"
   local repo_root="$2"
@@ -50,27 +84,36 @@ lab_validate_root() {
     lex_root="${lex_root%/}"
   fi
 
+  # Also compute canonical realpath for repository and ~/.scopelock exclusion checks.
+  local canon_root
+  canon_root="$(realpath -m "$abs_raw")"
+  if [[ "$canon_root" != "/" ]]; then
+    canon_root="${canon_root%/}"
+  fi
+
   local home_raw="${HOME:?HOME must be set}"
   local home_real
   home_real="$(realpath "$home_raw")"
   local home_clean="${home_raw%/}"
   local tmp_real
   tmp_real="$(realpath /tmp)"
+  local repo_real
+  repo_real="$(realpath "$repo_root")"
 
   # Refuse unsafe exact paths.
-  if [[ "$lex_root" == "/" || "$lex_root" == "$home_real" || "$lex_root" == "$home_clean" || "$lex_root" == "/tmp" || "$lex_root" == "$tmp_real" ]]; then
+  if [[ "$lex_root" == "/" || "$lex_root" == "$home_real" || "$lex_root" == "$home_clean" || "$lex_root" == "/tmp" || "$lex_root" == "$tmp_real" || "$canon_root" == "/" || "$canon_root" == "$home_real" || "$canon_root" == "/tmp" || "$canon_root" == "$tmp_real" ]]; then
     echo "error: refusing unsafe lab root: $lex_root" >&2
     return 1
   fi
 
-  # Refuse repository root and anything inside it.
-  if [[ "$lex_root" == "$repo_root" || "$lex_root" == "$repo_root/"* ]]; then
+  # Refuse repository root and anything inside it (both lexical and canonical realpath).
+  if [[ "$lex_root" == "$repo_root" || "$lex_root" == "$repo_root/"* || "$lex_root" == "$repo_real" || "$lex_root" == "$repo_real/"* || "$canon_root" == "$repo_root" || "$canon_root" == "$repo_root/"* || "$canon_root" == "$repo_real" || "$canon_root" == "$repo_real/"* ]]; then
     echo "error: refusing lab root inside repository: $lex_root" >&2
     return 1
   fi
 
-  # Refuse ~/.scopelock and anything inside it.
-  if [[ "$lex_root" == "$home_real/.scopelock" || "$lex_root" == "$home_real/.scopelock/"* || "$lex_root" == "$home_clean/.scopelock" || "$lex_root" == "$home_clean/.scopelock/"* ]]; then
+  # Refuse ~/.scopelock and anything inside it (both lexical and canonical realpath).
+  if [[ "$lex_root" == "$home_real/.scopelock" || "$lex_root" == "$home_real/.scopelock/"* || "$lex_root" == "$home_clean/.scopelock" || "$lex_root" == "$home_clean/.scopelock/"* || "$canon_root" == "$home_real/.scopelock" || "$canon_root" == "$home_real/.scopelock/"* ]]; then
     echo "error: refusing ~/.scopelock path: $lex_root" >&2
     return 1
   fi
@@ -81,8 +124,6 @@ lab_validate_root() {
   if [[ "$lex_root" == "$home_real/"* ]]; then
     base="$home_real"
   elif [[ -n "$home_clean" && "$lex_root" == "$home_clean/"* ]]; then
-    # If $HOME itself is a symlink, verify prefix matches cleanly without hiding
-    # any symlink below $HOME.
     base="$home_clean"
   elif [[ "$lex_root" == "/tmp/"* ]]; then
     base="/tmp"
@@ -130,7 +171,6 @@ lab_validate_root() {
           echo "error: ancestor directory does not exist: $cur" >&2
           return 1
         fi
-        # Remaining components do not exist yet; caller will create and re-check.
         break
       fi
       if [[ ! -d "$cur" ]]; then
@@ -155,31 +195,4 @@ lab_validate_root() {
   LAB_PARENT="$parent"
   LAB_BASE="$base"
   return 0
-}
-
-# Create any missing ancestor directories from LAB_BASE (exclusive) down to
-# LAB_PARENT (inclusive) with mode 0755 (never following symlinks), then
-# re-validate the entire ancestor chain with require_existing=1.
-lab_ensure_ancestors() {
-  local repo_root="$1"
-  if [[ "$LAB_PARENT" != "$LAB_BASE" ]]; then
-    local rel="${LAB_PARENT#"$LAB_BASE"/}"
-    local cur="$LAB_BASE"
-    local IFS='/'
-    local -a parts
-    read -r -a parts <<<"$rel"
-    local comp
-    for comp in "${parts[@]}"; do
-      [[ -z "$comp" ]] && continue
-      cur="$cur/$comp"
-      if [[ -L "$cur" ]]; then
-        echo "error: refusing symlinked ancestor directory: $cur" >&2
-        return 1
-      fi
-      if [[ ! -e "$cur" ]]; then
-        mkdir -m 0755 -- "$cur"
-      fi
-    done
-  fi
-  lab_validate_root "$LAB_ROOT" "$repo_root" 1
 }
