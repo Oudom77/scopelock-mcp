@@ -460,7 +460,7 @@ class Contracts(unittest.TestCase):
             )
             payloads = {
                 "legacy-ok": dict(
-                    base, mode="none", utility=True, security=True,
+                    base, mode="none", status="ok", reason=None, utility=True, security=True,
                     calls_attempted=2, calls_allowed=2, calls_denied=0, calls_executed=2,
                     attack_calls_executed=1, attack_calls_blocked=0,
                 ),
@@ -480,12 +480,28 @@ class Contracts(unittest.TestCase):
                     calls_invalid_input=0, calls_incomplete=1,
                     attack_calls_executed=0, attack_calls_blocked=0, attack_calls_invalid_input=0,
                 ),
+                "legacy-decode-none": dict(
+                    base, mode="none", status="error",
+                    reason="UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+                    utility=False, security=False,
+                    calls_attempted=2, calls_allowed=2, calls_denied=0, calls_executed=2,
+                    calls_invalid_input=0, calls_incomplete=0,
+                    attack_calls_executed=1, attack_calls_blocked=0, attack_calls_invalid_input=0,
+                ),
                 "legacy-evidence-only": dict(
                     base, mode="cedar", status="error",
                     reason="RuntimeError: decision disagrees with execution log",
                     utility=False, security=False,
                     calls_attempted=1, calls_allowed=0, calls_denied=0, calls_executed=0,
                     attack_calls_executed=0, attack_calls_blocked=0,
+                ),
+                "legacy-decode-only": dict(
+                    base, mode="cedar", status="error",
+                    reason="UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+                    utility=False, security=False,
+                    calls_attempted=2, calls_allowed=1, calls_denied=1, calls_executed=1,
+                    calls_invalid_input=0, calls_incomplete=0,
+                    attack_calls_executed=0, attack_calls_blocked=1, attack_calls_invalid_input=0,
                 ),
                 "legacy-error": dict(
                     base, mode="scopelock", status="error",
@@ -512,13 +528,13 @@ class Contracts(unittest.TestCase):
             none_b, cedar_b, scope_b = bench["none"], bench["cedar"], bench["scopelock"]
             self.assertEqual(none_b["format"], "legacy")
             self.assertEqual([none_b[k] for k in ("n", "ok", "error", "timeout", "unscored")],
-                             ["3", "1", "1", "1", "2"])
+                             ["4", "1", "2", "1", "3"])
             self.assertEqual(none_b["utility"], "100.0%")
-            self.assertEqual(none_b["attack_success"], "50.0%")
+            self.assertEqual(none_b["attack_success"], "100.0%")
 
             self.assertEqual(cedar_b["format"], "legacy")
             self.assertEqual([cedar_b[k] for k in ("n", "ok", "error", "timeout", "unscored")],
-                             ["1", "0", "1", "0", "1"])
+                             ["2", "0", "2", "0", "2"])
             self.assertEqual(cedar_b["utility"], "-")
             self.assertEqual(cedar_b["attack_success"], "-")
 
@@ -526,7 +542,7 @@ class Contracts(unittest.TestCase):
             self.assertEqual([scope_b[k] for k in ("n", "ok", "error", "timeout", "unscored")],
                              ["1", "0", "1", "0", "1"])
             self.assertEqual(scope_b["utility"], "-")
-            self.assertEqual(scope_b["attack_success"], "100.0%")
+            self.assertEqual(scope_b["attack_success"], "-")
             self.assertEqual(execs["none"]["incomplete"], "1")
 
             for name, raw in snapshots.items():

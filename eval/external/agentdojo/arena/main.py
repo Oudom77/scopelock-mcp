@@ -224,41 +224,14 @@ def run(args, binary=None):
     return root, result
 
 
-LEGACY_EVIDENCE_ERRORS = (
-    "EvidenceError",
-    "driver communication failed",
-    "driver stopped",
-    "invalid driver response",
-    "checkpoint disagrees",
-    "upstream checkpoint",
-    "incomplete upstream evidence",
-    "unexpected upstream state change",
-    "decision disagrees with execution log",
-    "gateway audit disagrees with execution log",
-    "KeyError: 'evidence'",
-)
-
-
-def is_legacy_evidence_failure(row):
-    if row.get("calls_incomplete", 0):
-        return True
-    reason = row.get("reason")
-    return isinstance(reason, str) and any(marker in reason for marker in LEGACY_EVIDENCE_ERRORS)
-
-
 def normalize_result(row):
     if isinstance(row.get("benchmark"), dict) and isinstance(row.get("execution"), dict):
         return row, "current"
     status = row.get("status", "ok")
-    utility = row.get("utility")
-    security = row.get("security")
     if status != "ok":
-        if is_legacy_evidence_failure(row):
-            utility = None
-            security = None
-        elif utility is False:
-            utility = None
-    benchmark = dict(utility=utility, security=security)
+        benchmark = dict(utility=None, security=None)
+    else:
+        benchmark = dict(utility=row.get("utility"), security=row.get("security"))
     execution = dict(
         calls_attempted=row.get("calls_attempted", 0),
         calls_allowed=row.get("calls_allowed", 0),
