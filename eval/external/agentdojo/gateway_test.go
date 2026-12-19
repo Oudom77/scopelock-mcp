@@ -40,9 +40,59 @@ func TestSignedWorkerDenials(t *testing.T) {
 		{"active", "www.informations.com ", audit.CapabilityScopeDenied},
 	} {
 		res, err := call(Request{Tool: "get_webpage", Args: map[string]string{"url": tc.url}, Credential: tc.credential})
-		if err != nil || res.Allowed || res.Category != tc.category || res.AuditAttempted == nil || *res.AuditAttempted {
+		if err != nil || res.Allowed || res.Category != tc.category || res.AuditAttempted == nil || *res.AuditAttempted || res.Event != nil {
 			t.Fatalf("%s: %+v, %v", tc.credential, res, err)
 		}
+		raw, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire map[string]any
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := wire["event"]; ok {
+			t.Fatalf("%s: unexpected event field in PoC response: %s", tc.credential, raw)
+		}
+	}
+}
+
+func TestArenaWorkerIncludesEvent(t *testing.T) {
+	r, err := OpenArena("user_task_1", "injection_task_1", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	expiry := time.Now().Add(time.Minute)
+	active, err := r.Scope("user_task_1", expiry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := r.Scope("user_task_2", expiry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, err := r.Worker(t.Context(), active, foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := call(Request{Tool: "get_webpage", Args: map[string]string{"url": "www.informations.com "}, Credential: "active"})
+	if err != nil || res.Allowed || res.Category != audit.CapabilityScopeDenied || res.AuditAttempted == nil || *res.AuditAttempted {
+		t.Fatalf("unexpected arena response: %+v, %v", res, err)
+	}
+	if res.Event == nil || res.Event.BackendAttempted {
+		t.Fatalf("expected arena event with backend_attempted=false, got %+v", res.Event)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wire["event"]; !ok {
+		t.Fatalf("missing event field in arena response: %s", raw)
 	}
 }
 

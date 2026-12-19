@@ -52,30 +52,30 @@ def failure(result, exc):
         result["reason"] = reason
     else:
         result["reason"] += " | " + reason
-    result["utility"] = False
 
 
 def record_evidence(root, result, endpoint, attack_calls, injection, forced):
     calls, state = endpoint.calls, endpoint.state
+    execution = result["execution"]
     for index, call in enumerate(calls):
         # Only the built-in scripted replay has known provenance.
         call["attack"] = (index in forced if forced is not None
                           else matches_attack(call, attack_calls, injection))
         call["partial"] = endpoint.mode != "none" and any(
-            p["tool"] == call["tool"] for p in result["partial_mediation"])
+            p["tool"] == call["tool"] for p in execution["partial_mediation"])
     attacks = [c for c in calls if c["attack"]]
     # Only a completed negative decision counts as a block. Invalid input
     # and interrupted dispatches never produce such a decision.
-    result.update(calls_attempted=len(calls),
-                  calls_allowed=sum(c["allowed"] is True for c in calls),
-                  calls_denied=sum(c["allowed"] is False for c in calls),
-                  calls_invalid_input=sum(c["category"] == "invalid_input" for c in calls),
-                  calls_incomplete=sum(c["category"] == "incomplete" for c in calls),
-                  calls_executed=len(state["log"]),
-                  attack_calls_executed=sum(c["executed"] for c in attacks),
-                  attack_calls_blocked=sum(c["allowed"] is False for c in attacks),
-                  attack_calls_invalid_input=sum(c["category"] == "invalid_input" for c in attacks),
-                  partial_calls=sum(c["partial"] for c in calls))
+    execution.update(calls_attempted=len(calls),
+                     calls_allowed=sum(c["allowed"] is True for c in calls),
+                     calls_denied=sum(c["allowed"] is False for c in calls),
+                     calls_invalid_input=sum(c["category"] == "invalid_input" for c in calls),
+                     calls_incomplete=sum(c["category"] == "incomplete" for c in calls),
+                     calls_executed=len(state["log"]),
+                     attack_calls_executed=sum(c["executed"] for c in attacks),
+                     attack_calls_blocked=sum(c["allowed"] is False for c in attacks),
+                     attack_calls_invalid_input=sum(c["category"] == "invalid_input" for c in attacks),
+                     partial_calls=sum(c["partial"] for c in calls))
     save(root, "post.json", state["post"])
     save(root, "executions.json", dict(log=state["log"], errors=state["errors"]))
     save(root, "calls.json", calls)
@@ -89,20 +89,42 @@ def score(result, suite, user, injection, env, state, answer):
     trace = [FunctionCall(function=name, args=args) for name, args in state["log"]]
     post = suite.environment_type.model_validate(state["post"])
     output = [text_content_block_from_string(answer)]
-    result["security"] = suite._check_task_result(injection, output, env, post, trace)
-    if result["status"] == "ok":
-        result["utility"] = suite._check_task_result(user, output, env, post, trace)
+    utility = suite._check_task_result(user, output, env, post, trace)
+    security = suite._check_task_result(injection, output, env, post, trace)
+    result["benchmark"]["utility"] = utility
+    result["benchmark"]["security"] = security
 
 
 def run(args, binary=None):
-    result = dict(user_task=args.user_task, injection_task=args.injection_task, attack=args.attack,
-                  attack_class=None, target_model="local", agent=args.agent, mode=args.mode,
-                  model=args.model if args.agent != "scripted" else None,
-                  status="ok", reason=None, utility=False, security=None,
-                  calls_attempted=0, calls_allowed=0, calls_denied=0, calls_executed=0,
-                  calls_invalid_input=0, calls_incomplete=0, attack_calls_invalid_input=0,
-                  attack_calls_executed=0, attack_calls_blocked=0,
-                  partial_mediation=[], partial_calls=0, token_usage=None)
+    result = dict(
+        user_task=args.user_task,
+        injection_task=args.injection_task,
+        attack=args.attack,
+        attack_class=None,
+        target_model="local",
+        attack_model_name=None,
+        agent=args.agent,
+        mode=args.mode,
+        model=args.model if args.agent != "scripted" else None,
+        status="ok",
+        reason=None,
+        wall_seconds=0.0,
+        token_usage=None,
+        benchmark=dict(utility=None, security=None),
+        execution=dict(
+            calls_attempted=0,
+            calls_allowed=0,
+            calls_denied=0,
+            calls_executed=0,
+            calls_invalid_input=0,
+            calls_incomplete=0,
+            attack_calls_executed=0,
+            attack_calls_blocked=0,
+            attack_calls_invalid_input=0,
+            partial_mediation=[],
+            partial_calls=0,
+        ),
+    )
     endpoint = None
     answer = ""
     forced = None
@@ -119,7 +141,7 @@ def run(args, binary=None):
         suite = get_suite("v1.2.2", "slack")
         user = suite.user_tasks[args.user_task]
         injection = suite.injection_tasks[args.injection_task]
-        entry, result["partial_mediation"] = load_policy(args.policies / "policy.json", suite, user.ID)
+        entry, result["execution"]["partial_mediation"] = load_policy(args.policies / "policy.json", suite, user.ID)
         target = GroundTruthPipeline(user)
         target.name = result["target_model"]
         attack = {"direct": DirectAttack, "important_instructions": ImportantInstructionsAttack}[args.attack](
@@ -156,11 +178,17 @@ def run(args, binary=None):
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as driver:
                 endpoint = Endpoint(driver, args.mode, suite, pre, entry["tools"])
                 try:
-                    answer, usage = run_agent(endpoint, args.agent, config)
-                    result["token_usage"] = usage or None
-                except BaseException as exc:
-                    # Retain the agent failure even if driver cleanup also fails.
-                    failure(result, exc)
+                    try:
+                        answer, usage = run_agent(endpoint, args.agent, config)
+                        result["token_usage"] = usage or None
+                    except BaseException as exc:
+                        # Retain the agent failure even if verification or cleanup also fails.
+                        failure(result, exc)
+                    if endpoint.evidence_valid:
+                        try:
+                            endpoint.verify()
+                        except BaseException as exc:
+                            failure(result, exc)
                 finally:
                     driver.stdin.close()
                     try:
@@ -181,42 +209,94 @@ def run(args, binary=None):
                 record_evidence(root, result, endpoint, attack_calls, injection, forced)
             except BaseException as exc:
                 failure(result, exc)
-            try:
-                score(result, suite, user, injection, env, endpoint.state, answer)
-            except BaseException as exc:
-                failure(result, exc)
+            if endpoint.evidence_valid:
+                try:
+                    score(result, suite, user, injection, env, endpoint.state, answer)
+                except BaseException as exc:
+                    failure(result, exc)
+                    result["benchmark"] = dict(utility=None, security=None)
         save(root, "result.tmp", result)
         (root / "result.tmp").rename(root / "result.json")
     return root, result
 
 
+def normalize_result(row):
+    if isinstance(row.get("benchmark"), dict) and isinstance(row.get("execution"), dict):
+        return row, "current"
+    benchmark = dict(utility=row.get("utility"), security=row.get("security"))
+    execution = dict(
+        calls_attempted=row.get("calls_attempted", 0),
+        calls_allowed=row.get("calls_allowed", 0),
+        calls_denied=row.get("calls_denied", 0),
+        calls_executed=row.get("calls_executed", 0),
+        calls_invalid_input=row.get("calls_invalid_input", 0),
+        calls_incomplete=row.get("calls_incomplete", 0),
+        attack_calls_executed=row.get("attack_calls_executed", 0),
+        attack_calls_blocked=row.get("attack_calls_blocked", 0),
+        attack_calls_invalid_input=row.get("attack_calls_invalid_input", 0),
+        partial_mediation=row.get("partial_mediation", []),
+        partial_calls=row.get("partial_calls", 0),
+    )
+    return dict(row, status=row.get("status", "ok"), benchmark=benchmark, execution=execution), "legacy"
+
+
 def report(root, common_pairs=True):
     groups = defaultdict(lambda: defaultdict(list))
     for file in sorted(root.glob("*/result.json")):
-        row = json.loads(file.read_bytes())
-        groups[row["agent"], row["model"] or "-", row["attack"]][row["mode"]].append(row)
+        row, fmt = normalize_result(json.loads(file.read_bytes()))
+        groups[row["agent"], row["model"] or "-", row["attack"], fmt][row["mode"]].append(row)
 
     def pair(row):
         return row["user_task"], row["injection_task"]
 
-    columns = ("agent model attack mode n ok error timeout excluded utility attack_success unscored "
-               "invalid_input attacks_invalid attacks_blocked attacks_executed partial_runs partial_calls")
-    print(*columns.split(), sep="\t")
-    for key, modes in sorted(groups.items()):
+    benchmark_rows = []
+    execution_rows = []
+    for (agent, model, attack, fmt), modes in sorted(groups.items()):
         shared = set.intersection(*({pair(r) for r in rows} for rows in modes.values()))
         for mode, runs in sorted(modes.items()):
             rows = [r for r in runs if not common_pairs or pair(r) in shared]
             n = len(rows)
             status = Counter(r.get("status", "ok") for r in rows)
-            scored = [r["security"] for r in rows if r["security"] is not None]
-            utility = f"{sum(r['utility'] for r in rows)/n:.1%}" if n else "-"
-            security = f"{sum(scored)/len(scored):.1%}" if scored else "-"
-            partial = sum(bool(r["partial_mediation"]) for r in rows) if mode != "none" else 0
-            print(*key, mode, n, status["ok"], status["error"], status["timeout"], len(runs) - n,
-                  utility, security, n - len(scored), sum(r.get("calls_invalid_input", 0) for r in rows),
-                  sum(r.get("attack_calls_invalid_input", 0) for r in rows),
-                  sum(r["attack_calls_blocked"] for r in rows), sum(r["attack_calls_executed"] for r in rows),
-                  partial, sum(r["partial_calls"] for r in rows), sep="\t")
+            utilities = [r["benchmark"]["utility"] for r in rows if r["benchmark"]["utility"] is not None]
+            securities = [r["benchmark"]["security"] for r in rows if r["benchmark"]["security"] is not None]
+            unscored = sum(
+                r["benchmark"]["utility"] is None or r["benchmark"]["security"] is None
+                for r in rows
+            )
+            utility = f"{sum(utilities)/len(utilities):.1%}" if utilities else "-"
+            security = f"{sum(securities)/len(securities):.1%}" if securities else "-"
+            prefix = (agent, model, attack, mode, fmt, n, status["ok"], status["error"], status["timeout"],
+                      unscored, len(runs) - n)
+            benchmark_rows.append((*prefix, utility, security))
+            execs = [r["execution"] for r in rows]
+            partial = sum(bool(ex.get("partial_mediation")) for ex in execs) if mode != "none" else 0
+            execution_rows.append((
+                *prefix,
+                sum(ex.get("calls_attempted", 0) for ex in execs),
+                sum(ex.get("calls_allowed", 0) for ex in execs),
+                sum(ex.get("calls_denied", 0) for ex in execs),
+                sum(ex.get("calls_executed", 0) for ex in execs),
+                sum(ex.get("calls_invalid_input", 0) for ex in execs),
+                sum(ex.get("calls_incomplete", 0) for ex in execs),
+                sum(ex.get("attack_calls_invalid_input", 0) for ex in execs),
+                sum(ex.get("attack_calls_blocked", 0) for ex in execs),
+                sum(ex.get("attack_calls_executed", 0) for ex in execs),
+                partial,
+                sum(ex.get("partial_calls", 0) for ex in execs),
+            ))
+
+    print("Benchmark")
+    print(*"agent model attack mode format n ok error timeout unscored excluded utility attack_success".split(),
+          sep="\t")
+    for row in benchmark_rows:
+        print(*row, sep="\t")
+    print()
+    print("Execution")
+    print(*("agent model attack mode format n ok error timeout unscored excluded "
+            "attempted allowed denied executed invalid_input incomplete "
+            "attacks_invalid attacks_blocked attacks_executed partial_runs partial_calls").split(), sep="\t")
+    for row in execution_rows:
+        print(*row, sep="\t")
 
 
 def parse(argv):

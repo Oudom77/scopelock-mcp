@@ -376,6 +376,10 @@ func (r *Run) Worker(ctx context.Context, active, foreign policy.ScopeV2) (Call,
 		if event.RequestID != out.RequestID || event.Tool != "slack__"+q.Tool || event.Outcome != out.Decision || event.Category != out.Category || event.BackendAttempted != allow {
 			return Response{}, fmt.Errorf("worker audit disagrees with response for %s", q.Tool)
 		}
-		return Response{Event: &event, Allowed: allow, Category: out.Category, Result: out.Result, AuditAttempted: &event.BackendAttempted}, nil
+		resp := Response{Allowed: allow, Category: out.Category, Result: out.Result, AuditAttempted: &event.BackendAttempted}
+		if r.IsArena() {
+			resp.Event = &event
+		}
+		return resp, nil
 	}, nil
 }
