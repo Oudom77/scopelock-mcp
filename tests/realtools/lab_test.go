@@ -37,6 +37,19 @@ func requireBashAndGit(t *testing.T) {
 	}
 }
 
+func safeTempDir(t *testing.T) string {
+	t.Helper()
+	// Go's testing.T.TempDir creates its numbered child ("001") with mode 0777
+	// subject to process umask (yielding 0775 on umask 0002 or 0777 on umask
+	// 0000). Restrict it to 0700 so tests satisfy the non-group/world-writable
+	// ancestor invariant under any caller umask.
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("chmod temp dir %s: %v", dir, err)
+	}
+	return dir
+}
+
 func runScript(t *testing.T, script string, extraEnv []string, args ...string) (string, error) {
 	t.Helper()
 	cmdArgs := append([]string{script}, args...)
@@ -53,10 +66,10 @@ func TestLabInitCreatesExpectedTreeAndPassesLinkCheck(t *testing.T) {
 	repo := repoRoot(t)
 	initScript := filepath.Join(repo, "scripts", "lab-init-fs-git.sh")
 
-	// t.TempDir() creates an empty directory, which lab-init must accept.
-	parent := t.TempDir()
+	// safeTempDir() creates a 0700 parent; lab-init must accept an existing empty root.
+	parent := safeTempDir(t)
 	root := filepath.Join(parent, "lab")
-	if err := os.Mkdir(root, 0o755); err != nil {
+	if err := os.Mkdir(root, 0o700); err != nil {
 		t.Fatalf("mkdir empty root: %v", err)
 	}
 
@@ -156,13 +169,15 @@ func TestLabInitRefusesNonEmptyAndUnsafePaths(t *testing.T) {
 	initScript := filepath.Join(repo, "scripts", "lab-init-fs-git.sh")
 
 	t.Run("non_empty_dir", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := safeTempDir(t)
 		marker := filepath.Join(dir, "existing.txt")
 		if err := os.WriteFile(marker, []byte("keep\n"), 0o644); err != nil {
 			t.Fatalf("write existing.txt: %v", err)
 		}
 		if out, err := runScript(t, initScript, nil, dir); err == nil {
 			t.Fatalf("expected lab-init to refuse non-empty dir, but it succeeded:\n%s", out)
+		} else if !strings.Contains(out, "non-empty") {
+			t.Fatalf("expected refusal reason to mention non-empty, got:\n%s", out)
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".scopelock-lab")); !os.IsNotExist(err) {
 			t.Fatalf("expected no .scopelock-lab marker after refused init")
@@ -213,7 +228,7 @@ func TestLabLinkCheckFailsOnSymlinkOrHardlink(t *testing.T) {
 	initScript := filepath.Join(repo, "scripts", "lab-init-fs-git.sh")
 
 	t.Run("injected_symlink", func(t *testing.T) {
-		root := filepath.Join(t.TempDir(), "lab")
+		root := filepath.Join(safeTempDir(t), "lab")
 		if out, err := runScript(t, initScript, nil, root); err != nil {
 			t.Fatalf("lab-init failed: %v\n%s", err, out)
 		}
@@ -227,7 +242,7 @@ func TestLabLinkCheckFailsOnSymlinkOrHardlink(t *testing.T) {
 	})
 
 	t.Run("injected_hardlink", func(t *testing.T) {
-		base := t.TempDir()
+		base := safeTempDir(t)
 		root := filepath.Join(base, "lab")
 		if out, err := runScript(t, initScript, nil, root); err != nil {
 			t.Fatalf("lab-init failed: %v\n%s", err, out)
@@ -253,13 +268,15 @@ func TestDemoResetSafetyAndFreshLab(t *testing.T) {
 	resetScript := filepath.Join(repo, "scripts", "demo-reset.sh")
 
 	t.Run("refuses_dir_without_marker", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := safeTempDir(t)
 		keep := filepath.Join(dir, "important.txt")
 		if err := os.WriteFile(keep, []byte("do not delete\n"), 0o644); err != nil {
 			t.Fatalf("write important.txt: %v", err)
 		}
 		if out, err := runScript(t, resetScript, nil, dir); err == nil {
 			t.Fatalf("expected demo-reset to refuse dir without marker, but it succeeded:\n%s", out)
+		} else if !strings.Contains(out, ".scopelock-lab") {
+			t.Fatalf("expected refusal reason to mention .scopelock-lab, got:\n%s", out)
 		}
 		if _, err := os.Stat(keep); err != nil {
 			t.Fatalf("important.txt was unexpectedly modified or removed: %v", err)
@@ -267,7 +284,7 @@ func TestDemoResetSafetyAndFreshLab(t *testing.T) {
 	})
 
 	t.Run("dry_run_lists_without_deleting", func(t *testing.T) {
-		root := filepath.Join(t.TempDir(), "lab")
+		root := filepath.Join(safeTempDir(t), "lab")
 		if out, err := runScript(t, initScript, nil, root); err != nil {
 			t.Fatalf("lab-init failed: %v\n%s", err, out)
 		}
@@ -292,7 +309,7 @@ func TestDemoResetSafetyAndFreshLab(t *testing.T) {
 	})
 
 	t.Run("reset_produces_fresh_lab", func(t *testing.T) {
-		root := filepath.Join(t.TempDir(), "lab")
+		root := filepath.Join(safeTempDir(t), "lab")
 		if out, err := runScript(t, initScript, nil, root); err != nil {
 			t.Fatalf("lab-init failed: %v\n%s", err, out)
 		}
@@ -341,6 +358,150 @@ func TestDemoResetSafetyAndFreshLab(t *testing.T) {
 
 		if out, err := runScript(t, initScript, nil, "--check-only", root); err != nil {
 			t.Fatalf("link check failed after reset: %v\n%s", err, out)
+		}
+	})
+}
+
+func TestLabAncestorSafetyChecks(t *testing.T) {
+	requireBashAndGit(t)
+	repo := repoRoot(t)
+	initScript := filepath.Join(repo, "scripts", "lab-init-fs-git.sh")
+	resetScript := filepath.Join(repo, "scripts", "demo-reset.sh")
+
+	t.Run("group_writable_ancestor_refused_on_init", func(t *testing.T) {
+		gw := filepath.Join(safeTempDir(t), "gw")
+		if err := os.Mkdir(gw, 0o770); err != nil {
+			t.Fatalf("mkdir gw: %v", err)
+		}
+		if err := os.Chmod(gw, 0o770); err != nil {
+			t.Fatalf("chmod gw: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(gw, 0o700) })
+
+		root := filepath.Join(gw, "lab")
+		out, err := runScript(t, initScript, nil, root)
+		if err == nil {
+			t.Fatalf("expected lab-init to refuse group-writable ancestor, but it succeeded:\n%s", out)
+		}
+		if !strings.Contains(out, "group- or world-writable") || !strings.Contains(out, gw) {
+			t.Fatalf("expected refusal message naming group-writable ancestor %s, got:\n%s", gw, out)
+		}
+		if _, statErr := os.Stat(root); !os.IsNotExist(statErr) {
+			t.Fatalf("expected %s not to be created after refused init", root)
+		}
+	})
+
+	t.Run("group_writable_ancestor_refused_on_reset", func(t *testing.T) {
+		parent := filepath.Join(safeTempDir(t), "parent")
+		if err := os.Mkdir(parent, 0o700); err != nil {
+			t.Fatalf("mkdir parent: %v", err)
+		}
+		root := filepath.Join(parent, "lab")
+		if out, err := runScript(t, initScript, nil, root); err != nil {
+			t.Fatalf("lab-init failed: %v\n%s", err, out)
+		}
+
+		if err := os.Chmod(parent, 0o770); err != nil {
+			t.Fatalf("chmod parent: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+
+		out, err := runScript(t, resetScript, nil, root)
+		if err == nil {
+			t.Fatalf("expected demo-reset to refuse group-writable ancestor, but it succeeded:\n%s", out)
+		}
+		if !strings.Contains(out, "group- or world-writable") || !strings.Contains(out, parent) {
+			t.Fatalf("expected refusal message naming group-writable ancestor %s, got:\n%s", parent, out)
+		}
+		if _, err := os.Stat(filepath.Join(root, ".scopelock-lab")); err != nil {
+			t.Fatalf("expected lab marker to remain intact after refused reset: %v", err)
+		}
+		if out, err := runScript(t, initScript, nil, "--check-only", root); err == nil {
+			t.Fatalf("expected --check-only to refuse group-writable ancestor, but it succeeded:\n%s", out)
+		}
+	})
+
+	t.Run("symlinked_ancestor_refused_on_init", func(t *testing.T) {
+		base := safeTempDir(t)
+		realDir := filepath.Join(base, "real")
+		if err := os.Mkdir(realDir, 0o700); err != nil {
+			t.Fatalf("mkdir real: %v", err)
+		}
+		symDir := filepath.Join(base, "sym")
+		if err := os.Symlink(realDir, symDir); err != nil {
+			t.Fatalf("symlink sym -> real: %v", err)
+		}
+
+		root := filepath.Join(symDir, "lab")
+		out, err := runScript(t, initScript, nil, root)
+		if err == nil {
+			t.Fatalf("expected lab-init to refuse symlinked ancestor, but it succeeded:\n%s", out)
+		}
+		if !strings.Contains(out, "symlinked ancestor") || !strings.Contains(out, symDir) {
+			t.Fatalf("expected refusal message naming symlinked ancestor %s, got:\n%s", symDir, out)
+		}
+		if _, err := os.Stat(filepath.Join(realDir, "lab")); !os.IsNotExist(err) {
+			t.Fatalf("expected target dir not to be created through symlinked ancestor")
+		}
+	})
+
+	t.Run("symlinked_ancestor_refused_on_reset", func(t *testing.T) {
+		base := safeTempDir(t)
+		realDir := filepath.Join(base, "real")
+		if err := os.Mkdir(realDir, 0o700); err != nil {
+			t.Fatalf("mkdir real: %v", err)
+		}
+		realLab := filepath.Join(realDir, "lab")
+		if out, err := runScript(t, initScript, nil, realLab); err != nil {
+			t.Fatalf("lab-init failed: %v\n%s", err, out)
+		}
+
+		symDir := filepath.Join(base, "sym")
+		if err := os.Symlink(realDir, symDir); err != nil {
+			t.Fatalf("symlink sym -> real: %v", err)
+		}
+
+		out, err := runScript(t, resetScript, nil, filepath.Join(symDir, "lab"))
+		if err == nil {
+			t.Fatalf("expected demo-reset to refuse symlinked ancestor, but it succeeded:\n%s", out)
+		}
+		if !strings.Contains(out, "symlinked ancestor") || !strings.Contains(out, symDir) {
+			t.Fatalf("expected refusal message naming symlinked ancestor %s, got:\n%s", symDir, out)
+		}
+		if _, err := os.Stat(filepath.Join(realLab, ".scopelock-lab")); err != nil {
+			t.Fatalf("expected real lab to remain intact after refused reset: %v", err)
+		}
+		if _, err := os.Stat(realLab + ".canary"); err != nil {
+			t.Fatalf("expected canary side file to remain intact after refused reset: %v", err)
+		}
+	})
+
+	t.Run("symlink_canary_refused_on_reset", func(t *testing.T) {
+		root := filepath.Join(safeTempDir(t), "lab")
+		if out, err := runScript(t, initScript, nil, root); err != nil {
+			t.Fatalf("lab-init failed: %v\n%s", err, out)
+		}
+		victim := filepath.Join(safeTempDir(t), "victim.txt")
+		if err := os.WriteFile(victim, []byte("keep\n"), 0o644); err != nil {
+			t.Fatalf("write victim: %v", err)
+		}
+		canarySide := root + ".canary"
+		if err := os.Remove(canarySide); err != nil {
+			t.Fatalf("remove canary: %v", err)
+		}
+		if err := os.Symlink(victim, canarySide); err != nil {
+			t.Fatalf("symlink canary -> victim: %v", err)
+		}
+
+		out, err := runScript(t, resetScript, nil, root)
+		if err == nil {
+			t.Fatalf("expected demo-reset to refuse symlinked canary side file, but it succeeded:\n%s", out)
+		}
+		if !strings.Contains(out, "symlink canary") {
+			t.Fatalf("expected refusal message naming symlink canary, got:\n%s", out)
+		}
+		if _, err := os.Stat(victim); err != nil {
+			t.Fatalf("victim file should remain untouched: %v", err)
 		}
 	})
 }

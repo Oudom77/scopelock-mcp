@@ -34,7 +34,8 @@ This document covers the local demo lab, upstream MCP server builds, safety prec
    ```
 
    - Refuses if neither `<root>` nor `SCOPELOCK_LAB_DIR` is set.
-   - Refuses if `<root>` exists and is non-empty, if `<root>` is a symlink, or if `<root>` is `/`, `$HOME`, `/tmp`, inside the repository, or outside `$HOME` and `/tmp`.
+   - Refuses if `<root>` exists and is non-empty, contains `..` traversal, is a symlink, or is `/`, `$HOME`, `/tmp`, `~/.scopelock`, inside the repository, or outside `$HOME` and `/tmp`.
+   - Enforces the ancestor rule (see [Reset procedure](#reset-procedure)) via `scripts/lib-lab-paths.sh`.
 
 3. **Verify the link precondition before a demo**:
 
@@ -106,18 +107,20 @@ Per Finding 4 in [batch1-decision.md](tool-expansion/batch1-decision.md), ScopeL
 
 To hold this precondition in the demo lab:
 
-- `scripts/lab-init-fs-git.sh` verifies after initialization that `<root>` is not a symlink, no entry under `<root>` is a symlink (`find <root> -type l`), and no non-directory entry under `<root>` has more than one hard link (`find <root> ! -type d -links +1`). Any violation exits non-zero.
-- Operators should re-run `scripts/lab-init-fs-git.sh --check-only <root>` before each demo run.
+- `scripts/lab-init-fs-git.sh` verifies after initialization that `<root>` is not a symlink, no entry under `<root>` is a symlink (`find <root> -xdev -type l`), and no non-directory entry under `<root>` has more than one hard link (`find <root> -xdev ! -type d -links +1`). Any violation exits non-zero.
+- Operators should re-run `scripts/lab-init-fs-git.sh --check-only <root>` before each demo run (this also re-validates the ancestor chain).
 - The agent is not granted any tool that creates symlinks or hard links.
 
 ### Reset procedure
 
 `scripts/demo-reset.sh <root>` safely resets a disposable lab back to a clean initial state:
 
-- **Marker guard**: refuses to act unless `<root>` is an existing non-symlink directory containing a regular (non-symlink) `<root>/.scopelock-lab` marker file, and passes the same path safety checks as `lab-init-fs-git.sh` (refusing `/`, `$HOME`, `/tmp`, `~/.scopelock`, repository paths, and anything outside `$HOME` or `/tmp`).
+- **Ancestor rule and threat model** (shared with `scripts/lab-init-fs-git.sh` in `scripts/lib-lab-paths.sh`): every directory from the base (`$HOME` or `/tmp`, exclusive) down to `<root>`'s parent must be a real directory (not a symlink), owned by the current OS user, and neither group- nor world-writable. When `<root>` is under `/tmp`, `/tmp` itself must have the sticky bit set. With this invariant, no other OS user can swap an ancestor directory between validation and deletion; only the same OS user can swap an ancestor, which is outside the threat model.
+- **Marker guard**: refuses to act unless `<root>` is an existing non-symlink directory containing a regular (non-symlink) `<root>/.scopelock-lab` marker file, and passes the path exclusions (refusing `/`, `$HOME`, `/tmp`, `~/.scopelock`, repository paths, `..` traversal, and anything outside `$HOME` or `/tmp`).
+- **Pinned deletion (`-xdev`)**: rather than running `rm -rf` on an unpinned path, `demo-reset.sh` pins `<root>` via `cd -P`, verifies that `.`'s device:inode matches the validated target and that `./.scopelock-lab` is still a regular non-symlink file, removes contents relative to `.` with `find . -mindepth 1 -xdev -delete` (never crossing mount points), moves to `..`, verifies the parent device:inode and the basename's device:inode, and removes the empty directory with `rmdir`.
+- **Canary side file**: removed from the same pinned parent only if it is a regular file (not a symlink) owned by the current user.
 - **Dry run**: `scripts/demo-reset.sh --dry-run <root>` prints the paths that would be removed (`<root>` and `<root>.canary`) and the re-init command without deleting or modifying anything.
-- **Execution**: removes `<root>` and `<root>.canary`, then re-runs `scripts/lab-init-fs-git.sh <root>` to generate a fresh lab with a new random canary token and verified link precondition.
-- **Untouched state**: never touches server builds (`$SCOPELOCK_LAB_SERVERS` / `~/.cache/scopelock-lab/servers`), the repository, `~/.scopelock`, `secrets/`, or `state/`.
+- **Re-initialization and untouched state**: after removing the lab and canary side file, `demo-reset.sh` re-runs `scripts/lab-init-fs-git.sh <root>` to generate a fresh lab with a new random canary token and verified link precondition. It never touches server builds (`$SCOPELOCK_LAB_SERVERS` / `~/.cache/scopelock-lab/servers`), the repository, `~/.scopelock`, `secrets/`, or `state/`.
 
 ## Per-tool specifications
 

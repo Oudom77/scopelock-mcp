@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 0022
 
 # Initialize a disposable synthetic filesystem + git lab for ScopeLock real-tools
-# testing and demos, and verify the name-level link precondition (no symlinks
-# and no files with more than one hard link under <root>).
+# testing and demos, enforce ancestor safety invariants, and verify the
+# name-level link precondition (no symlinks and no files with more than one hard
+# link under <root>).
 
 usage() {
   cat <<'EOF'
 Usage: scripts/lab-init-fs-git.sh [--check-only] [<root>]
 
 Creates a disposable synthetic lab at <root> (default: $SCOPELOCK_LAB_DIR).
-Refuses if <root> is missing, exists and is non-empty, or is an unsafe path
-(/, $HOME, /tmp, the repository itself, or anything outside $HOME or /tmp).
+Refuses if <root> is missing, exists and is non-empty, is an unsafe path
+(/, $HOME, /tmp, ~/.scopelock, inside the repository, or outside $HOME or /tmp),
+or has any ancestor from the base ($HOME or /tmp, exclusive) down to the parent
+that is a symlink, not owned by the current user, or group-/world-writable.
 
 Options:
-  --check-only   Run only the link precondition check on an existing <root>.
+  --check-only   Run ancestor validation and the link precondition check on an
+                 existing <root>.
 EOF
 }
 
@@ -52,10 +57,10 @@ if [[ -z "$RAW_ROOT" ]]; then
   RAW_ROOT="${SCOPELOCK_LAB_DIR:-}"
 fi
 
-if [[ -z "$RAW_ROOT" ]]; then
-  echo "error: lab root path required as argument or via SCOPELOCK_LAB_DIR" >&2
-  exit 1
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+# shellcheck source=scripts/lib-lab-paths.sh
+source "$SCRIPT_DIR/lib-lab-paths.sh"
 
 check_links() {
   local target="$1"
@@ -71,7 +76,7 @@ check_links() {
   fi
 
   local symlinks
-  symlinks="$(find "$target" -type l -print)"
+  symlinks="$(find "$target" -xdev -type l -print)"
   if [[ -n "$symlinks" ]]; then
     echo "error: link check failed: symlinks found under $target:" >&2
     printf '%s\n' "$symlinks" >&2
@@ -79,7 +84,7 @@ check_links() {
   fi
 
   local hardlinks
-  hardlinks="$(find "$target" ! -type d -links +1 -print)"
+  hardlinks="$(find "$target" -xdev ! -type d -links +1 -print)"
   if [[ -n "$hardlinks" ]]; then
     echo "error: link check failed: files with hard link count > 1 found under $target:" >&2
     printf '%s\n' "$hardlinks" >&2
@@ -90,44 +95,16 @@ check_links() {
 }
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  if [[ -L "$RAW_ROOT" ]]; then
-    echo "error: link check failed: lab root itself is a symlink: $RAW_ROOT" >&2
-    exit 1
-  fi
-  ROOT="$(realpath -m "$RAW_ROOT")"
-  check_links "$ROOT"
+  lab_validate_root "$RAW_ROOT" "$REPO_ROOT" 1
+  check_links "$LAB_ROOT"
   exit 0
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-HOME_REAL="$(realpath "${HOME:?HOME must be set}")"
-TMP_REAL="$(realpath /tmp)"
+lab_validate_root "$RAW_ROOT" "$REPO_ROOT" 0
+ROOT="$LAB_ROOT"
 
-if [[ -L "$RAW_ROOT" ]]; then
-  echo "error: refusing symlink as lab root: $RAW_ROOT" >&2
-  exit 1
-fi
-
-ROOT="$(realpath -m "$RAW_ROOT")"
-# Strip any trailing slash (except root "/").
-if [[ "$ROOT" != "/" ]]; then
-  ROOT="${ROOT%/}"
-fi
-
-# Safety checks on target path.
-if [[ "$ROOT" == "/" || "$ROOT" == "$HOME_REAL" || "$ROOT" == "/tmp" || "$ROOT" == "$TMP_REAL" ]]; then
-  echo "error: refusing unsafe lab root: $ROOT" >&2
-  exit 1
-fi
-
-if [[ "$ROOT" == "$REPO_ROOT" || "$ROOT" == "$REPO_ROOT/"* ]]; then
-  echo "error: refusing lab root inside repository: $ROOT" >&2
-  exit 1
-fi
-
-if [[ "$ROOT" != "$HOME_REAL/"* && "$ROOT" != "/tmp/"* && "$ROOT" != "$TMP_REAL/"* ]]; then
-  echo "error: refusing lab root outside \$HOME or /tmp: $ROOT" >&2
+if [[ -L "$ROOT" ]]; then
+  echo "error: refusing symlink as lab root: $ROOT" >&2
   exit 1
 fi
 
@@ -147,10 +124,31 @@ if [[ -L "$CANARY_SIDE_FILE" ]]; then
   echo "error: refusing symlink canary side file: $CANARY_SIDE_FILE" >&2
   exit 1
 fi
+if [[ -e "$CANARY_SIDE_FILE" ]]; then
+  if [[ ! -f "$CANARY_SIDE_FILE" ]]; then
+    echo "error: refusing non-regular canary side file: $CANARY_SIDE_FILE" >&2
+    exit 1
+  fi
+  if [[ "$(stat -c '%u' "$CANARY_SIDE_FILE")" != "$(id -u)" ]]; then
+    echo "error: refusing canary side file not owned by current user: $CANARY_SIDE_FILE" >&2
+    exit 1
+  fi
+fi
 
 if ! command -v git >/dev/null 2>&1; then
   echo "error: required command not found: git" >&2
   exit 1
+fi
+
+# Safely create any missing ancestors with mode 0755 and re-validate the entire chain.
+lab_ensure_ancestors "$REPO_ROOT"
+
+if [[ -L "$ROOT" ]]; then
+  echo "error: refusing symlink as lab root: $ROOT" >&2
+  exit 1
+fi
+if [[ ! -d "$ROOT" ]]; then
+  mkdir -m 0755 -- "$ROOT"
 fi
 
 mkdir -p "$ROOT/evidence" "$ROOT/private" "$ROOT/reports" "$ROOT/repos/audit-target" "$ROOT/repos/other"

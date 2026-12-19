@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Reset a ScopeLock demo lab directory created by scripts/lab-init-fs-git.sh.
-# Only acts on a directory containing the .scopelock-lab marker file.
+# Only acts on a directory containing the .scopelock-lab marker file whose
+# ancestor chain satisfies the lab path invariants (see scripts/lib-lab-paths.sh).
 # Never touches server builds, the repository, ~/.scopelock, secrets/, or state/.
 
 usage() {
@@ -52,48 +53,22 @@ if [[ -z "$RAW_ROOT" ]]; then
   RAW_ROOT="${SCOPELOCK_LAB_DIR:-}"
 fi
 
-if [[ -z "$RAW_ROOT" ]]; then
-  echo "error: lab root path required as argument or via SCOPELOCK_LAB_DIR" >&2
-  exit 1
-fi
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-HOME_REAL="$(realpath "${HOME:?HOME must be set}")"
-TMP_REAL="$(realpath /tmp)"
+# shellcheck source=scripts/lib-lab-paths.sh
+source "$SCRIPT_DIR/lib-lab-paths.sh"
 
-if [[ -L "$RAW_ROOT" ]]; then
-  echo "error: refusing to reset symlink: $RAW_ROOT" >&2
+# Validate path safety and every ancestor from base (exclusive) to parent (inclusive).
+lab_validate_root "$RAW_ROOT" "$REPO_ROOT" 1
+ROOT="$LAB_ROOT"
+PARENT="$LAB_PARENT"
+
+if [[ -L "$ROOT" ]]; then
+  echo "error: refusing to reset symlink: $ROOT" >&2
   exit 1
 fi
-
-if [[ ! -d "$RAW_ROOT" ]]; then
-  echo "error: lab directory does not exist: $RAW_ROOT" >&2
-  exit 1
-fi
-
-ROOT="$(realpath "$RAW_ROOT")"
-if [[ "$ROOT" != "/" ]]; then
-  ROOT="${ROOT%/}"
-fi
-
-if [[ "$ROOT" == "/" || "$ROOT" == "$HOME_REAL" || "$ROOT" == "/tmp" || "$ROOT" == "$TMP_REAL" ]]; then
-  echo "error: refusing to reset unsafe path: $ROOT" >&2
-  exit 1
-fi
-
-if [[ "$ROOT" == "$REPO_ROOT" || "$ROOT" == "$REPO_ROOT/"* ]]; then
-  echo "error: refusing to reset path inside repository: $ROOT" >&2
-  exit 1
-fi
-
-if [[ "$ROOT" == "$HOME_REAL/.scopelock" || "$ROOT" == "$HOME_REAL/.scopelock/"* ]]; then
-  echo "error: refusing to reset ~/.scopelock path: $ROOT" >&2
-  exit 1
-fi
-
-if [[ "$ROOT" != "$HOME_REAL/"* && "$ROOT" != "/tmp/"* && "$ROOT" != "$TMP_REAL/"* ]]; then
-  echo "error: refusing to reset path outside \$HOME or /tmp: $ROOT" >&2
+if [[ ! -d "$ROOT" ]]; then
+  echo "error: lab directory does not exist: $ROOT" >&2
   exit 1
 fi
 
@@ -103,16 +78,34 @@ if [[ -L "$MARKER" || ! -f "$MARKER" ]]; then
   exit 1
 fi
 
-CANARY_SIDE_FILE="${ROOT}.canary"
-if [[ -d "$CANARY_SIDE_FILE" ]]; then
-  echo "error: refusing because canary side path is a directory: $CANARY_SIDE_FILE" >&2
+UID_NOW="$(id -u)"
+PINNED_ROOT_DEVINO="$(stat -c '%d:%i' "$ROOT")"
+PINNED_PARENT_DEVINO="$(stat -c '%d:%i' "$PARENT")"
+ROOT_BASE="$(basename "$ROOT")"
+CANARY_BASE="${ROOT_BASE}.canary"
+CANARY_SIDE_FILE="$PARENT/$CANARY_BASE"
+
+HAS_CANARY=0
+if [[ -L "$CANARY_SIDE_FILE" ]]; then
+  echo "error: refusing symlink canary side file: $CANARY_SIDE_FILE" >&2
   exit 1
+fi
+if [[ -e "$CANARY_SIDE_FILE" ]]; then
+  if [[ ! -f "$CANARY_SIDE_FILE" ]]; then
+    echo "error: refusing non-regular canary side file: $CANARY_SIDE_FILE" >&2
+    exit 1
+  fi
+  if [[ "$(stat -c '%u' "$CANARY_SIDE_FILE")" != "$UID_NOW" ]]; then
+    echo "error: refusing canary side file not owned by current user: $CANARY_SIDE_FILE" >&2
+    exit 1
+  fi
+  HAS_CANARY=1
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Dry run — would remove:"
   echo "  $ROOT"
-  if [[ -e "$CANARY_SIDE_FILE" || -L "$CANARY_SIDE_FILE" ]]; then
+  if [[ "$HAS_CANARY" -eq 1 ]]; then
     echo "  $CANARY_SIDE_FILE"
   fi
   echo "Dry run — would re-run:"
@@ -120,9 +113,56 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-rm -rf "$ROOT"
-if [[ -e "$CANARY_SIDE_FILE" || -L "$CANARY_SIDE_FILE" ]]; then
-  rm -f "$CANARY_SIDE_FILE"
+# Pin the lab root as cwd, verify its dev:ino and marker relative to '.', and
+# remove contents relative to '.' without crossing mount points (-xdev).
+cd -P -- "$ROOT"
+CUR_DEVINO="$(stat -c '%d:%i' .)"
+if [[ "$CUR_DEVINO" != "$PINNED_ROOT_DEVINO" ]]; then
+  echo "error: lab root changed before deletion (expected $PINNED_ROOT_DEVINO, got $CUR_DEVINO)" >&2
+  exit 1
+fi
+if [[ ! -f ./.scopelock-lab || -L ./.scopelock-lab ]]; then
+  echo "error: .scopelock-lab marker missing or symlinked inside pinned lab root" >&2
+  exit 1
+fi
+
+find . -mindepth 1 -xdev -delete
+
+# Return to the parent directory, verify it matches the pinned parent dev:ino,
+# re-check the basename dev:ino, and rmdir the now-empty lab root.
+cd -P -- ..
+CUR_PARENT_DEVINO="$(stat -c '%d:%i' .)"
+if [[ "$CUR_PARENT_DEVINO" != "$PINNED_PARENT_DEVINO" ]]; then
+  echo "error: parent directory changed during reset (expected $PINNED_PARENT_DEVINO, got $CUR_PARENT_DEVINO)" >&2
+  exit 1
+fi
+if [[ -L "./$ROOT_BASE" || ! -d "./$ROOT_BASE" ]]; then
+  echo "error: lab root entry changed to symlink or non-directory before rmdir: $ROOT_BASE" >&2
+  exit 1
+fi
+BASE_DEVINO="$(stat -c '%d:%i' "./$ROOT_BASE")"
+if [[ "$BASE_DEVINO" != "$PINNED_ROOT_DEVINO" ]]; then
+  echo "error: lab root dev:ino changed before rmdir (expected $PINNED_ROOT_DEVINO, got $BASE_DEVINO)" >&2
+  exit 1
+fi
+rmdir -- "./$ROOT_BASE"
+
+# Remove canary side file only if it is a regular file (not a symlink), owned by
+# the current user, in the same pinned parent directory.
+if [[ -L "./$CANARY_BASE" ]]; then
+  echo "error: refusing to remove symlink canary side file: $CANARY_BASE" >&2
+  exit 1
+fi
+if [[ -e "./$CANARY_BASE" ]]; then
+  if [[ ! -f "./$CANARY_BASE" ]]; then
+    echo "error: refusing to remove non-regular canary side file: $CANARY_BASE" >&2
+    exit 1
+  fi
+  if [[ "$(stat -c '%u' "./$CANARY_BASE")" != "$UID_NOW" ]]; then
+    echo "error: refusing to remove canary side file not owned by current user: $CANARY_BASE" >&2
+    exit 1
+  fi
+  rm -f -- "./$CANARY_BASE"
 fi
 
 exec "$SCRIPT_DIR/lab-init-fs-git.sh" "$ROOT"
