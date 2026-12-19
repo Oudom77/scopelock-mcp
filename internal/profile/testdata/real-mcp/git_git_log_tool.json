@@ -1,0 +1,57 @@
+{
+  "contract": "sha256:05a542520b0e19d6db27beb9b99079ae6a23a44c88145cc2f6eb1bd7da1778e6",
+  "definition": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Shows the commit log, newest commit first. For the latest commits, pass only repo_path (and optionally max_count). start_timestamp and end_timestamp are optional filters for a date range: omit them unless a specific period is asked for, because a range that holds no commits returns none.",
+    "inputSchema": {
+      "properties": {
+        "end_timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional: only show commits at or before this time. Omit for no upper bound. Accepts: ISO 8601 format (e.g., '2024-01-15T14:30:25'), relative dates (e.g., '2 weeks ago', 'yesterday'), or absolute dates (e.g., '2024-01-15', 'Jan 15 2024')"
+        },
+        "max_count": {
+          "default": 10,
+          "description": "Maximum number of commits to show. Must be at least 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "repo_path": {
+          "description": "The path to the Git repository.",
+          "type": "string"
+        },
+        "start_timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional: only show commits at or after this time. Omit for no lower bound. Accepts: ISO 8601 format (e.g., '2024-01-15T14:30:25'), relative dates (e.g., '2 weeks ago', 'yesterday'), or absolute dates (e.g., '2024-01-15', 'Jan 15 2024')"
+        }
+      },
+      "required": [
+        "repo_path"
+      ],
+      "type": "object"
+    },
+    "name": "git_log",
+    "outputSchema": null,
+    "title": null
+  }
+}

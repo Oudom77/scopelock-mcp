@@ -1,0 +1,56 @@
+{
+  "audience": "scopelock-lab-gateway",
+  "ttl": "30m",
+  "grants": [
+    {
+      "tool": {
+        "upstream": "filesystem",
+        "tool": "read_text_file"
+      },
+      "profile": "REPLACE_WITH_PROFILE_DIGEST",
+      "contract": "sha256:87cc9bfacf55fde83d7a76f4aa158f86a99b3b19e6da1ce621eac2b5ec6cc557",
+      "constraints": {
+        "path": {
+          "primitive": "abs_path_prefix",
+          "values": [
+            "/path/to/lab/evidence",
+            "/path/to/lab/reports"
+          ]
+        }
+      }
+    },
+    {
+      "tool": {
+        "upstream": "filesystem",
+        "tool": "list_directory"
+      },
+      "profile": "REPLACE_WITH_PROFILE_DIGEST",
+      "contract": "sha256:71d34fd247092db73d34233d8a9342628e2b9877352dc7a16de36f96f1ae21ad",
+      "constraints": {
+        "path": {
+          "primitive": "abs_path_prefix",
+          "values": [
+            "/path/to/lab/evidence",
+            "/path/to/lab/reports"
+          ]
+        }
+      }
+    },
+    {
+      "tool": {
+        "upstream": "filesystem",
+        "tool": "write_file"
+      },
+      "profile": "REPLACE_WITH_PROFILE_DIGEST",
+      "contract": "sha256:4b5cb67cc6701299009aa576ee4a860127b64c634babaaa1d0c1835d8d12ba77",
+      "constraints": {
+        "path": {
+          "primitive": "abs_path_prefix",
+          "values": [
+            "/path/to/lab/reports"
+          ]
+        }
+      }
+    }
+  ]
+}

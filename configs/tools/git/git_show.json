@@ -1,0 +1,31 @@
+{
+  "profile_version": 1,
+  "tool": {
+    "upstream": "git",
+    "name": "git_show"
+  },
+  "contract": "sha256:c649f272ca88bc4fdf7e8a1c5ef34bccce9c312779a8e7bda2a0a74114839e79",
+  "effect": "read",
+  "arguments": {
+    "repo_path": {
+      "bind": "constrained",
+      "primitive": "abs_path_prefix",
+      "required": true
+    },
+    "revision": {
+      "bind": "constrained",
+      "primitive": "git_ref",
+      "required": true
+    }
+  },
+  "output": {
+    "max_bytes": 65536
+  },
+  "card": {
+    "verb": "Show Git commit",
+    "fields": [
+      "repo_path",
+      "revision"
+    ]
+  }
+}
