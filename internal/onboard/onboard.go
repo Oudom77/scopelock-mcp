@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -27,6 +28,14 @@ import (
 const (
 	defaultAudience = "scopelock-lab-gateway"
 	defaultTTL      = "30m"
+)
+
+// runRegistryCommand and writePolicyFileFn point to the production registry
+// command and policy writer; package-internal tests may wrap them to inject
+// failures during atomic commit / rollback tests.
+var (
+	runRegistryCommand = registry.Command
+	writePolicyFileFn  = writePolicyFile
 )
 
 // Options configures one invocation of the guided onboarding workflow.
@@ -59,8 +68,22 @@ type policyFileDoc struct {
 	Artifacts []string       `json:"artifacts,omitempty"`
 }
 
+type stagedTool struct {
+	ToolName    string
+	Live        *mcp.Tool
+	Profile     *profile.Profile
+	Constraints map[string]policy.Constraint
+}
+
 // Run executes the guided onboarding workflow for one upstream MCP server.
 func Run(ctx context.Context, opts Options) error {
+	if err := run(ctx, opts); err != nil {
+		return sanitizeErr(err)
+	}
+	return nil
+}
+
+func run(ctx context.Context, opts Options) error {
 	if opts.Root == "" {
 		opts.Root = "."
 	}
@@ -254,11 +277,11 @@ func Run(ctx context.Context, opts Options) error {
 			if src.Credential != "" {
 				addArgs = append(addArgs, "--credential", src.Credential)
 			}
-			if err := registry.Command(opts.Root, io.Discard, addArgs); err != nil {
+			if err := runRegistryCommand(opts.Root, io.Discard, addArgs); err != nil {
 				return err
 			}
 		}
-		if err := registry.Command(opts.Root, io.Discard, []string{"tools", "discover", upstream}); err != nil {
+		if err := runRegistryCommand(opts.Root, io.Discard, []string{"tools", "discover", upstream}); err != nil {
 			return err
 		}
 		m, err := registry.Load(opts.Root, issuerPub)
@@ -280,7 +303,7 @@ func Run(ctx context.Context, opts Options) error {
 	slices.Sort(toolNames)
 
 	if len(toolNames) == 0 {
-		fmt.Fprintf(opts.Out, "Upstream %q advertised no tools.\n", upstream)
+		fmt.Fprintf(opts.Out, "Upstream %q advertised no tools.\n", safe(upstream))
 		return nil
 	}
 
@@ -310,33 +333,22 @@ func Run(ctx context.Context, opts Options) error {
 		modeNote = "DRY RUN — no files or registry entries will be modified"
 	}
 	fmt.Fprintf(opts.Out, "Upstream: %s (%s) — %d tool(s) discovered (%s)\n",
-		upstream, transportLabel, len(toolNames), modeNote)
+		safe(upstream), transportLabel, len(toolNames), modeNote)
 	renderStatusTable(opts.Out, "Discovered tools:", initialRows)
 
-	type approvedRecord struct {
-		ToolName    string
-		Profile     *profile.Profile
-		Constraints map[string]policy.Constraint
-	}
-	var approved []approvedRecord
+	// Phase 1: Review, validate, and stage all selected tools BEFORE touching
+	// any profile file, binding, enable, or policy file.
+	var staged []stagedTool
 
 	switch {
 	case af != nil:
 		// Non-interactive (or dry-run) --approve-file path.
-		// Pre-validate every entry atomically before modifying any tool state.
 		afToolNames := make([]string, 0, len(af.Tools))
 		for name := range af.Tools {
 			afToolNames = append(afToolNames, name)
 		}
 		slices.Sort(afToolNames)
 
-		type validatedEntry struct {
-			name        string
-			live        *mcp.Tool
-			prof        *profile.Profile
-			constraints map[string]policy.Constraint
-		}
-		validated := make([]validatedEntry, 0, len(afToolNames))
 		for _, name := range afToolNames {
 			live := liveByName[name]
 			if !opts.DryRun && statusByTool[name] != "" && statusByTool[name] != string(registry.Quarantined) {
@@ -346,34 +358,36 @@ func Run(ctx context.Context, opts Options) error {
 			if err != nil {
 				return err
 			}
-			validated = append(validated, validatedEntry{
-				name:        name,
-				live:        live,
-				prof:        prof,
-				constraints: constraints,
+			// Check existing profile file on disk: refuse in non-interactive mode if it differs.
+			profPath, existingRaw, proposedRaw, differs, err := existingProfileDiff(opts.Root, upstream, name, prof)
+			if err != nil {
+				return err
+			}
+			if differs {
+				renderProfileDiff(opts.Out, profPath, existingRaw, proposedRaw)
+				return fmt.Errorf("onboard: existing profile %s differs from approve-file for %s/%s; refusing to overwrite", profPath, upstream, name)
+			}
+			staged = append(staged, stagedTool{
+				ToolName:    name,
+				Live:        live,
+				Profile:     prof,
+				Constraints: constraints,
 			})
 		}
 
-		for _, ve := range validated {
-			if err := renderToolDefinition(opts.Out, upstream, ve.live, ve.prof.Contract); err != nil {
+		for _, st := range staged {
+			if err := renderToolDefinition(opts.Out, upstream, st.Live, st.Profile.Contract); err != nil {
 				return err
 			}
-			renderUnrestrictedAndUnsupported(opts.Out, ve.prof, nil)
-			renderEffectiveAuthority(opts.Out, upstream, ve.prof, ve.constraints, false)
-			statusByTool[ve.name] = "approved"
+			renderUnrestrictedAndUnsupported(opts.Out, st.Profile, nil)
+			renderEffectiveAuthority(opts.Out, upstream, st.Profile, st.Constraints, false)
+			statusByTool[st.ToolName] = "approved"
 			if opts.DryRun {
-				fmt.Fprintf(opts.Out, "\n[dry-run] Validated %s/%s from approve file; no changes made.\n", upstream, ve.name)
-				continue
+				fmt.Fprintf(opts.Out, "\n[dry-run] Validated %s/%s from approve file; no changes made.\n", safe(upstream), safe(st.ToolName))
 			}
-			if err := applyToolApproval(opts.Root, opts.Out, upstream, ve.name, ve.prof); err != nil {
-				return err
-			}
-			statusByTool[ve.name] = string(registry.Enabled)
-			approved = append(approved, approvedRecord{
-				ToolName:    ve.name,
-				Profile:     ve.prof,
-				Constraints: ve.constraints,
-			})
+		}
+		if opts.DryRun {
+			staged = nil
 		}
 
 	case opts.DryRun:
@@ -401,11 +415,12 @@ func Run(ctx context.Context, opts Options) error {
 				}
 			}
 			renderEffectiveAuthority(opts.Out, upstream, &prop.Profile, previewConstraints, true)
-			fmt.Fprintf(opts.Out, "\n[dry-run] No changes made for %s/%s.\n", upstream, name)
+			fmt.Fprintf(opts.Out, "\n[dry-run] No changes made for %s/%s.\n", safe(upstream), safe(name))
 		}
 
 	default:
-		// Interactive review & per-tool explicit confirmation path.
+		// Interactive review, optional effect override, existing profile check,
+		// and per-tool explicit confirmation — staged before commit.
 		if reader == nil {
 			return errors.New("onboard: interactive mode requires an input reader")
 		}
@@ -416,7 +431,7 @@ func Run(ctx context.Context, opts Options) error {
 			}
 		}
 		if len(quarantined) == 0 {
-			fmt.Fprintf(opts.Out, "\nNo quarantined tools to review for upstream %q.\n", upstream)
+			fmt.Fprintf(opts.Out, "\nNo quarantined tools to review for upstream %q.\n", safe(upstream))
 			return nil
 		}
 
@@ -439,7 +454,8 @@ func Run(ctx context.Context, opts Options) error {
 			renderUnrestrictedAndUnsupported(opts.Out, &prop.Profile, prop)
 
 			if len(prop.BlockingReasons) > 0 {
-				fmt.Fprintf(opts.Out, "\nCannot approve %s/%s with proposed bindings (blocking issues above); leaving quarantined.\n", upstream, name)
+				fmt.Fprintf(opts.Out, "\nCannot approve %s/%s with proposed bindings (blocking issues above); leaving quarantined.\n",
+					safe(upstream), safe(name))
 				statusByTool[name] = string(registry.Quarantined)
 				continue
 			}
@@ -449,98 +465,148 @@ func Run(ctx context.Context, opts Options) error {
 				return err
 			}
 			if skipped {
-				fmt.Fprintf(opts.Out, "Skipped %s/%s — remains quarantined.\n", upstream, name)
+				fmt.Fprintf(opts.Out, "Skipped %s/%s — remains quarantined.\n", safe(upstream), safe(name))
 				statusByTool[name] = string(registry.Quarantined)
 				continue
 			}
 
-			renderEffectiveAuthority(opts.Out, upstream, &prop.Profile, constraints, false)
-
-			prompt := fmt.Sprintf("\nApprove and enable %s/%s? Type \"yes\" or %q to confirm (anything else declines): ",
-				upstream, name, name)
-			ans, err := promptLineAllowEOF(reader, opts.Out, prompt)
+			candidate := prop.Profile.Clone()
+			confirmed, err := confirmInteractiveTool(reader, opts.Out, upstream, name, candidate, constraints)
 			if err != nil {
 				return err
 			}
-			if ans != "yes" && ans != name {
-				fmt.Fprintf(opts.Out, "Declined %s/%s — remains quarantined.\n", upstream, name)
+			if !confirmed {
+				fmt.Fprintf(opts.Out, "Declined %s/%s — remains quarantined.\n", safe(upstream), safe(name))
 				statusByTool[name] = string(registry.Quarantined)
 				continue
 			}
 
-			statusByTool[name] = "approved"
-			if err := applyToolApproval(opts.Root, opts.Out, upstream, name, &prop.Profile); err != nil {
+			// If an existing profile file differs, show it and require explicit overwrite confirmation.
+			profPath, existingRaw, proposedRaw, differs, err := existingProfileDiff(opts.Root, upstream, name, candidate)
+			if err != nil {
 				return err
 			}
-			statusByTool[name] = string(registry.Enabled)
-			approved = append(approved, approvedRecord{
+			if differs {
+				renderProfileDiff(opts.Out, profPath, existingRaw, proposedRaw)
+				owPrompt := fmt.Sprintf("Overwrite existing profile %s? Type \"yes\" or \"overwrite\" to confirm (anything else keeps existing file and leaves tool quarantined): ", safe(profPath))
+				owAns, err := promptLineAllowEOF(reader, opts.Out, owPrompt)
+				if err != nil {
+					return err
+				}
+				if owAns != "yes" && owAns != "overwrite" {
+					fmt.Fprintf(opts.Out, "Kept existing profile — %s/%s remains quarantined.\n", safe(upstream), safe(name))
+					statusByTool[name] = string(registry.Quarantined)
+					continue
+				}
+			}
+
+			// Validate staged profile and allowed values right away before moving on.
+			verified, err := validateStagedTool(upstream, name, candidate, prop.Tool, constraints)
+			if err != nil {
+				return err
+			}
+			statusByTool[name] = "approved"
+			staged = append(staged, stagedTool{
 				ToolName:    name,
-				Profile:     prop.Profile.Clone(),
+				Live:        prop.Tool,
+				Profile:     verified,
 				Constraints: constraints,
 			})
 		}
 	}
 
-	// Step 8: Write policy file (and optional approve file) for enabled tools.
+	// Phase 2 & 3: Pre-validate staged batch + policy metadata, then commit
+	// atomically with automatic rollback (`tools disable`) on any failure.
 	var policyWritten string
-	if !opts.DryRun && len(approved) > 0 {
-		m, err := registry.Load(opts.Root, issuerPub)
-		if err != nil {
-			return err
-		}
-		pm, err := m.Profiles()
-		if err != nil {
-			return err
-		}
-
-		newGrants := make([]policy.Grant, 0, len(approved))
-		approveOut := &ApproveFile{
-			Version:  ApproveFileVersion,
-			Upstream: upstream,
-			Audience: opts.Audience,
-			TTL:      opts.TTL,
-			Tools:    make(map[string]ApprovedTool, len(approved)),
-		}
-		for _, rec := range approved {
-			k := policy.ToolKey{Upstream: upstream, Tool: rec.ToolName}
-			verified, ok := pm.Lookup(k)
-			if !ok {
-				return fmt.Errorf("onboard: enabled tool %s/%s missing from verified registry profiles", upstream, rec.ToolName)
-			}
-			digest, err := verified.Digest()
-			if err != nil {
-				return err
-			}
-			newGrants = append(newGrants, policy.Grant{
-				Tool:        k,
-				Profile:     digest,
-				Contract:    verified.Contract,
-				Constraints: rec.Constraints,
-			})
-			approveOut.Tools[rec.ToolName] = ApprovedToolFromProfile(rec.Profile, rec.Constraints)
-		}
-
+	if !opts.DryRun && len(staged) > 0 {
 		policyPath := opts.PolicyPath
 		if policyPath == "" {
 			policyPath = filepath.Join(opts.Root, "configs", "tools", upstream, "policy.json")
 		} else if !filepath.IsAbs(policyPath) {
 			policyPath = filepath.Join(opts.Root, policyPath)
 		}
-		if err := writePolicyFile(policyPath, opts.Audience, opts.TTL, ttlDur, newGrants, pm); err != nil {
+
+		// Pre-flight validate every staged profile, allowed values, and existing policy doc.
+		if err := preflightStage(upstream, policyPath, opts.Audience, opts.TTL, staged); err != nil {
 			return err
 		}
-		policyWritten = policyPath
 
-		if opts.WriteApproveFile != "" {
-			apPath := opts.WriteApproveFile
-			if !filepath.IsAbs(apPath) {
-				apPath = filepath.Join(opts.Root, apPath)
+		var enabledOps []string
+		for _, st := range staged {
+			op := upstream + "/" + st.ToolName
+			if err := applyToolApproval(opts.Root, opts.Out, upstream, st.ToolName, st.Profile); err != nil {
+				rbErr := rollbackEnabled(opts.Root, opts.Out, enabledOps)
+				if rbErr != nil {
+					return fmt.Errorf("onboard: failed to bind/enable %s (%w); rollback errors: %v", op, err, rbErr)
+				}
+				return fmt.Errorf("onboard: failed to bind/enable %s (%w); rolled back %d enabled tool(s)", op, err, len(enabledOps))
 			}
-			if err := SaveApproveFile(apPath, approveOut); err != nil {
+			enabledOps = append(enabledOps, op)
+			statusByTool[st.ToolName] = string(registry.Enabled)
+		}
+
+		// Reload verified profiles from the signed registry, build grants, and write policy.
+		commitPolicy := func() error {
+			m, err := registry.Load(opts.Root, issuerPub)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(opts.Out, "\nApprove file written to %s\n", apPath)
+			pm, err := m.Profiles()
+			if err != nil {
+				return err
+			}
+
+			newGrants := make([]policy.Grant, 0, len(staged))
+			approveOut := &ApproveFile{
+				Version:  ApproveFileVersion,
+				Upstream: upstream,
+				Audience: opts.Audience,
+				TTL:      opts.TTL,
+				Tools:    make(map[string]ApprovedTool, len(staged)),
+			}
+			for _, st := range staged {
+				k := policy.ToolKey{Upstream: upstream, Tool: st.ToolName}
+				verified, ok := pm.Lookup(k)
+				if !ok {
+					return fmt.Errorf("onboard: enabled tool %s/%s missing from verified registry profiles", upstream, st.ToolName)
+				}
+				digest, err := verified.Digest()
+				if err != nil {
+					return err
+				}
+				newGrants = append(newGrants, policy.Grant{
+					Tool:        k,
+					Profile:     digest,
+					Contract:    verified.Contract,
+					Constraints: st.Constraints,
+				})
+				approveOut.Tools[st.ToolName] = ApprovedToolFromProfile(st.Profile, st.Constraints)
+			}
+
+			if err := writePolicyFileFn(policyPath, opts.Audience, opts.TTL, ttlDur, newGrants, pm); err != nil {
+				return err
+			}
+			if opts.WriteApproveFile != "" {
+				apPath := opts.WriteApproveFile
+				if !filepath.IsAbs(apPath) {
+					apPath = filepath.Join(opts.Root, apPath)
+				}
+				if err := SaveApproveFile(apPath, approveOut); err != nil {
+					return err
+				}
+				fmt.Fprintf(opts.Out, "\nApprove file written to %s\n", safe(apPath))
+			}
+			return nil
 		}
+
+		if err := commitPolicy(); err != nil {
+			rbErr := rollbackEnabled(opts.Root, opts.Out, enabledOps)
+			if rbErr != nil {
+				return fmt.Errorf("onboard: policy write failed (%w); rollback errors: %v", err, rbErr)
+			}
+			return fmt.Errorf("onboard: policy write failed (%w); rolled back %d enabled tool(s)", err, len(enabledOps))
+		}
+		policyWritten = policyPath
 	}
 
 	// Print final status table.
@@ -570,11 +636,163 @@ func Run(ctx context.Context, opts Options) error {
 			Summary: summary,
 		})
 	}
-	renderStatusTable(opts.Out, fmt.Sprintf("Final status for upstream %q:", upstream), finalRows)
+	renderStatusTable(opts.Out, fmt.Sprintf("Final status for upstream %q:", safe(upstream)), finalRows)
 
 	if policyWritten != "" {
-		fmt.Fprintf(opts.Out, "\nPolicy written to %s\n", policyWritten)
-		fmt.Fprintf(opts.Out, "Next: scopelock-admin issue --policy %s --out state/task.cap\n", policyWritten)
+		fmt.Fprintf(opts.Out, "\nPolicy written to %s\n", safe(policyWritten))
+		fmt.Fprintf(opts.Out, "Next: scopelock-admin issue --policy %s --out state/task.cap\n", safe(policyWritten))
+	}
+	return nil
+}
+
+// confirmInteractiveTool renders Effective Authority, lets the administrator
+// override the suggested effect ("read" or "write") before approval, and
+// requires an explicit typed confirmation ("yes" or the tool name).
+func confirmInteractiveTool(r *bufio.Reader, w io.Writer, upstream, toolName string, candidate *profile.Profile, constraints map[string]policy.Constraint) (bool, error) {
+	for {
+		renderEffectiveAuthority(w, upstream, candidate, constraints, false)
+		prompt := fmt.Sprintf("\nApprove %s/%s? Type \"yes\" or %q to confirm, \"read\"/\"write\" to change effect, or anything else to decline: ",
+			safe(upstream), safe(toolName), safe(toolName))
+		ans, err := promptLineAllowEOF(r, w, prompt)
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case ans == "yes":
+			return true, nil
+		case ans == "effect read" || (ans == "read" && (toolName != "read" || candidate.Effect != "read")):
+			candidate.Effect = "read"
+			fmt.Fprintln(w, "Effect updated to read.")
+		case ans == "effect write" || (ans == "write" && (toolName != "write" || candidate.Effect != "write")):
+			candidate.Effect = "write"
+			fmt.Fprintln(w, "Effect updated to write.")
+		case ans == toolName:
+			return true, nil
+		default:
+			return false, nil
+		}
+	}
+}
+
+func validateStagedTool(upstream, toolName string, prof *profile.Profile, live *mcp.Tool, constraints map[string]policy.Constraint) (*profile.Profile, error) {
+	clean := prof.Clone()
+	clean.RegistryBinding = ""
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return nil, err
+	}
+	verified, err := profile.LoadForTool(upstream, raw, live)
+	if err != nil {
+		return nil, fmt.Errorf("onboard: staged profile validation failed for %s/%s: %w", upstream, toolName, err)
+	}
+	if err := registry.CheckBindings(verified, live); err != nil {
+		return nil, fmt.Errorf("onboard: staged binding validation failed for %s/%s: %w", upstream, toolName, err)
+	}
+	allowed := make(map[string][]string, len(constraints))
+	for k, c := range constraints {
+		allowed[k] = c.Values
+	}
+	if _, err := ValidateAllowedValues(verified, allowed); err != nil {
+		return nil, fmt.Errorf("onboard: staged allowed values validation failed for %s/%s: %w", upstream, toolName, err)
+	}
+	return verified, nil
+}
+
+func preflightStage(upstream, policyPath, audience, ttlStr string, staged []stagedTool) error {
+	for _, st := range staged {
+		if _, err := validateStagedTool(upstream, st.ToolName, st.Profile, st.Live, st.Constraints); err != nil {
+			return err
+		}
+	}
+	// If an existing regular policy file is present, verify it decodes strictly
+	// and that merging the staged grants will not exceed MaxGrantsV2.
+	if fi, err := os.Stat(policyPath); err == nil && !fi.IsDir() {
+		raw, err := os.ReadFile(policyPath)
+		if err != nil {
+			return fmt.Errorf("onboard: read existing policy %s: %w", policyPath, err)
+		}
+		var existing policyFileDoc
+		if err := strictjson.Decode(raw, &existing); err != nil {
+			return fmt.Errorf("onboard: existing policy %s is invalid: %w", policyPath, err)
+		}
+		keys := map[policy.ToolKey]bool{}
+		for _, g := range existing.Grants {
+			keys[g.Tool] = true
+		}
+		for _, st := range staged {
+			keys[policy.ToolKey{Upstream: upstream, Tool: st.ToolName}] = true
+		}
+		if len(keys) > policy.MaxGrantsV2 {
+			return fmt.Errorf("onboard: merged policy would have %d grants (max %d)", len(keys), policy.MaxGrantsV2)
+		}
+	} else if len(staged) > policy.MaxGrantsV2 {
+		return fmt.Errorf("onboard: staged policy has %d grants (max %d)", len(staged), policy.MaxGrantsV2)
+	}
+	if audience == "" {
+		return errors.New("onboard: audience must be non-empty")
+	}
+	if d, err := time.ParseDuration(ttlStr); err != nil || d <= 0 {
+		return fmt.Errorf("onboard: invalid ttl %q", ttlStr)
+	}
+	return nil
+}
+
+func existingProfileDiff(root, upstream, toolName string, prof *profile.Profile) (string, []byte, []byte, bool, error) {
+	profilePath := filepath.Join(root, "configs", "tools", upstream, toolName+".json")
+	clean := prof.Clone()
+	clean.RegistryBinding = ""
+	proposedPretty, err := json.MarshalIndent(clean, "", "  ")
+	if err != nil {
+		return profilePath, nil, nil, false, err
+	}
+	proposedPretty = append(proposedPretty, '\n')
+
+	existingRaw, err := os.ReadFile(profilePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return profilePath, nil, proposedPretty, false, nil
+	}
+	if err != nil {
+		return profilePath, nil, proposedPretty, false, err
+	}
+
+	// Compare semantically as canonical profile JSON so harmless formatting
+	// differences do not trigger false mismatches, while any field change does.
+	proposedCompact, err := json.Marshal(clean)
+	if err != nil {
+		return profilePath, existingRaw, proposedPretty, true, err
+	}
+	var existingProf profile.Profile
+	if err := strictjson.Decode(existingRaw, &existingProf); err != nil {
+		return profilePath, existingRaw, proposedPretty, true, nil
+	}
+	existingClean := existingProf.Clone()
+	existingClean.RegistryBinding = ""
+	existingCompact, err := json.Marshal(existingClean)
+	if err != nil {
+		return profilePath, existingRaw, proposedPretty, true, nil
+	}
+	return profilePath, existingRaw, proposedPretty, !bytes.Equal(existingCompact, proposedCompact), nil
+}
+
+// rollbackEnabled disables every tool that was enabled in this run (in reverse
+// order) via the existing `tools disable` registry command path.
+func rollbackEnabled(root string, out io.Writer, enabledOps []string) error {
+	if len(enabledOps) == 0 {
+		return nil
+	}
+	fmt.Fprintf(out, "\nRolling back %d tool(s) enabled in this run...\n", len(enabledOps))
+	var errs []string
+	for i := len(enabledOps) - 1; i >= 0; i-- {
+		op := enabledOps[i]
+		if err := runRegistryCommand(root, io.Discard, []string{"tools", "disable", op}); err != nil {
+			errs = append(errs, fmt.Sprintf("disable %s: %v", op, err))
+			fmt.Fprintf(out, "  FAILED to disable %s: %s\n", safe(op), safe(err.Error()))
+		} else {
+			fmt.Fprintf(out, "  disabled %s\n", safe(op))
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
 	}
 	return nil
 }
@@ -583,7 +801,7 @@ func Run(ctx context.Context, opts Options) error {
 // write configs/tools/<upstream>/<tool>.json, tools bind, tools enable).
 func applyToolApproval(root string, out io.Writer, upstream, toolName string, prof *profile.Profile) error {
 	op := upstream + "/" + toolName
-	if err := registry.Command(root, io.Discard, []string{"tools", "review", op}); err != nil {
+	if err := runRegistryCommand(root, io.Discard, []string{"tools", "review", op}); err != nil {
 		return err
 	}
 	clean := prof.Clone()
@@ -599,10 +817,21 @@ func applyToolApproval(root string, out io.Writer, upstream, toolName string, pr
 	if err := os.WriteFile(profilePath, append(raw, '\n'), 0o600); err != nil {
 		return err
 	}
-	if err := registry.Command(root, out, []string{"tools", "bind", op}); err != nil {
+	var bindOut bytes.Buffer
+	if err := runRegistryCommand(root, &bindOut, []string{"tools", "bind", op}); err != nil {
 		return err
 	}
-	return registry.Command(root, out, []string{"tools", "enable", op})
+	if bindOut.Len() > 0 {
+		fmt.Fprint(out, safeMultiline(bindOut.String()))
+	}
+	var enableOut bytes.Buffer
+	if err := runRegistryCommand(root, &enableOut, []string{"tools", "enable", op}); err != nil {
+		return err
+	}
+	if enableOut.Len() > 0 {
+		fmt.Fprint(out, safeMultiline(enableOut.String()))
+	}
+	return nil
 }
 
 func writePolicyFile(path, audience, ttlStr string, ttlDur time.Duration, newGrants []policy.Grant, pm *policy.ProfileMap) error {
@@ -610,15 +839,17 @@ func writePolicyFile(path, audience, ttlStr string, ttlDur time.Duration, newGra
 		Audience: audience,
 		TTL:      ttlStr,
 	}
-	if raw, err := os.ReadFile(path); err == nil {
-		var existing policyFileDoc
-		if decErr := strictjson.Decode(raw, &existing); decErr == nil {
-			doc = existing
-			if doc.Audience == "" {
-				doc.Audience = audience
-			}
-			if doc.TTL == "" {
-				doc.TTL = ttlStr
+	if fi, err := os.Stat(path); err == nil && !fi.IsDir() {
+		if raw, err := os.ReadFile(path); err == nil {
+			var existing policyFileDoc
+			if decErr := strictjson.Decode(raw, &existing); decErr == nil {
+				doc = existing
+				if doc.Audience == "" {
+					doc.Audience = audience
+				}
+				if doc.TTL == "" {
+					doc.TTL = ttlStr
+				}
 			}
 		}
 	}
@@ -723,6 +954,10 @@ func selectInteractiveTools(r *bufio.Reader, w io.Writer, quarantined, requested
 		return out, nil
 	}
 
+	safeAvail := make([]string, len(quarantined))
+	for i, q := range quarantined {
+		safeAvail[i] = safe(q)
+	}
 	for {
 		line, err := promptLineAllowEOF(r, w, "\nSelect tools to review (comma-separated names, \"all\", or empty to exit): ")
 		if err != nil {
@@ -749,7 +984,7 @@ func selectInteractiveTools(r *bufio.Reader, w io.Writer, quarantined, requested
 			}
 		}
 		if bad != "" {
-			fmt.Fprintf(w, "Unknown or non-quarantined tool %q. Available: %s\n", bad, strings.Join(quarantined, ", "))
+			fmt.Fprintf(w, "Unknown or non-quarantined tool %q. Available: %s\n", safe(bad), strings.Join(safeAvail, ", "))
 			continue
 		}
 		return out, nil
@@ -769,7 +1004,7 @@ func collectAllowedValues(r *bufio.Reader, w io.Writer, prop *Proposal, allowRoo
 		}
 		for {
 			prompt := fmt.Sprintf("Allowed values for %s (%s; %s, comma-separated, or \"skip\"): ",
-				cf.Name, cf.Primitive, primitiveHint(cf))
+				safe(cf.Name), safe(cf.Primitive), safe(primitiveHint(cf)))
 			line, err := promptLineAllowEOF(r, w, prompt)
 			if err != nil {
 				return nil, false, err
@@ -779,7 +1014,7 @@ func collectAllowedValues(r *bufio.Reader, w io.Writer, prop *Proposal, allowRoo
 			}
 			canon, err := CanonicalizeValues(cf, splitCSV(line))
 			if err != nil {
-				fmt.Fprintf(w, "  Invalid value: %v\n", err)
+				fmt.Fprintf(w, "  Invalid value: %s\n", safe(err.Error()))
 				continue
 			}
 			constraints[cf.Name] = policy.Constraint{
@@ -812,7 +1047,11 @@ func primitiveHint(cf ConstrainedField) string {
 		return "hostname or *.example.org"
 	case "enum":
 		if len(cf.Enum) > 0 {
-			return "subset of [" + strings.Join(cf.Enum, ", ") + "]"
+			safeEnums := make([]string, len(cf.Enum))
+			for i, v := range cf.Enum {
+				safeEnums[i] = safe(v)
+			}
+			return "subset of [" + strings.Join(safeEnums, ", ") + "]"
 		}
 		return "allowed enum value(s)"
 	case "exact":

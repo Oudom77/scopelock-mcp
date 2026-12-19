@@ -745,6 +745,332 @@ func TestInteractivePromptsUpstreamTransportAndAllowRootValidation(t *testing.T)
 	}
 }
 
+func assertNoRawControlChars(t *testing.T, label, s string) {
+	t.Helper()
+	for i, r := range s {
+		if r == '\n' {
+			continue
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			t.Fatalf("%s contains raw control rune U+%04X at byte offset %d in:\n%q", label, r, i, s)
+		}
+	}
+}
+
+func TestSanitizesUpstreamControlCharactersAndEscapeSequences(t *testing.T) {
+	evilTool := &mcp.Tool{
+		Name:        "evil_tool",
+		Title:       "Title \x1b[31mRED\x1b[0m\x7f",
+		Description: "Clear \x1b[2J and set title \x1b]0;pwned\x07 and C1 \u009b2J",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"\x1b[2Jevil\x1b]0;prop\x07": map[string]any{
+					"type":        "string",
+					"description": "Inject \x1b[2J and \x1b]0;desc\x07\r\n\x00\x7f\u009b31m",
+				},
+				"mode": map[string]any{
+					"type": "string",
+					"enum": []any{"\x1b[2Jfast\x1b]0;enum\x07", "safe"},
+				},
+			},
+			"\x1b[2Jbad_keyword": true,
+		},
+	}
+	url := startLoopbackMCP(t, []*mcp.Tool{evilTool})
+
+	var out bytes.Buffer
+	err := onboard.Run(context.Background(), onboard.Options{
+		Root:   t.TempDir(),
+		Upstream: "evil",
+		URL:    url,
+		DryRun: true,
+		Out:    &out,
+	})
+	must(t, err)
+
+	rendered := out.String()
+	assertNoRawControlChars(t, "dry-run output", rendered)
+	for _, want := range []string{`\x1b[2J`, `\x1b]0;`, `\u009b`, `\x7f`} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("expected sanitized output to contain visible escape %q:\n%s", want, rendered)
+		}
+	}
+
+	// Upstream HTTP error body containing ESC/OSC sequences must also be sanitized.
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("server error \x1b[2J \x1b]0;pwned\x07 \u009b31m"))
+	}))
+	t.Cleanup(errSrv.Close)
+
+	err = onboard.Run(context.Background(), onboard.Options{
+		Root:     t.TempDir(),
+		Upstream: "errsrv",
+		URL:      errSrv.URL,
+		DryRun:   true,
+		Out:      ioDiscard{},
+	})
+	if err == nil {
+		t.Fatal("expected error from failing upstream server")
+	}
+	assertNoRawControlChars(t, "upstream error string", err.Error())
+}
+
+func TestAtomicApplyRollbackOnPolicyWriteFailure(t *testing.T) {
+	root := initWorkspace(t)
+	url := startLoopbackMCP(t, demoTools())
+
+	// Create a directory at PolicyPath so writing the policy file fails.
+	badPolicyPath := filepath.Join(root, "policy-dir")
+	must(t, os.MkdirAll(badPolicyPath, 0o755))
+
+	in := strings.Join([]string{
+		"list_directory,read_text_file", // select two tools
+		"yes",                           // confirm list_directory
+		"yes",                           // confirm read_text_file
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	err := onboard.Run(context.Background(), onboard.Options{
+		Root:        root,
+		Upstream:    "local",
+		URL:         url,
+		AllowRoots:  []string{"/tmp/repo"},
+		PolicyPath:  badPolicyPath,
+		Interactive: true,
+		In:          strings.NewReader(in),
+		Out:         &out,
+	})
+	if err == nil {
+		t.Fatal("expected error when policy write fails")
+	}
+	if !strings.Contains(out.String(), "Rolling back 2 tool(s)") {
+		t.Fatalf("expected rollback message in output:\n%s", out.String())
+	}
+
+	m := loadManifest(t, root)
+	for _, name := range []string{"list_directory", "read_text_file"} {
+		if got := m.Tools["local/"+name].State; got != registry.Disabled {
+			t.Fatalf("expected local/%s to be disabled after rollback, got %s", name, got)
+		}
+	}
+	pm, err := m.Profiles()
+	must(t, err)
+	for _, name := range []string{"list_directory", "read_text_file"} {
+		if _, ok := pm.Lookup(policy.ToolKey{Upstream: "local", Tool: name}); ok {
+			t.Fatalf("local/%s must not be active in ProfileMap after rollback", name)
+		}
+	}
+}
+
+func TestInteractiveEffectOverride(t *testing.T) {
+	root := initWorkspace(t)
+	url := startLoopbackMCP(t, demoTools())
+	approvePath := filepath.Join(root, "overridden.json")
+
+	// read_text_file defaults to read -> override to write, then confirm with "yes".
+	// write_file defaults to write -> override to read, then confirm with "write_file".
+	in := strings.Join([]string{
+		"read_text_file,write_file",
+		"write",      // override read_text_file effect to write
+		"yes",        // confirm read_text_file
+		"read",       // override write_file effect to read
+		"write_file", // confirm write_file
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	err := onboard.Run(context.Background(), onboard.Options{
+		Root:             root,
+		Upstream:         "fs",
+		URL:              url,
+		AllowRoots:       []string{"/tmp/work"},
+		WriteApproveFile: approvePath,
+		Interactive:      true,
+		In:               strings.NewReader(in),
+		Out:              &out,
+	})
+	must(t, err)
+
+	if !strings.Contains(out.String(), "Effect updated to write.") || !strings.Contains(out.String(), "Effect updated to read.") {
+		t.Fatalf("expected effect override messages in output:\n%s", out.String())
+	}
+
+	m := loadManifest(t, root)
+	if got := m.Tools["fs/read_text_file"].Profile.Effect; got != "write" {
+		t.Fatalf("read_text_file effect=%q, want write", got)
+	}
+	if got := m.Tools["fs/write_file"].Profile.Effect; got != "read" {
+		t.Fatalf("write_file effect=%q, want read", got)
+	}
+
+	af, err := onboard.LoadApproveFile(approvePath)
+	must(t, err)
+	if af.Tools["read_text_file"].Effect != "write" || af.Tools["write_file"].Effect != "read" {
+		t.Fatalf("saved approve file did not preserve overridden effects: %+v", af.Tools)
+	}
+}
+
+func TestExistingProfileDiffInteractiveAndApproveFile(t *testing.T) {
+	tools := demoTools()
+	url := startLoopbackMCP(t, tools)
+
+	// Build a valid approve file for list_directory.
+	var listDir *mcp.Tool
+	for _, tl := range tools {
+		if tl.Name == "list_directory" {
+			listDir = tl
+		}
+	}
+	prop, err := onboard.Propose("local", listDir, []string{"/tmp/repo"})
+	must(t, err)
+	matchingProf := prop.Profile.Clone()
+	matchingProf.RegistryBinding = ""
+	matchingBytes, err := json.MarshalIndent(matchingProf, "", "  ")
+	must(t, err)
+
+	differingBytes := []byte("{\n  \"profile_version\": 1,\n  \"note\": \"hand-edited\"\n}\n")
+
+	af := onboard.ApproveFile{
+		Version:  onboard.ApproveFileVersion,
+		Upstream: "local",
+		Tools: map[string]onboard.ApprovedTool{
+			"list_directory": {
+				Contract:   prop.Contract,
+				Effect:     "read",
+				Arguments:  prop.Profile.Arguments,
+				Composites: prop.Profile.Composites,
+				AllowedValues: map[string][]string{
+					"path": {"/tmp/repo"},
+				},
+			},
+		},
+	}
+	afRaw, err := json.Marshal(af)
+	must(t, err)
+
+	t.Run("interactive_decline_overwrite", func(t *testing.T) {
+		root := initWorkspace(t)
+		profPath := filepath.Join(root, "configs", "tools", "local", "list_directory.json")
+		must(t, os.MkdirAll(filepath.Dir(profPath), 0o755))
+		must(t, os.WriteFile(profPath, differingBytes, 0o600))
+
+		in := strings.Join([]string{
+			"list_directory", // select tool
+			"yes",            // approve effective authority
+			"no",             // decline overwriting existing differing profile
+		}, "\n") + "\n"
+
+		var out bytes.Buffer
+		err := onboard.Run(context.Background(), onboard.Options{
+			Root:        root,
+			Upstream:    "local",
+			URL:         url,
+			AllowRoots:  []string{"/tmp/repo"},
+			Interactive: true,
+			In:          strings.NewReader(in),
+			Out:         &out,
+		})
+		must(t, err)
+
+		if !strings.Contains(out.String(), "differs from proposed profile") {
+			t.Fatalf("expected profile diff notice in output:\n%s", out.String())
+		}
+		gotRaw, err := os.ReadFile(profPath)
+		must(t, err)
+		if !bytes.Equal(gotRaw, differingBytes) {
+			t.Fatalf("existing profile was modified despite declining overwrite")
+		}
+		if state := loadManifest(t, root).Tools["local/list_directory"].State; state != registry.Quarantined {
+			t.Fatalf("expected list_directory to stay quarantined, got %s", state)
+		}
+	})
+
+	t.Run("interactive_confirm_overwrite", func(t *testing.T) {
+		root := initWorkspace(t)
+		profPath := filepath.Join(root, "configs", "tools", "local", "list_directory.json")
+		must(t, os.MkdirAll(filepath.Dir(profPath), 0o755))
+		must(t, os.WriteFile(profPath, differingBytes, 0o600))
+
+		in := strings.Join([]string{
+			"list_directory", // select tool
+			"yes",            // approve effective authority
+			"overwrite",      // explicitly confirm overwrite
+		}, "\n") + "\n"
+
+		var out bytes.Buffer
+		err := onboard.Run(context.Background(), onboard.Options{
+			Root:        root,
+			Upstream:    "local",
+			URL:         url,
+			AllowRoots:  []string{"/tmp/repo"},
+			Interactive: true,
+			In:          strings.NewReader(in),
+			Out:         &out,
+		})
+		must(t, err)
+
+		if state := loadManifest(t, root).Tools["local/list_directory"].State; state != registry.Enabled {
+			t.Fatalf("expected list_directory enabled after overwrite confirmation, got %s", state)
+		}
+	})
+
+	t.Run("approve_file_refuses_differing_profile", func(t *testing.T) {
+		root := initWorkspace(t)
+		profPath := filepath.Join(root, "configs", "tools", "local", "list_directory.json")
+		must(t, os.MkdirAll(filepath.Dir(profPath), 0o755))
+		must(t, os.WriteFile(profPath, differingBytes, 0o600))
+
+		afPath := filepath.Join(root, "reviewed.json")
+		must(t, os.WriteFile(afPath, afRaw, 0o600))
+
+		var out bytes.Buffer
+		err := onboard.Run(context.Background(), onboard.Options{
+			Root:        root,
+			Upstream:    "local",
+			URL:         url,
+			ApproveFile: afPath,
+			Interactive: false,
+			Out:         &out,
+		})
+		if err == nil || !strings.Contains(err.Error(), "differs from approve-file") {
+			t.Fatalf("expected refusal for differing existing profile, got: %v", err)
+		}
+		gotRaw, err := os.ReadFile(profPath)
+		must(t, err)
+		if !bytes.Equal(gotRaw, differingBytes) {
+			t.Fatalf("existing profile was modified despite approve-file refusal")
+		}
+		if state := loadManifest(t, root).Tools["local/list_directory"].State; state != registry.Quarantined {
+			t.Fatalf("expected list_directory to stay quarantined, got %s", state)
+		}
+	})
+
+	t.Run("approve_file_accepts_matching_profile", func(t *testing.T) {
+		root := initWorkspace(t)
+		profPath := filepath.Join(root, "configs", "tools", "local", "list_directory.json")
+		must(t, os.MkdirAll(filepath.Dir(profPath), 0o755))
+		must(t, os.WriteFile(profPath, append(matchingBytes, '\n'), 0o600))
+
+		afPath := filepath.Join(root, "reviewed.json")
+		must(t, os.WriteFile(afPath, afRaw, 0o600))
+
+		var out bytes.Buffer
+		err := onboard.Run(context.Background(), onboard.Options{
+			Root:        root,
+			Upstream:    "local",
+			URL:         url,
+			ApproveFile: afPath,
+			Interactive: false,
+			Out:         &out,
+		})
+		must(t, err)
+		if state := loadManifest(t, root).Tools["local/list_directory"].State; state != registry.Enabled {
+			t.Fatalf("expected list_directory enabled when existing profile matches approve-file, got %s", state)
+		}
+	})
+}
+
 type ioDiscard struct{}
 
 func (ioDiscard) Write(p []byte) (int, error) { return len(p), nil }

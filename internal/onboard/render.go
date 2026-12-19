@@ -26,7 +26,7 @@ type statusRow struct {
 
 func renderStatusTable(w io.Writer, title string, rows []statusRow) {
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, title)
+	fmt.Fprintln(w, safe(title))
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "  TOOL\tSTATUS\tEFFECT\tSUMMARY")
 	for _, r := range rows {
@@ -34,7 +34,7 @@ func renderStatusTable(w io.Writer, title string, rows []statusRow) {
 		if eff == "" {
 			eff = "-"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", r.Tool, r.Status, eff, r.Summary)
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", safe(r.Tool), safe(r.Status), safe(eff), safe(r.Summary))
 	}
 	_ = tw.Flush()
 }
@@ -82,23 +82,23 @@ func summarizeProposal(prop *Proposal) string {
 func renderToolDefinition(w io.Writer, upstream string, t *mcp.Tool, contract string) error {
 	def, err := toolcontract.Definition(t)
 	if err != nil {
-		return err
+		return sanitizeErr(err)
 	}
 	var pretty bytes.Buffer
 	if err := json.Indent(&pretty, def, "  ", "  "); err != nil {
-		return err
+		return sanitizeErr(err)
 	}
-	fmt.Fprintf(w, "\n=== Tool: %s/%s ===\n", upstream, t.Name)
-	fmt.Fprintf(w, "Contract hash: %s\n", contract)
+	fmt.Fprintf(w, "\n=== Tool: %s/%s ===\n", safe(upstream), safe(t.Name))
+	fmt.Fprintf(w, "Contract hash: %s\n", safe(contract))
 	fmt.Fprintln(w, "Fingerprinted definition and schema (same as tools review):")
-	fmt.Fprintf(w, "  %s\n", pretty.String())
+	fmt.Fprintf(w, "  %s\n", safeMultiline(pretty.String()))
 	return nil
 }
 
 func renderProposal(w io.Writer, prop *Proposal) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Proposed bindings (suggestion, not a decision):")
-	fmt.Fprintf(w, "  effect: %s (%s) [suggestion, not a decision]\n", prop.Profile.Effect, prop.EffectReason)
+	fmt.Fprintf(w, "  effect: %s (%s) [suggestion, not a decision]\n", safe(prop.Profile.Effect), safe(prop.EffectReason))
 	if len(prop.Args) == 0 {
 		fmt.Fprintln(w, "  (no arguments)")
 		return
@@ -110,22 +110,26 @@ func renderProposal(w io.Writer, prop *Proposal) {
 		}
 		switch a.Bind {
 		case "constrained":
-			label := a.Name
+			label := safe(a.Name)
 			if a.IsComposite {
-				label = fmt.Sprintf("%s (composite of %s)", a.Name, strings.Join(a.CompositeOf, " + "))
+				safeFields := make([]string, len(a.CompositeOf))
+				for i, f := range a.CompositeOf {
+					safeFields[i] = safe(f)
+				}
+				label = fmt.Sprintf("%s (composite of %s)", safe(a.Name), strings.Join(safeFields, " + "))
 			}
 			fmt.Fprintf(w, "  %s: constrained (%s, %s) — %s [suggestion, not a decision]\n",
-				label, a.Primitive, req, a.Reason)
+				label, safe(a.Primitive), req, safe(a.Reason))
 		case "passthrough":
 			fmt.Fprintf(w, "  %s: passthrough (%s, %s) — %s [suggestion, not a decision]\n",
-				a.Name, a.Bounds, req, a.Reason)
+				safe(a.Name), safe(a.Bounds), req, safe(a.Reason))
 		case "forbidden":
 			extra := ""
 			if a.Blocking {
 				extra = " [BLOCKING: required by schema]"
 			}
 			fmt.Fprintf(w, "  %s: forbidden (never sent) — %s%s [suggestion, not a decision]\n",
-				a.Name, a.Reason, extra)
+				safe(a.Name), safe(a.Reason), extra)
 		}
 	}
 }
@@ -145,10 +149,10 @@ func renderUnrestrictedAndUnsupported(w io.Writer, prof *profile.Profile, prop *
 			switch {
 			case spec.Bind == "passthrough":
 				unrestricted = append(unrestricted,
-					fmt.Sprintf("%s: passthrough (%s) — not restricted by ScopeLock", name, registry.FormatPassthroughBounds(spec)))
+					fmt.Sprintf("%s: passthrough (%s) — not restricted by ScopeLock", safe(name), safe(registry.FormatPassthroughBounds(spec))))
 			case spec.Bind == "constrained" && spec.Primitive == "exact":
 				unrestricted = append(unrestricted,
-					fmt.Sprintf("%s: exact free-text literal — not restricted by ScopeLock semantically (review full literal)", name))
+					fmt.Sprintf("%s: exact free-text literal — not restricted by ScopeLock semantically (review full literal)", safe(name)))
 			}
 		}
 	}
@@ -159,13 +163,13 @@ func renderUnrestrictedAndUnsupported(w io.Writer, prof *profile.Profile, prop *
 				if note == "" {
 					note = a.Reason
 				}
-				unsupported = append(unsupported, fmt.Sprintf("%s: %s", a.Name, note))
+				unsupported = append(unsupported, fmt.Sprintf("%s: %s", safe(a.Name), safe(note)))
 			}
 		}
 		for _, r := range prop.BlockingReasons {
 			// Avoid duplicating per-argument notes already listed above.
 			if !strings.HasPrefix(r, "argument ") {
-				unsupported = append(unsupported, r)
+				unsupported = append(unsupported, safe(r))
 			}
 		}
 	}
@@ -191,9 +195,9 @@ func renderUnrestrictedAndUnsupported(w io.Writer, prof *profile.Profile, prop *
 func renderEffectiveAuthority(w io.Writer, upstream string, prof *profile.Profile, constraints map[string]policy.Constraint, dryRunMissing bool) {
 	k := policy.ToolKey{Upstream: upstream, Tool: prof.Tool.Name}
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "Effective authority for %s/%s:\n", upstream, prof.Tool.Name)
-	fmt.Fprintf(w, "  Tool:       %s/%s (public name: %s)\n", upstream, prof.Tool.Name, registry.PublicName(k))
-	fmt.Fprintf(w, "  Contract:   %s\n", prof.Contract)
+	fmt.Fprintf(w, "Effective authority for %s/%s:\n", safe(upstream), safe(prof.Tool.Name))
+	fmt.Fprintf(w, "  Tool:       %s/%s (public name: %s)\n", safe(upstream), safe(prof.Tool.Name), safe(registry.PublicName(k)))
+	fmt.Fprintf(w, "  Contract:   %s\n", safe(prof.Contract))
 	effectWord := "READ (read-only)"
 	if prof.Effect == "write" {
 		effectWord = "WRITE (modifies external state)"
@@ -209,13 +213,17 @@ func renderEffectiveAuthority(w io.Writer, upstream string, prof *profile.Profil
 			c, ok := constraints[cf.Name]
 			switch {
 			case ok && len(c.Values) > 0:
+				safeVals := make([]string, len(c.Values))
+				for i, v := range c.Values {
+					safeVals[i] = safe(v)
+				}
 				fmt.Fprintf(w, "    - %s (%s): allowed values = [%s]\n",
-					cf.Name, cf.Primitive, strings.Join(c.Values, ", "))
+					safe(cf.Name), safe(cf.Primitive), strings.Join(safeVals, ", "))
 			case dryRunMissing:
 				fmt.Fprintf(w, "    - %s (%s): allowed values = <required: supply via --allow-root, prompt, or --approve-file>\n",
-					cf.Name, cf.Primitive)
+					safe(cf.Name), safe(cf.Primitive))
 			default:
-				fmt.Fprintf(w, "    - %s (%s): allowed values = (none)\n", cf.Name, cf.Primitive)
+				fmt.Fprintf(w, "    - %s (%s): allowed values = (none)\n", safe(cf.Name), safe(cf.Primitive))
 			}
 		}
 	}
@@ -230,13 +238,13 @@ func renderEffectiveAuthority(w io.Writer, upstream string, prof *profile.Profil
 		spec := prof.Arguments[name]
 		switch spec.Bind {
 		case "passthrough":
-			unrestricted = append(unrestricted, fmt.Sprintf("%s (passthrough %s — not restricted by ScopeLock)", name, registry.FormatPassthroughBounds(spec)))
+			unrestricted = append(unrestricted, fmt.Sprintf("%s (passthrough %s — not restricted by ScopeLock)", safe(name), safe(registry.FormatPassthroughBounds(spec))))
 		case "constrained":
 			if spec.Primitive == "exact" {
-				unrestricted = append(unrestricted, fmt.Sprintf("%s (exact free-text literal — not restricted by ScopeLock semantically)", name))
+				unrestricted = append(unrestricted, fmt.Sprintf("%s (exact free-text literal — not restricted by ScopeLock semantically)", safe(name)))
 			}
 		case "forbidden":
-			forbidden = append(forbidden, name)
+			forbidden = append(forbidden, safe(name))
 		}
 	}
 
@@ -255,4 +263,12 @@ func renderEffectiveAuthority(w io.Writer, upstream string, prof *profile.Profil
 	} else {
 		fmt.Fprintf(w, "    - %s\n", strings.Join(forbidden, ", "))
 	}
+}
+
+func renderProfileDiff(w io.Writer, path string, existingRaw, proposedRaw []byte) {
+	fmt.Fprintf(w, "\nExisting profile %s differs from proposed profile:\n", safe(path))
+	fmt.Fprintln(w, "--- existing:")
+	fmt.Fprintf(w, "%s\n", safeMultiline(strings.TrimRight(string(existingRaw), "\n")))
+	fmt.Fprintln(w, "+++ proposed:")
+	fmt.Fprintf(w, "%s\n", safeMultiline(strings.TrimRight(string(proposedRaw), "\n")))
 }
