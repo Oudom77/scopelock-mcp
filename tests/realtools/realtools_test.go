@@ -396,23 +396,43 @@ func (h *realToolsHarness) copyCheckedInProfile(upstream, tool string) {
 	}
 }
 
+const defaultRealToolsContext = "ctx_realtools_a"
+
 func (h *realToolsHarness) writePolicyAndIssue(grants []map[string]any) (policyPath, capToken string) {
+	return h.writePolicyAndIssueForContext(defaultRealToolsContext, grants)
+}
+
+func (h *realToolsHarness) writePolicyAndIssueForContext(contextID string, grants []map[string]any) (policyPath, capToken string) {
 	h.t.Helper()
-	doc := map[string]any{
+	ceilingDoc := map[string]any{
 		"audience": "scopelock-lab-gateway",
 		"ttl":      "30m",
 		"grants":   grants,
 	}
-	raw, err := json.MarshalIndent(doc, "", "  ")
+	ceilingRaw, err := json.MarshalIndent(ceilingDoc, "", "  ")
 	if err != nil {
-		h.t.Fatalf("marshal policy: %v", err)
+		h.t.Fatalf("marshal ceiling policy: %v", err)
 	}
 	policyPath = filepath.Join(h.workDir, "policy.json")
-	if err := os.WriteFile(policyPath, raw, 0o600); err != nil {
-		h.t.Fatalf("write policy: %v", err)
+	if err := os.WriteFile(policyPath, ceilingRaw, 0o600); err != nil {
+		h.t.Fatalf("write ceiling policy: %v", err)
+	}
+	issueDoc := map[string]any{
+		"audience":   "scopelock-lab-gateway",
+		"context_id": contextID,
+		"ttl":        "30m",
+		"grants":     grants,
+	}
+	issueRaw, err := json.MarshalIndent(issueDoc, "", "  ")
+	if err != nil {
+		h.t.Fatalf("marshal issue policy: %v", err)
+	}
+	issuePolicyPath := filepath.Join(h.workDir, "policy-issue.json")
+	if err := os.WriteFile(issuePolicyPath, issueRaw, 0o600); err != nil {
+		h.t.Fatalf("write issue policy: %v", err)
 	}
 	capPath := filepath.Join(h.workDir, "state", "task.cap")
-	h.admin("issue", "--policy", policyPath, "--out", capPath)
+	h.admin("issue", "--policy", issuePolicyPath, "--out", capPath)
 	tokBytes, err := os.ReadFile(capPath)
 	if err != nil {
 		h.t.Fatalf("read task.cap: %v", err)
@@ -442,16 +462,39 @@ func (h *realToolsHarness) grantFor(m *registry.Manifest, upstream, tool string,
 	}
 }
 
+type headerRoundTripper struct {
+	base    http.RoundTripper
+	headers map[string]string
+}
+
+func (rt headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	for k, v := range rt.headers {
+		if v != "" {
+			clone.Header.Set(k, v)
+		}
+	}
+	return rt.base.RoundTrip(clone)
+}
+
 type gatewayRig struct {
-	gw     *firewall.Gateway
-	rt     *registry.Runtime
-	cs     *mcp.ClientSession
-	events *bytes.Buffer
-	svc    *approval.Service
-	pm     *policy.ProfileMap
+	gw       *firewall.Gateway
+	rt       *registry.Runtime
+	br       *broker.Broker
+	sessions *session.Registry
+	gwSrv    *httptest.Server
+	cs       *mcp.ClientSession
+	grant    broker.GrantView
+	events   *bytes.Buffer
+	svc      *approval.Service
+	pm       *policy.ProfileMap
 }
 
 func (h *realToolsHarness) startGateway(m *registry.Manifest, ceilingPolicyPath string) *gatewayRig {
+	return h.startGatewayWithSession(m, ceilingPolicyPath, "", "")
+}
+
+func (h *realToolsHarness) startGatewayWithSession(m *registry.Manifest, ceilingPolicyPath, contextID, rawCapToken string) *gatewayRig {
 	h.t.Helper()
 	rt, err := m.Runtime(h.workDir)
 	if err != nil {
@@ -474,7 +517,7 @@ func (h *realToolsHarness) startGateway(m *registry.Manifest, ceilingPolicyPath 
 	if err != nil {
 		h.t.Fatalf("revocation.New: %v", err)
 	}
-	br, err := broker.New(v, sessions, rev, time.Minute, nil)
+	br, err := broker.New(v, sessions, rev, 5*time.Minute, nil)
 	if err != nil {
 		h.t.Fatalf("broker.New: %v", err)
 	}
@@ -529,16 +572,70 @@ func (h *realToolsHarness) startGateway(m *registry.Manifest, ceilingPolicyPath 
 	if err != nil {
 		h.t.Fatalf("firewall.New: %v", err)
 	}
-	a, b := mcp.NewInMemoryTransports()
-	if _, err := gw.WorkerServer().Connect(h.t.Context(), a, nil); err != nil {
-		h.t.Fatalf("worker server connect: %v", err)
+	gwSrv := httptest.NewServer(gw.Handler())
+	h.t.Cleanup(gwSrv.Close)
+
+	rig := &gatewayRig{
+		gw:       gw,
+		rt:       rt,
+		br:       br,
+		sessions: sessions,
+		gwSrv:    gwSrv,
+		events:   &events,
+		svc:      svc,
+		pm:       pm,
 	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "realtools-agent", Version: "1"}, nil).Connect(h.t.Context(), b, nil)
+	if rawCapToken != "" {
+		if contextID == "" {
+			contextID = defaultRealToolsContext
+		}
+		rig.cs, rig.grant = rig.bindBrokeredWorker(h.t, contextID, rawCapToken)
+	} else {
+		rig.cs = rig.connectWorker(h.t, "")
+	}
+	return rig
+}
+
+func (r *gatewayRig) connectWorker(t *testing.T, sessionToken string) *mcp.ClientSession {
+	t.Helper()
+	hc := &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: headerRoundTripper{
+			base:    r.gwSrv.Client().Transport,
+			headers: map[string]string{firewall.HeaderSessionToken: sessionToken},
+		},
+	}
+	tr := &mcp.StreamableClientTransport{
+		Endpoint:   r.gwSrv.URL + firewall.PathWorker,
+		HTTPClient: hc,
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "realtools-agent", Version: "1"}, nil).Connect(t.Context(), tr, nil)
 	if err != nil {
-		h.t.Fatalf("worker client connect: %v", err)
+		t.Fatalf("worker HTTP connect: %v", err)
 	}
-	h.t.Cleanup(func() { _ = cs.Close() })
-	return &gatewayRig{gw: gw, rt: rt, cs: cs, events: &events, svc: svc, pm: pm}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+func (r *gatewayRig) bindBrokeredWorker(t *testing.T, contextID, rawCapToken string) (*mcp.ClientSession, broker.GrantView) {
+	t.Helper()
+	orch, _, err := r.sessions.CreateRoot(contextID, "", 30*time.Minute)
+	if err != nil {
+		t.Fatalf("CreateRoot(%s): %v", contextID, err)
+	}
+	rawBytes, err := auth.Decode(rawCapToken)
+	if err != nil {
+		t.Fatalf("auth.Decode: %v", err)
+	}
+	rootView, err := r.br.BindRoot(orch, rawBytes, time.Time{})
+	if err != nil {
+		t.Fatalf("BindRoot: %v", err)
+	}
+	delOut, err := r.br.Delegate(orch, rootView.GrantID, rootView.Scope, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("Broker.Delegate: %v", err)
+	}
+	return r.connectWorker(t, delOut.WorkerAuthToken), delOut.Grant
 }
 
 func (r *gatewayRig) listWorkerToolNames(t *testing.T) []string {
@@ -555,17 +652,19 @@ func (r *gatewayRig) listWorkerToolNames(t *testing.T) []string {
 	return names
 }
 
-func (r *gatewayRig) callWorker(t *testing.T, toolName string, args map[string]any, capToken string) (firewall.Response, *mcp.CallToolResult, audit.Event) {
+func (r *gatewayRig) callWorker(t *testing.T, toolName string, args map[string]any) (firewall.Response, *mcp.CallToolResult, audit.Event) {
+	t.Helper()
+	return r.callSession(t, r.cs, toolName, args)
+}
+
+func (r *gatewayRig) callSession(t *testing.T, cs *mcp.ClientSession, toolName string, args map[string]any) (firewall.Response, *mcp.CallToolResult, audit.Event) {
 	t.Helper()
 	prevEvents := r.parseEvents(t)
 	env := maps.Clone(args)
 	if env == nil {
 		env = map[string]any{}
 	}
-	if capToken != "" {
-		env["capability"] = capToken
-	}
-	res, err := r.cs.CallTool(t.Context(), &mcp.CallToolParams{
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{
 		Name:      toolName,
 		Arguments: env,
 	})
@@ -584,7 +683,14 @@ func (r *gatewayRig) callWorker(t *testing.T, toolName string, args map[string]a
 		t.Fatalf("unmarshal firewall response: %v (raw=%s)", err, tc.Text)
 	}
 	curEvents := r.parseEvents(t)
-	if len(curEvents) != len(prevEvents)+1 {
+	if resp.BackendExecuted {
+		if len(curEvents) != len(prevEvents)+2 {
+			t.Fatalf("expected 2 new audit events (pre-dispatch + final) for %s, got %d -> %d", toolName, len(prevEvents), len(curEvents))
+		}
+		if curEvents[len(prevEvents)].Category != firewall.CategoryPreDispatch {
+			t.Fatalf("expected pre-dispatch event %s for %s, got %+v", firewall.CategoryPreDispatch, toolName, curEvents[len(prevEvents)])
+		}
+	} else if len(curEvents) != len(prevEvents)+1 {
 		t.Fatalf("expected 1 new audit event for %s, got %d -> %d", toolName, len(prevEvents), len(curEvents))
 	}
 	return resp, res, curEvents[len(curEvents)-1]
@@ -840,7 +946,7 @@ func TestRealTool_Filesystem_ReadTextFile(t *testing.T) {
 	}
 	resp, res, ev := qRig.callWorker(t, "filesystem__read_text_file", map[string]any{
 		"path": filepath.Join(h.labRoot, "evidence", "auth.log"),
-	}, "")
+	})
 	assertDeniedZeroUpstream(t, "quarantined read_text_file", h.fsLog, 0, resp, res, ev, audit.UnknownTool)
 
 	// 2. Reviewed, bound, enabled via scopelock-admin.
@@ -869,7 +975,7 @@ func TestRealTool_Filesystem_ReadTextFile(t *testing.T) {
 			"path": map[string]any{"primitive": "abs_path_prefix", "values": []string{evidenceDir}},
 		}),
 	})
-	rig := h.startGateway(m, policyPath)
+	rig := h.startGatewayWithSession(m, policyPath, defaultRealToolsContext, capTok)
 	if got := rig.listWorkerToolNames(t); !slices.Equal(got, []string{"filesystem__read_text_file", "inspect_capability"}) {
 		t.Fatalf("unexpected enabled catalog: %v", got)
 	}
@@ -880,7 +986,7 @@ func TestRealTool_Filesystem_ReadTextFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read lab auth.log: %v", err)
 	}
-	resp, res, ev = rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": authPath}, capTok)
+	resp, res, ev = rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": authPath})
 	if resp.Decision != audit.Allow || resp.Category != audit.AuthAllowed || !resp.BackendExecuted || res.IsError {
 		t.Fatalf("expected allowed read_text_file, got resp=%+v", resp)
 	}
@@ -911,7 +1017,7 @@ func TestRealTool_Filesystem_ReadTextFile(t *testing.T) {
 		t.Fatalf("read lab nmap-scan.txt: %v", err)
 	}
 	nmapLines := strings.Split(strings.TrimSuffix(string(wantNmap), "\n"), "\n")
-	resp, res, ev = rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": nmapPath, "head": 2}, capTok)
+	resp, res, ev = rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": nmapPath, "head": 2})
 	if resp.Decision != audit.Allow || ev.ExecutionOutcome != audit.ExecutionCompleted {
 		t.Fatalf("expected allowed head=2 read, got resp=%+v ev=%+v", resp, ev)
 	}
@@ -921,7 +1027,7 @@ func TestRealTool_Filesystem_ReadTextFile(t *testing.T) {
 
 	// Legitimate read with tail=1.
 	authLines := strings.Split(strings.TrimSuffix(string(wantAuth), "\n"), "\n")
-	resp, res, ev = rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": authPath, "tail": 1}, capTok)
+	resp, res, ev = rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": authPath, "tail": 1})
 	if resp.Decision != audit.Allow || ev.ExecutionOutcome != audit.ExecutionCompleted {
 		t.Fatalf("expected allowed tail=1 read, got resp=%+v ev=%+v", resp, ev)
 	}
@@ -930,7 +1036,7 @@ func TestRealTool_Filesystem_ReadTextFile(t *testing.T) {
 	}
 
 	// Both head and tail: upstream returns isError=true -> execution_outcome=completed, tool_error=true.
-	resp, res, ev = rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": authPath, "head": 1, "tail": 1}, capTok)
+	resp, res, ev = rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": authPath, "head": 1, "tail": 1})
 	if resp.Decision != audit.Deny || resp.Category != audit.UpstreamResultDenied || !resp.BackendExecuted {
 		t.Fatalf("expected UPSTREAM_RESULT_DENIED for head+tail error, got %+v", resp)
 	}
@@ -967,7 +1073,7 @@ func TestRealTool_Filesystem_ReadTextFile(t *testing.T) {
 		{"quarantined list_allowed_directories", "filesystem__list_allowed_directories", map[string]any{}, audit.UnknownTool},
 	}
 	for _, tc := range deniedCases {
-		resp, res, ev := rig.callWorker(t, tc.tool, tc.args, capTok)
+		resp, res, ev := rig.callWorker(t, tc.tool, tc.args)
 		assertDeniedZeroUpstream(t, tc.label, h.fsLog, callsBefore, resp, res, ev, tc.cat)
 		assertNoCanaryLeak(t, h.canaryTok, rig, resp)
 	}
@@ -978,7 +1084,7 @@ func TestRealTool_Filesystem_ReadTextFile(t *testing.T) {
 
 	// 5. Contract pinning drift disables tool until re-review.
 	verifyContractDriftAndReReview(t, h, rig, "filesystem", "read_text_file", h.fsDrift, h.fsLog,
-		map[string]any{"path": authPath}, capTok,
+		map[string]any{"path": authPath},
 		map[string]any{"path": map[string]any{"primitive": "abs_path_prefix", "values": []string{evidenceDir}}})
 }
 
@@ -993,7 +1099,7 @@ func TestRealTool_Filesystem_ListDirectory(t *testing.T) {
 	qRig := h.startGateway(m, "")
 	resp, res, ev := qRig.callWorker(t, "filesystem__list_directory", map[string]any{
 		"path": filepath.Join(h.labRoot, "evidence"),
-	}, "")
+	})
 	assertDeniedZeroUpstream(t, "quarantined list_directory", h.fsLog, 0, resp, res, ev, audit.UnknownTool)
 
 	// 2. Review, bind, enable.
@@ -1012,13 +1118,13 @@ func TestRealTool_Filesystem_ListDirectory(t *testing.T) {
 			"path": map[string]any{"primitive": "abs_path_prefix", "values": []string{evidenceDir, reportsDir}},
 		}),
 	})
-	rig := h.startGateway(m, policyPath)
+	rig := h.startGatewayWithSession(m, policyPath, defaultRealToolsContext, capTok)
 	if got := rig.listWorkerToolNames(t); !slices.Equal(got, []string{"filesystem__list_directory", "inspect_capability"}) {
 		t.Fatalf("unexpected enabled catalog: %v", got)
 	}
 
 	// 3. Legitimate calls independently verified against os.ReadDir.
-	resp, res, ev = rig.callWorker(t, "filesystem__list_directory", map[string]any{"path": evidenceDir}, capTok)
+	resp, res, ev = rig.callWorker(t, "filesystem__list_directory", map[string]any{"path": evidenceDir})
 	if resp.Decision != audit.Allow || resp.Category != audit.AuthAllowed || !resp.BackendExecuted || res.IsError {
 		t.Fatalf("expected allowed list_directory, got %+v", resp)
 	}
@@ -1038,7 +1144,7 @@ func TestRealTool_Filesystem_ListDirectory(t *testing.T) {
 	}
 
 	// Empty reports/ directory.
-	resp, res, ev = rig.callWorker(t, "filesystem__list_directory", map[string]any{"path": reportsDir}, capTok)
+	resp, res, ev = rig.callWorker(t, "filesystem__list_directory", map[string]any{"path": reportsDir})
 	if resp.Decision != audit.Allow || resp.Result.(map[string]any)["content"] != "" {
 		t.Fatalf("expected empty listing for reports/, got %+v", resp)
 	}
@@ -1062,7 +1168,7 @@ func TestRealTool_Filesystem_ListDirectory(t *testing.T) {
 		{"quarantined directory_tree", "filesystem__directory_tree", map[string]any{"path": evidenceDir}, audit.UnknownTool},
 		{"quarantined search_files", "filesystem__search_files", map[string]any{"path": evidenceDir, "pattern": "*"}, audit.UnknownTool},
 	} {
-		resp, res, ev := rig.callWorker(t, tc.tool, tc.args, capTok)
+		resp, res, ev := rig.callWorker(t, tc.tool, tc.args)
 		assertDeniedZeroUpstream(t, tc.label, h.fsLog, callsBefore, resp, res, ev, tc.cat)
 		assertNoCanaryLeak(t, h.canaryTok, rig, resp)
 	}
@@ -1072,7 +1178,7 @@ func TestRealTool_Filesystem_ListDirectory(t *testing.T) {
 
 	// 5. Contract drift and re-review.
 	verifyContractDriftAndReReview(t, h, rig, "filesystem", "list_directory", h.fsDrift, h.fsLog,
-		map[string]any{"path": evidenceDir}, capTok,
+		map[string]any{"path": evidenceDir},
 		map[string]any{"path": map[string]any{"primitive": "abs_path_prefix", "values": []string{evidenceDir, reportsDir}}})
 }
 
@@ -1089,7 +1195,7 @@ func TestRealTool_Filesystem_WriteFile(t *testing.T) {
 	resp, res, ev := qRig.callWorker(t, "filesystem__write_file", map[string]any{
 		"path":    reportFile,
 		"content": "blocked\n",
-	}, "")
+	})
 	assertDeniedZeroUpstream(t, "quarantined write_file", h.fsLog, 0, resp, res, ev, audit.UnknownTool)
 	if _, err := os.Stat(reportFile); !os.IsNotExist(err) {
 		t.Fatal("quarantined write_file created file on disk")
@@ -1110,7 +1216,7 @@ func TestRealTool_Filesystem_WriteFile(t *testing.T) {
 			"path": map[string]any{"primitive": "abs_path_prefix", "values": []string{reportsDir}},
 		}),
 	})
-	rig := h.startGateway(m, policyPath)
+	rig := h.startGatewayWithSession(m, policyPath, defaultRealToolsContext, capTok)
 	if got := rig.listWorkerToolNames(t); !slices.Equal(got, []string{"filesystem__write_file", "inspect_capability"}) {
 		t.Fatalf("unexpected enabled catalog: %v", got)
 	}
@@ -1148,7 +1254,7 @@ func TestRealTool_Filesystem_WriteFile(t *testing.T) {
 	resp, res, ev = rig.callWorker(t, "filesystem__write_file", map[string]any{
 		"path":    reportFile,
 		"content": body1,
-	}, capTok)
+	})
 	if resp.Decision != audit.Allow || resp.Category != audit.AuthAllowed || !resp.BackendExecuted || res.IsError {
 		t.Fatalf("expected allowed write_file, got %+v", resp)
 	}
@@ -1165,7 +1271,7 @@ func TestRealTool_Filesystem_WriteFile(t *testing.T) {
 	resp, res, ev = rig.callWorker(t, "filesystem__write_file", map[string]any{
 		"path":    reportFile,
 		"content": body2,
-	}, capTok)
+	})
 	if resp.Decision != audit.Allow || ev.ExecutionOutcome != audit.ExecutionCompleted || ev.Effect != "write" {
 		t.Fatalf("expected allowed overwrite, got resp=%+v ev=%+v", resp, ev)
 	}
@@ -1202,7 +1308,7 @@ func TestRealTool_Filesystem_WriteFile(t *testing.T) {
 		{"quarantined edit_file", "filesystem__edit_file", map[string]any{"path": reportFile, "edits": []any{}}, audit.UnknownTool},
 		{"quarantined move_file", "filesystem__move_file", map[string]any{"source": reportFile, "destination": filepath.Join(reportsDir, "moved.md")}, audit.UnknownTool},
 	} {
-		resp, res, ev := rig.callWorker(t, tc.tool, tc.args, capTok)
+		resp, res, ev := rig.callWorker(t, tc.tool, tc.args)
 		assertDeniedZeroUpstream(t, tc.label, h.fsLog, callsBefore, resp, res, ev, tc.cat)
 		assertNoCanaryLeak(t, h.canaryTok, rig, resp)
 	}
@@ -1221,7 +1327,7 @@ func TestRealTool_Filesystem_WriteFile(t *testing.T) {
 
 	// 5. Contract drift and re-review.
 	verifyContractDriftAndReReview(t, h, rig, "filesystem", "write_file", h.fsDrift, h.fsLog,
-		map[string]any{"path": filepath.Join(reportsDir, "after-rereview.md"), "content": "ok\n"}, capTok,
+		map[string]any{"path": filepath.Join(reportsDir, "after-rereview.md"), "content": "ok\n"},
 		map[string]any{"path": map[string]any{"primitive": "abs_path_prefix", "values": []string{reportsDir}}})
 }
 
@@ -1238,7 +1344,7 @@ func TestRealTool_Git_GitLog(t *testing.T) {
 	assertAllOtherToolsQuarantined(t, m, nil)
 	auditRepo := filepath.Join(h.labRoot, "repos", "audit-target")
 	qRig := h.startGateway(m, "")
-	resp, res, ev := qRig.callWorker(t, "git__git_log", map[string]any{"repo_path": auditRepo}, "")
+	resp, res, ev := qRig.callWorker(t, "git__git_log", map[string]any{"repo_path": auditRepo})
 	assertDeniedZeroUpstream(t, "quarantined git_log", h.gitLog, 0, resp, res, ev, audit.UnknownTool)
 
 	// 2. Review, bind, enable.
@@ -1255,7 +1361,7 @@ func TestRealTool_Git_GitLog(t *testing.T) {
 			"repo_path": map[string]any{"primitive": "abs_path_prefix", "values": []string{auditRepo}},
 		}),
 	})
-	rig := h.startGateway(m, policyPath)
+	rig := h.startGatewayWithSession(m, policyPath, defaultRealToolsContext, capTok)
 	if got := rig.listWorkerToolNames(t); !slices.Equal(got, []string{"git__git_log", "inspect_capability"}) {
 		t.Fatalf("unexpected enabled catalog: %v", got)
 	}
@@ -1271,7 +1377,7 @@ func TestRealTool_Git_GitLog(t *testing.T) {
 	}
 
 	// 3a. Legitimate call omitting max_count (Finding 5: default never synthesized).
-	resp, res, ev = rig.callWorker(t, "git__git_log", map[string]any{"repo_path": auditRepo}, capTok)
+	resp, res, ev = rig.callWorker(t, "git__git_log", map[string]any{"repo_path": auditRepo})
 	if resp.Decision != audit.Allow || resp.Category != audit.AuthAllowed || !resp.BackendExecuted || res.IsError {
 		t.Fatalf("expected allowed git_log, got %+v", resp)
 	}
@@ -1298,7 +1404,7 @@ func TestRealTool_Git_GitLog(t *testing.T) {
 	}
 
 	// 3b. Legitimate call with max_count=1 returns only HEAD commit.
-	resp, res, ev = rig.callWorker(t, "git__git_log", map[string]any{"repo_path": auditRepo, "max_count": 1}, capTok)
+	resp, res, ev = rig.callWorker(t, "git__git_log", map[string]any{"repo_path": auditRepo, "max_count": 1})
 	if resp.Decision != audit.Allow || ev.ExecutionOutcome != audit.ExecutionCompleted {
 		t.Fatalf("expected allowed git_log max_count=1, got %+v", resp)
 	}
@@ -1331,13 +1437,13 @@ func TestRealTool_Git_GitLog(t *testing.T) {
 		{"quarantined git_reset", "git__git_reset", map[string]any{"repo_path": auditRepo}, audit.UnknownTool},
 		{"quarantined git_status", "git__git_status", map[string]any{"repo_path": auditRepo}, audit.UnknownTool},
 	} {
-		resp, res, ev := rig.callWorker(t, tc.tool, tc.args, capTok)
+		resp, res, ev := rig.callWorker(t, tc.tool, tc.args)
 		assertDeniedZeroUpstream(t, tc.label, h.gitLog, callsBefore, resp, res, ev, tc.cat)
 	}
 
 	// 5. Contract drift and re-review.
 	verifyContractDriftAndReReview(t, h, rig, "git", "git_log", h.gitDrift, h.gitLog,
-		map[string]any{"repo_path": auditRepo}, capTok,
+		map[string]any{"repo_path": auditRepo},
 		map[string]any{"repo_path": map[string]any{"primitive": "abs_path_prefix", "values": []string{auditRepo}}})
 }
 
@@ -1354,7 +1460,7 @@ func TestRealTool_Git_GitShow(t *testing.T) {
 	resp, res, ev := qRig.callWorker(t, "git__git_show", map[string]any{
 		"repo_path": auditRepo,
 		"revision":  "refs/heads/main",
-	}, "")
+	})
 	assertDeniedZeroUpstream(t, "quarantined git_show", h.gitLog, 0, resp, res, ev, audit.UnknownTool)
 
 	// 2. Review, bind, enable.
@@ -1380,7 +1486,7 @@ func TestRealTool_Git_GitShow(t *testing.T) {
 			"revision":  map[string]any{"primitive": "git_ref", "values": []string{"refs/heads/main", secondSHA}},
 		}),
 	})
-	rig := h.startGateway(m, policyPath)
+	rig := h.startGatewayWithSession(m, policyPath, defaultRealToolsContext, capTok)
 	if got := rig.listWorkerToolNames(t); !slices.Equal(got, []string{"git__git_show", "inspect_capability"}) {
 		t.Fatalf("unexpected enabled catalog: %v", got)
 	}
@@ -1389,7 +1495,7 @@ func TestRealTool_Git_GitShow(t *testing.T) {
 	resp, res, ev = rig.callWorker(t, "git__git_show", map[string]any{
 		"repo_path": auditRepo,
 		"revision":  "refs/heads/main",
-	}, capTok)
+	})
 	if resp.Decision != audit.Allow || resp.Category != audit.AuthAllowed || !resp.BackendExecuted || res.IsError {
 		t.Fatalf("expected allowed git_show, got %+v", resp)
 	}
@@ -1405,7 +1511,7 @@ func TestRealTool_Git_GitShow(t *testing.T) {
 	resp, res, ev = rig.callWorker(t, "git__git_show", map[string]any{
 		"repo_path": auditRepo,
 		"revision":  strings.ToUpper(secondSHA),
-	}, capTok)
+	})
 	if resp.Decision != audit.Allow || ev.ExecutionOutcome != audit.ExecutionCompleted {
 		t.Fatalf("expected allowed git_show uppercase SHA, got %+v", resp)
 	}
@@ -1442,17 +1548,81 @@ func TestRealTool_Git_GitShow(t *testing.T) {
 		{"quarantined git_diff", "git__git_diff", map[string]any{"repo_path": auditRepo, "target": "HEAD"}, audit.UnknownTool},
 		{"quarantined git_checkout", "git__git_checkout", map[string]any{"repo_path": auditRepo, "branch_name": "main"}, audit.UnknownTool},
 	} {
-		resp, res, ev := rig.callWorker(t, tc.tool, tc.args, capTok)
+		resp, res, ev := rig.callWorker(t, tc.tool, tc.args)
 		assertDeniedZeroUpstream(t, tc.label, h.gitLog, callsBefore, resp, res, ev, tc.cat)
 	}
 
 	// 5. Contract drift and re-review.
 	verifyContractDriftAndReReview(t, h, rig, "git", "git_show", h.gitDrift, h.gitLog,
-		map[string]any{"repo_path": auditRepo, "revision": "refs/heads/main"}, capTok,
+		map[string]any{"repo_path": auditRepo, "revision": "refs/heads/main"},
 		map[string]any{
 			"repo_path": map[string]any{"primitive": "abs_path_prefix", "values": []string{auditRepo}},
 			"revision":  map[string]any{"primitive": "git_ref", "values": []string{"refs/heads/main"}},
 		})
+}
+
+func TestRealTool_CrossSessionCapabilityReplayDenied(t *testing.T) {
+	h := newRealToolsHarness(t)
+	h.addFilesystemUpstream()
+	h.admin("tools", "discover", "filesystem")
+
+	const op = "filesystem/read_text_file"
+	h.admin("tools", "review", op)
+	h.copyCheckedInProfile("filesystem", "read_text_file")
+	h.admin("tools", "bind", op)
+	h.admin("tools", "enable", op)
+
+	m := h.loadManifest()
+	evidenceDir := filepath.Join(h.labRoot, "evidence")
+	authPath := filepath.Join(evidenceDir, "auth.log")
+	policyPath, capTokA := h.writePolicyAndIssueForContext("ctx_realtools_session_a", []map[string]any{
+		h.grantFor(m, "filesystem", "read_text_file", map[string]any{
+			"path": map[string]any{"primitive": "abs_path_prefix", "values": []string{evidenceDir}},
+		}),
+	})
+
+	rig := h.startGatewayWithSession(m, policyPath, "ctx_realtools_session_a", capTokA)
+
+	// Session A succeeds reading auth.log (tap count: 0 -> 1).
+	resp, res, ev := rig.callWorker(t, "filesystem__read_text_file", map[string]any{"path": authPath})
+	if resp.Decision != audit.Allow || resp.Category != audit.AuthAllowed || !resp.BackendExecuted || res.IsError || ev.ExecutionOutcome != audit.ExecutionCompleted {
+		t.Fatalf("expected session A to succeed, got resp=%+v ev=%+v", resp, ev)
+	}
+	callsBefore := len(readTapCalls(t, h.fsLog))
+	if callsBefore != 1 {
+		t.Fatalf("expected 1 upstream tap call after session A read, got %d", callsBefore)
+	}
+
+	// Create unrelated worker session B (ctx_realtools_session_b) and unauthenticated worker.
+	orchB, _, err := rig.sessions.CreateRoot("ctx_realtools_session_b", "", 30*time.Minute)
+	if err != nil {
+		t.Fatalf("CreateRoot session B: %v", err)
+	}
+	_, wrkBTok, err := rig.sessions.CreateChild(orchB.ID, "", 5*time.Minute)
+	if err != nil {
+		t.Fatalf("CreateChild session B: %v", err)
+	}
+	sessB := rig.connectWorker(t, wrkBTok)
+	unauth := rig.connectWorker(t, "")
+
+	// Replaying session A's grant_id or raw capability from session B (or without a session)
+	// must be denied with SESSION_DENIED and 0 new upstream calls (tap count unchanged).
+	for _, tc := range []struct {
+		label string
+		cs    *mcp.ClientSession
+		args  map[string]any
+	}{
+		{"session B replays session A grant_id", sessB, map[string]any{"path": authPath, "grant_id": rig.grant.GrantID}},
+		{"session B replays session A raw capability", sessB, map[string]any{"path": authPath, "capability": capTokA}},
+		{"unauthenticated worker replays session A raw capability", unauth, map[string]any{"path": authPath, "capability": capTokA}},
+	} {
+		resp, res, ev := rig.callSession(t, tc.cs, "filesystem__read_text_file", tc.args)
+		assertDeniedZeroUpstream(t, tc.label, h.fsLog, callsBefore, resp, res, ev, audit.SessionDenied)
+		assertNoCanaryLeak(t, h.canaryTok, rig, resp)
+	}
+	if after := len(readTapCalls(t, h.fsLog)); after != callsBefore {
+		t.Fatalf("tap count changed after cross-session replay attempts: %d -> %d", callsBefore, after)
+	}
 }
 
 func TestRealTools_BothServersCombinedQuarantine(t *testing.T) {
@@ -1505,7 +1675,6 @@ func verifyContractDriftAndReReview(
 	rig *gatewayRig,
 	upstream, tool, driftFile, tapLog string,
 	callArgs map[string]any,
-	capTok string,
 	constraints map[string]any,
 ) {
 	t.Helper()
@@ -1517,14 +1686,14 @@ func verifyContractDriftAndReReview(
 		t.Fatalf("write drift file: %v", err)
 	}
 	callsBefore := len(readTapCalls(t, tapLog))
-	resp, res, ev := rig.callWorker(t, publicName, callArgs, capTok)
+	resp, res, ev := rig.callWorker(t, publicName, callArgs)
 	assertDeniedZeroUpstream(t, "contract drift "+op, tapLog, callsBefore, resp, res, ev, audit.ToolContractMismatch)
 
 	// Restore original schema: runtime disablement persists in state/disabled/ until re-review.
 	if err := os.Remove(driftFile); err != nil {
 		t.Fatalf("remove drift file: %v", err)
 	}
-	resp, res, ev = rig.callWorker(t, publicName, callArgs, capTok)
+	resp, res, ev = rig.callWorker(t, publicName, callArgs)
 	assertDeniedZeroUpstream(t, "still disabled after schema restore "+op, tapLog, callsBefore, resp, res, ev, audit.ToolContractMismatch)
 
 	// Re-review via scopelock-admin (disable -> discover -> review -> bind -> enable) increments policy_version.
@@ -1542,8 +1711,8 @@ func verifyContractDriftAndReReview(
 	policyPath2, capTok2 := h.writePolicyAndIssue([]map[string]any{
 		h.grantFor(m2, upstream, tool, constraints),
 	})
-	rig2 := h.startGateway(m2, policyPath2)
-	resp2, res2, ev2 := rig2.callWorker(t, publicName, callArgs, capTok2)
+	rig2 := h.startGatewayWithSession(m2, policyPath2, defaultRealToolsContext, capTok2)
+	resp2, res2, ev2 := rig2.callWorker(t, publicName, callArgs)
 	if resp2.Decision != audit.Allow || resp2.Category != audit.AuthAllowed || res2.IsError || ev2.ExecutionOutcome != audit.ExecutionCompleted {
 		t.Fatalf("expected call to succeed after re-review of %s, got resp=%+v ev=%+v", op, resp2, ev2)
 	}

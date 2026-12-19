@@ -34,6 +34,7 @@ The lab option uses only the embedded definitions and reviewed profiles. Additio
    ```sh
    scopelock-admin add lab --url http://127.0.0.1:9000/mcp --credential backend.secret --dry-run
    ```
+   HTTP upstreams require `--credential <name>.secret` unless `--allow-anonymous` is explicitly passed (or confirmed during the interactive prompt); anonymous HTTP upstreams are recorded with `allow_anonymous: true` in the signed manifest and highlighted with `ANONYMOUS UPSTREAM (no credential)` during onboarding and review.
 
 2. **Connect and quarantine.** Run `scopelock-admin add` interactively (TTY required). Every discovered tool enters `quarantined` in the signed registry immediately, and a status table is printed:
    ```sh
@@ -65,7 +66,7 @@ scopelock-admin upstream add team --url https://mcp.example.invalid/mcp --creden
 ```
 
 * Use a stable lowercase upstream name containing letters, digits, dots, hyphens or underscores. Avoid double underscores and trailing underscores. Operations use `upstream/tool`. The agent sees `upstream__tool`, with short names reserved for the original lab. Tool names are case-sensitive. The combined public name is limited to 128 bytes.
-* For an anonymous server, omit `--credential`. Otherwise provision a private file such as `secrets/team.secret` using the connection secret format. Supply only its basename. The gateway and discovery client pass it as an HTTP bearer token or as `MCP_TOKEN` for stdio. Never include credentials in the URL, command, profile, grant, or tool arguments. The command and endpoint are visible in the signed manifest.
+* HTTP upstreams require `--credential <name>.secret` unless `--allow-anonymous` is explicitly set (reviewed, signed in `state/registry.json` as `allow_anonymous: true`, and surfaced on `upstream add`, `tools review`, `tools bind`, and `scopelock-admin add` output). For stdio upstreams, omit `--credential` if unauthenticated (isolation relies on OS exec permissions under Threat Model A). Otherwise provision a private file such as `secrets/team.secret` using the connection secret format. Supply only its basename. The gateway and discovery client pass it as an HTTP bearer token or as `MCP_TOKEN` for stdio. Never include credentials in the URL, command, profile, grant, or tool arguments. The command and endpoint are visible in the signed manifest.
 * A stdio command is a program followed by whitespace-separated literal arguments. There is no shell expansion or embedded quoting. Prefer absolute executable paths. Use a trusted launcher for more complex configurations. Child processes receive PATH and the optional named credential. A new process can start for discovery, notifications and each call. Only run trusted executables with appropriate OS isolation. Quarantine prevents agent tool calls but starting a program already executes its code. Keep signing keys and unrelated files inaccessible to that process.
 * Use HTTPS for remote traffic. HTTP redirects, URL user info, query strings and fragments are rejected. Catalog discovery is bounded to four pages and 512 tools per upstream. Server identity includes the configured transport, endpoint or argv, credential reference and upstream name. Pinning detects advertised definition changes. It cannot detect a replaced executable or changed implementation advertising an identical contract.
 

@@ -69,13 +69,14 @@ func TestAtomicApplyRollbackOnSecondToolEnableFailure(t *testing.T) {
 
 	var out bytes.Buffer
 	err = Run(context.Background(), Options{
-		Root:        root,
-		Upstream:    "fs",
-		URL:         ts.URL,
-		AllowRoots:  []string{"/tmp/work"},
-		Interactive: true,
-		In:          strings.NewReader(in),
-		Out:         &out,
+		Root:           root,
+		Upstream:       "fs",
+		URL:            ts.URL,
+		AllowAnonymous: true,
+		AllowRoots:     []string{"/tmp/work"},
+		Interactive:    true,
+		In:             strings.NewReader(in),
+		Out:            &out,
 	})
 	if err == nil || !strings.Contains(err.Error(), "injected enable failure") {
 		t.Fatalf("expected injected enable failure error, got: %v", err)
