@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,7 +210,7 @@ func TestHTTPExecutionEvidenceOutcomes(t *testing.T) {
 		}
 	})
 
-	t.Run("not_sent when server closes before tools/call", func(t *testing.T) {
+	t.Run("not_sent when dial refused before tools/call", func(t *testing.T) {
 		mock := mocktool.New()
 		srv := httptest.NewServer(mock.MCPHandler(testBackendSecret))
 		defer srv.Close()
@@ -217,18 +219,93 @@ func TestHTTPExecutionEvidenceOutcomes(t *testing.T) {
 		ctx := WithRequestID(context.Background(), "call-http-notsent-1")
 		ev, err := c.CallVerifiedEvidence(ctx, policy.OpReadLabArtifact, map[string]any{"artifact_id": "auth-log-01"}, func(*mcp.Tool) error {
 			// Shut down the server right after tools/list and verification,
-			// before CallTool opens a connection for tools/call.
+			// so the tools/call TCP dial fails with connection refused before
+			// any request bytes can leave this process.
 			srv.Close()
 			return nil
 		})
 		if err == nil {
 			t.Fatal("expected error after server closed")
 		}
+		if !strings.Contains(err.Error(), "connection refused") {
+			t.Fatalf("expected dial connection refused failure, got %v", err)
+		}
 		if ev.Outcome != OutcomeNotSent || ev.Attempted {
-			t.Fatalf("pre-send dial refusal must be not_sent with attempted=false, got %+v (err=%v)", ev, err)
+			t.Fatalf("dial refusal must be not_sent with attempted=false, got %+v (err=%v)", ev, err)
 		}
 		if mock.TotalExecutions() != 0 {
 			t.Fatalf("mock executed %d times, want 0", mock.TotalExecutions())
+		}
+	})
+
+	t.Run("unknown after partial write on HTTP tools/call", func(t *testing.T) {
+		mock := mocktool.New()
+		srv := httptest.NewServer(mock.MCPHandler(testBackendSecret))
+		defer srv.Close()
+
+		var failPartial atomic.Bool
+		var wrotePartial atomic.Bool
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		origDial := tr.DialContext
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := origDial(ctx, network, addr)
+			if err != nil || !failPartial.Load() {
+				return conn, err
+			}
+			return &partialWriteConn{
+				Conn:         conn,
+				maxBytes:     8, // fails mid-header before WroteHeaders or Body.Read
+				wrotePartial: &wrotePartial,
+			}, nil
+		}
+
+		c := NewWithTransport(srv.URL, testBackendSecret, 3*time.Second, tr)
+		ctx := WithRequestID(context.Background(), "call-http-partial-1")
+		ev, err := c.CallVerifiedEvidence(ctx, policy.OpReadLabArtifact, map[string]any{"artifact_id": "auth-log-01"}, func(*mcp.Tool) error {
+			failPartial.Store(true)
+			return nil
+		})
+		if err == nil {
+			t.Fatal("expected error after partial write")
+		}
+		if !wrotePartial.Load() {
+			t.Fatal("test did not exercise partial write on tools/call conn")
+		}
+		if ev.Outcome != OutcomeUnknown || !ev.Attempted {
+			t.Fatalf("partial write error must be unknown with attempted=true, got %+v (err=%v)", ev, err)
+		}
+	})
+
+	t.Run("unknown when uninstrumented RoundTripper errors on tools/call", func(t *testing.T) {
+		mock := mocktool.New()
+		srv := httptest.NewServer(mock.MCPHandler(testBackendSecret))
+		defer srv.Close()
+
+		var failNext atomic.Bool
+		baseRT := authTransport{base: http.DefaultTransport.(*http.Transport).Clone(), secret: testBackendSecret}
+		customRT := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if failNext.Load() {
+				// Return an error directly without invoking net/http.Transport
+				// (so httptrace.GetConn never fires). Must conservatively report unknown.
+				return nil, errors.New("opaque transport write failure")
+			}
+			return baseRT.RoundTrip(r)
+		})
+		c := &Client{
+			Endpoint: srv.URL,
+			Secret:   testBackendSecret,
+			Timeout:  3 * time.Second,
+			HTTP:     &http.Client{Timeout: 3 * time.Second, Transport: customRT},
+		}
+		ev, err := c.CallVerifiedEvidence(context.Background(), policy.OpReadLabArtifact, map[string]any{"artifact_id": "auth-log-01"}, func(*mcp.Tool) error {
+			failNext.Store(true)
+			return nil
+		})
+		if err == nil {
+			t.Fatal("expected error from custom RoundTripper")
+		}
+		if ev.Outcome != OutcomeUnknown || !ev.Attempted {
+			t.Fatalf("uninstrumented transport error must conservatively report unknown, got %+v (err=%v)", ev, err)
 		}
 	})
 
@@ -411,6 +488,74 @@ func TestStdioExecutionEvidenceOutcomes(t *testing.T) {
 		}
 		if ev.Outcome != OutcomeNotSent || ev.Attempted {
 			t.Fatalf("missing command must be not_sent with attempted=false, got %+v (err=%v)", ev, err)
+		}
+	})
+}
+
+type partialWriteConn struct {
+	net.Conn
+	maxBytes     int
+	wrotePartial *atomic.Bool
+}
+
+func (c *partialWriteConn) Write(p []byte) (int, error) {
+	chunk := p
+	if len(chunk) > c.maxBytes {
+		chunk = chunk[:c.maxBytes]
+	}
+	n, _ := c.Conn.Write(chunk)
+	if n > 0 {
+		c.wrotePartial.Store(true)
+	}
+	_ = c.Conn.Close()
+	return n, syscall.ECONNRESET
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type stubWriteCloser struct {
+	writeFn func([]byte) (int, error)
+}
+
+func (s stubWriteCloser) Write(p []byte) (int, error) { return s.writeFn(p) }
+func (s stubWriteCloser) Close() error                { return nil }
+
+func TestStdioWireTrackerPartialVsZeroByteWrite(t *testing.T) {
+	t.Run("partial write is conservatively unknown", func(t *testing.T) {
+		tr := &wireTracker{stdio: true}
+		tr.writeEntered.Store(true)
+		tr.writingToolCall.Store(true)
+		w := &trackedCmdWriter{
+			stdin:   stubWriteCloser{writeFn: func([]byte) (int, error) { return 8, syscall.EPIPE }},
+			tracker: tr,
+		}
+		_, err := w.Write([]byte(`{"jsonrpc":"2.0","method":"tools/call"}`))
+		tr.writingToolCall.Store(false)
+		if err != nil {
+			tr.writeReturnedErr.Store(true)
+		}
+		if tr.provenNotSent() {
+			t.Fatal("partial stdio write must NOT be proven not_sent")
+		}
+	})
+
+	t.Run("zero-byte EPIPE write is positively not_sent", func(t *testing.T) {
+		tr := &wireTracker{stdio: true}
+		tr.writeEntered.Store(true)
+		tr.writingToolCall.Store(true)
+		w := &trackedCmdWriter{
+			stdin:   stubWriteCloser{writeFn: func([]byte) (int, error) { return 0, syscall.EPIPE }},
+			tracker: tr,
+		}
+		_, err := w.Write([]byte(`{"jsonrpc":"2.0","method":"tools/call"}`))
+		tr.writingToolCall.Store(false)
+		if err != nil {
+			tr.writeReturnedErr.Store(true)
+		}
+		if !tr.provenNotSent() {
+			t.Fatal("zero-byte EPIPE write should be positively proven not_sent")
 		}
 	})
 }

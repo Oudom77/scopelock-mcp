@@ -32,22 +32,26 @@ Every forwarded tool call receives **exactly one** `execution_outcome` from the 
 - **Wire guarantee:** `cs.CallTool` is never invoked; zero bytes of `tools/call` reach the upstream. (For live contract verification, `initialize` and `tools/list` may have run, never `tools/call`.)
 
 ### 2. `not_sent`
-- **Meaning:** The call passed authorization, but failed before any bytes of the `tools/call` request reached the upstream. Causes include:
-  - upstream connection/handshake or `tools/list` failed before dispatch;
-  - context cancellation or deadline expiry before `tools/call` bytes were written;
-  - HTTP dial refusal (`ECONNREFUSED`), DNS error, or TLS handshake error on the `tools/call` POST (no `httptrace` `WroteHeaders`/`WroteRequest` and zero request-body bytes read);
-  - stdio subprocess missing, crashed before dispatch, or broken pipe (`EPIPE`) with `n == 0` bytes written to stdin for `tools/call`.
+- **Meaning:** The call passed authorization, and the gateway **positively proved** that zero bytes of the `tools/call` request left the process. `not_sent` is emitted **only** in two cases:
+  1. **Failure before `CallTool` is invoked:** upstream connection/handshake or `tools/list` failed, subprocess binary failed to start, or the context was already done before `CallTool` began.
+  2. **Positive pre-write proof after `CallTool` is invoked:**
+     - `Connection.Write` was never entered for `tools/call` (e.g. session already closed or context already canceled before writing);
+     - **HTTP:** `authTransport.RoundTrip` was never entered, or `net/http.Transport` confirmed `httptrace.GetConn` ran and failed before `GotConn` and before any write hook fired (e.g. TCP dial refused with `ECONNREFUSED`, DNS failure, TLS handshake failure, or context cancellation before acquiring a connection);
+     - **Stdio:** `ioConn.Write` failed before calling `stdin.Write`, or `stdin.Write` returned `(0, err)` (e.g. `EPIPE` on a closed pipe) with zero bytes written across the call.
 - **Gateway fields:** `execution_outcome: "not_sent"`, `backend_attempted: false`, `outcome: "deny"`, `category: "UPSTREAM_UNAVAILABLE"`.
-- **Wire guarantee:** Zero bytes of `tools/call` left the gateway toward the upstream.
+- **Conservative rule:** Once `CallTool` starts handing the request to the transport, `not_sent` is never inferred from the absence of a completion/write signal. Without positive proof that zero bytes left the process, the gateway reports `unknown`.
 
 ### 3. `unknown`
-- **Meaning:** At least some bytes of the `tools/call` request were written toward the upstream (`WroteHeaders`, `WroteRequest`, or body read `n > 0` on HTTP; `stdin.Write` returned `n > 0` while writing `tools/call` on stdio), and no MCP `CallToolResult` reply was received. Causes include:
+- **Meaning:** Default conservative outcome for any error after `CallTool` is invoked unless the gateway positively proved zero bytes left the process. This includes:
+  - any HTTP error after `GotConn` (a connection was acquired and bytes may have been written, including **partial header or body writes** that fail before `WroteHeaders`/`WroteRequest` succeed);
+  - any HTTP error from an uninstrumented `http.RoundTripper` that does not emit `httptrace.GetConn`;
+  - any stdio error after `stdin.Write` wrote `n > 0` bytes (full or **partial write**) or did not return a `(0, err)` result;
   - upstream killed or crashed mid-call (`SIGKILL`, TCP RST, unexpected EOF);
   - request or response timeout after sending;
   - truncated, malformed, or oversized (> 1 MiB) upstream response;
   - transport-level HTTP error or JSON-RPC protocol error without a `CallToolResult`.
 - **Gateway fields:** `execution_outcome: "unknown"`, `backend_attempted: true`, `outcome: "deny"`, `category: "UPSTREAM_UNAVAILABLE"`.
-- **Honesty invariant:** Once bytes leave the gateway on an established socket or pipe, the gateway cannot distinguish "upstream died before reading" from "upstream executed and died before replying". It therefore records `unknown` rather than guessing.
+- **Honesty invariant:** Once a connection is acquired or bytes may have left the gateway on a socket or pipe, the gateway cannot distinguish "upstream died before reading" from "upstream executed and died before replying", nor can it ignore a partial write. It therefore defaults conservatively to `unknown` so uncertain executions are never undercounted as `not_sent`.
 
 ### 4. `completed`
 - **Meaning:** The upstream replied with an MCP `CallToolResult`.

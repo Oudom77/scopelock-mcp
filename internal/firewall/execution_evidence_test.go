@@ -139,6 +139,49 @@ func TestExecutionEvidenceHTTPOnePerOutcome(t *testing.T) {
 		}
 	})
 
+	t.Run("unknown (error after partial write on tools/call)", func(t *testing.T) {
+		l := newLab(t)
+		mock := mocktool.New()
+		baseHandler := mock.MCPHandler(secret)
+		var listDone atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			baseHandler.ServeHTTP(w, r)
+			var rpc struct {
+				Method string `json:"method"`
+			}
+			if json.Unmarshal(body, &rpc) == nil && rpc.Method == "tools/list" {
+				listDone.Store(true)
+			}
+		}))
+		defer srv.Close()
+
+		var wrotePartial atomic.Bool
+		baseRT := http.DefaultTransport.(*http.Transport).Clone()
+		origDial := baseRT.DialContext
+		baseRT.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := origDial(ctx, network, addr)
+			if err != nil || !listDone.Load() {
+				return conn, err
+			}
+			return &partialConn{Conn: conn, maxBytes: 8, wrote: &wrotePartial}, nil
+		}
+		*l.gw.cfg.Upstream = *backend.NewWithTransport(srv.URL, secret, 3*time.Second, baseRT)
+
+		handle, _ := l.child(t, nil, []string{"auth-log-01"})
+		ev, _ := l.readArtifact(context.Background(), handle, "auth-log-01")
+		if !wrotePartial.Load() {
+			t.Fatal("partial write was not triggered")
+		}
+		if ev.ExecutionOutcome != audit.ExecutionUnknown || !ev.BackendAttempted || ev.ToolError {
+			t.Fatalf("partial write must record unknown: %+v", ev)
+		}
+		if ev.Outcome != audit.Deny || ev.Category != audit.UpstreamUnavailable || ev.Effect != audit.EffectRead {
+			t.Fatalf("partial write fields = %+v", ev)
+		}
+	})
+
 	t.Run("unknown (upstream drops connection mid-call)", func(t *testing.T) {
 		l := newLab(t)
 		mock := mocktool.New()
@@ -509,4 +552,23 @@ func TestExecutionEvidenceStdioMock(t *testing.T) {
 			t.Fatalf("denied call wrote upstream exec log: %v", err)
 		}
 	})
+}
+
+type partialConn struct {
+	net.Conn
+	maxBytes int
+	wrote    *atomic.Bool
+}
+
+func (c *partialConn) Write(p []byte) (int, error) {
+	chunk := p
+	if len(chunk) > c.maxBytes {
+		chunk = chunk[:c.maxBytes]
+	}
+	n, _ := c.Conn.Write(chunk)
+	if n > 0 {
+		c.wrote.Store(true)
+	}
+	_ = c.Conn.Close()
+	return n, syscall.ECONNRESET
 }

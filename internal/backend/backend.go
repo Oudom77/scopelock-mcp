@@ -104,8 +104,49 @@ func requestIDFromContext(ctx context.Context) string {
 }
 
 type wireTracker struct {
-	writingToolCall atomic.Bool
-	bytesSent       atomic.Bool
+	stdio           bool
+	httpAuthWrapped bool
+
+	writeEntered     atomic.Bool
+	writeReturnedErr atomic.Bool
+
+	// HTTP-side positive-proof state (monotonic once set).
+	roundTripEntered atomic.Bool
+	httpGetConn      atomic.Bool
+	httpGotConn      atomic.Bool
+	httpAnyWrite     atomic.Bool
+
+	// Stdio-side positive-proof state (monotonic once set).
+	writingToolCall     atomic.Bool
+	stdioWriteAttempted atomic.Bool
+	stdioBytesWritten   atomic.Bool
+	stdioZeroByteErr    atomic.Bool
+}
+
+// provenNotSent returns true only when we have positive proof that zero bytes
+// of the tools/call request left this process. Any error after a connection is
+// acquired, after a partial write, or from an uninstrumented transport returns
+// false so CallVerifiedEvidence conservatively reports OutcomeUnknown.
+func (t *wireTracker) provenNotSent() bool {
+	if !t.writeEntered.Load() {
+		return true
+	}
+	if !t.writeReturnedErr.Load() {
+		return false
+	}
+	if t.stdio {
+		if !t.stdioWriteAttempted.Load() {
+			return true
+		}
+		return !t.stdioBytesWritten.Load() && t.stdioZeroByteErr.Load()
+	}
+	if t.httpGotConn.Load() || t.httpAnyWrite.Load() {
+		return false
+	}
+	if t.httpAuthWrapped && !t.roundTripEntered.Load() {
+		return true
+	}
+	return t.httpGetConn.Load()
 }
 
 func withWireTracker(ctx context.Context, t *wireTracker) context.Context {
@@ -125,7 +166,7 @@ type trackingReadCloser struct {
 func (r *trackingReadCloser) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
 	if n > 0 {
-		r.tracker.bytesSent.Store(true)
+		r.tracker.httpAnyWrite.Store(true)
 	}
 	return n, err
 }
@@ -144,8 +185,11 @@ func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if rid := requestIDFromContext(r.Context()); rid != "" {
 		clone.Header.Set(HeaderRequestID, rid)
 	}
-	if tracker := wireTrackerFromContext(r.Context()); tracker != nil && clone.Body != nil {
-		clone.Body = &trackingReadCloser{ReadCloser: clone.Body, tracker: tracker}
+	if tracker := wireTrackerFromContext(r.Context()); tracker != nil {
+		tracker.roundTripEntered.Store(true)
+		if clone.Body != nil {
+			clone.Body = &trackingReadCloser{ReadCloser: clone.Body, tracker: tracker}
+		}
 	}
 	resp, err := t.base.RoundTrip(clone)
 	if err != nil {
@@ -239,25 +283,42 @@ func (c *trackingConn) Write(ctx context.Context, msg jsonrpc.Message) error {
 		c.writeMu.Lock()
 		defer c.writeMu.Unlock()
 		if isToolCall {
+			c.tracker.writeEntered.Store(true)
 			c.tracker.writingToolCall.Store(true)
 			defer c.tracker.writingToolCall.Store(false)
 		}
-		return c.Connection.Write(ctx, msg)
+		err := c.Connection.Write(ctx, msg)
+		if isToolCall && err != nil {
+			c.tracker.writeReturnedErr.Store(true)
+		}
+		return err
 	}
 	if isToolCall {
+		c.tracker.writeEntered.Store(true)
 		ctx = withWireTracker(ctx, c.tracker)
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-			WroteHeaders: func() {
-				c.tracker.bytesSent.Store(true)
+			GetConn: func(string) {
+				c.tracker.httpGetConn.Store(true)
 			},
-			WroteRequest: func(info httptrace.WroteRequestInfo) {
-				if info.Err == nil {
-					c.tracker.bytesSent.Store(true)
-				}
+			GotConn: func(httptrace.GotConnInfo) {
+				c.tracker.httpGotConn.Store(true)
+			},
+			WroteHeaderField: func(string, []string) {
+				c.tracker.httpAnyWrite.Store(true)
+			},
+			WroteHeaders: func() {
+				c.tracker.httpAnyWrite.Store(true)
+			},
+			WroteRequest: func(httptrace.WroteRequestInfo) {
+				c.tracker.httpAnyWrite.Store(true)
 			},
 		})
 	}
-	return c.Connection.Write(ctx, msg)
+	err := c.Connection.Write(ctx, msg)
+	if isToolCall && err != nil {
+		c.tracker.writeReturnedErr.Store(true)
+	}
+	return err
 }
 
 type trackedCommandTransport struct {
@@ -304,9 +365,17 @@ type trackedCmdWriter struct {
 }
 
 func (w *trackedCmdWriter) Write(p []byte) (int, error) {
+	writingCall := w.tracker.writingToolCall.Load()
+	if writingCall {
+		w.tracker.stdioWriteAttempted.Store(true)
+	}
 	n, err := w.stdin.Write(p)
-	if n > 0 && w.tracker.writingToolCall.Load() {
-		w.tracker.bytesSent.Store(true)
+	if writingCall {
+		if n == 0 && err != nil {
+			w.tracker.stdioZeroByteErr.Store(true)
+		} else {
+			w.tracker.stdioBytesWritten.Store(true)
+		}
 	}
 	return n, err
 }
@@ -372,6 +441,7 @@ func (c *Client) session(ctx context.Context, changed func(), tracker *wireTrack
 			cmd.Env = append(cmd.Env, "MCP_TOKEN="+c.Secret)
 		}
 		if tracker != nil {
+			tracker.stdio = true
 			transport = &trackingTransport{
 				base:    &trackedCommandTransport{cmd: cmd, terminateDuration: time.Second, tracker: tracker},
 				tracker: tracker,
@@ -386,6 +456,11 @@ func (c *Client) session(ctx context.Context, changed func(), tracker *wireTrack
 		}
 		transport = &mcp.StreamableClientTransport{Endpoint: c.Endpoint, HTTPClient: c.HTTP, MaxRetries: -1, DisableStandaloneSSE: changed == nil}
 		if tracker != nil {
+			if c.HTTP != nil {
+				if _, ok := c.HTTP.Transport.(authTransport); ok {
+					tracker.httpAuthWrapped = true
+				}
+			}
 			transport = &trackingTransport{base: transport, tracker: tracker}
 		}
 	}
@@ -522,10 +597,10 @@ func (c *Client) CallVerifiedEvidence(ctx context.Context, name string, args map
 	}
 	res, err := cs.CallTool(ctx, params)
 	if err != nil {
-		if tracker.bytesSent.Load() {
-			return CallEvidence{Outcome: OutcomeUnknown, Attempted: true}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		if tracker.provenNotSent() {
+			return CallEvidence{Outcome: OutcomeNotSent, Attempted: false}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 		}
-		return CallEvidence{Outcome: OutcomeNotSent, Attempted: false}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return CallEvidence{Outcome: OutcomeUnknown, Attempted: true}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	return CallEvidence{
 		Result:    res,
