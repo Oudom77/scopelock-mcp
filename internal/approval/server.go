@@ -1496,6 +1496,10 @@ function renderToolsTab() {
       tdSt.appendChild(document.createTextNode(' '));
       tdSt.appendChild(el('span', 'status st-denied', 'blocked'));
     }
+    if (t.allow_anonymous) {
+      tdSt.appendChild(document.createTextNode(' '));
+      tdSt.appendChild(el('span', 'status st-denied', 'anonymous'));
+    }
     tr.appendChild(tdSt);
 
     tr.appendChild(el('td', '', t.effect || '—'));
@@ -1532,6 +1536,9 @@ function renderToolDetail(t) {
   };
   addKV('Tool', t.operation + ' (public name: ' + t.public_name + ')');
   addKV('Status', t.status);
+  if (t.allow_anonymous) {
+    addKV('Upstream Auth', 'ANONYMOUS HTTP (allow_anonymous: true — no backend credential)');
+  }
   addKV('Effect', t.effect_summary || t.effect || '—');
   addKV('Contract', t.contract_hash || '—');
   addKV('Profile', t.profile_digest || '(not bound — quarantined)');

@@ -50,6 +50,7 @@ type OperatorToolArgView struct {
 // signed registry trusted by the approval service at startup.
 type OperatorToolView struct {
 	Upstream       string                `json:"upstream"`
+	AllowAnonymous bool                  `json:"allow_anonymous,omitempty"`
 	Name           string                `json:"name"`
 	Operation      string                `json:"operation"`
 	PublicName     string                `json:"public_name"`
@@ -99,8 +100,9 @@ func buildOperatorTools(m *registry.Manifest, disabledDir string, svc *Service) 
 		src := m.Upstreams[id]
 		k := policy.ToolKey{Upstream: id, Tool: name}
 		view := OperatorToolView{
-			Upstream:      sanitizeUpstreamText(id),
-			Name:          sanitizeUpstreamText(name),
+			Upstream:       sanitizeUpstreamText(id),
+			AllowAnonymous: src.AllowAnonymous,
+			Name:           sanitizeUpstreamText(name),
 			Operation:     sanitizeUpstreamText(op),
 			PublicName:    sanitizeUpstreamText(registry.PublicName(k)),
 			Arguments:     []OperatorToolArgView{},
