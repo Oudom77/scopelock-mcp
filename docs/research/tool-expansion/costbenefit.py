@@ -688,16 +688,31 @@ def run_all_assertions(model: CombinedModel, alt_opt_model: CombinedModel) -> di
     assert round(100.0 * drop_up_to, 1) == 54.5
     assert round(100.0 * drop_cg_up_to, 1) == 44.4
 
-    # Conditional local/FS-canon extension {OPT, COL, PATH_FS}:
+    # Conditional local/FS-canon extension {OPT, COL, PATH_FS} and strict-selector alternative {COL, NUM}:
     b1 = {"OPT", "COL"}
+    b1_strict_alt = {"COL", "NUM"}
     b1_fs = {"OPT", "COL", "PATH_FS"}
     b1_mcp = model.mcp_stats(b1)
+    b1s_mcp = model.mcp_stats(b1_strict_alt)
     b1fs_mcp = model.mcp_stats(b1_fs)
     assert (b1_mcp["strict"], b1_mcp["up_to"], b1_mcp["fs"]) == (22, 37, 0)
     assert (b1_mcp["w_strict"], b1_mcp["w_up_to"], b1_mcp["dest_strict"], b1_mcp["dest_up_to"]) == (5, 9, 4, 4)
+    assert (model.ad_stats(b1_strict_alt)["FULL"], b1s_mcp["strict"], b1s_mcp["up_to"], b1s_mcp["w_strict"], b1s_mcp["dest_strict"]) == (50, 21, 21, 3, 3)
     assert (b1fs_mcp["strict"], b1fs_mcp["up_to"], b1fs_mcp["fs"]) == (22, 37, 29)
     assert (b1fs_mcp["fs_strict"], b1fs_mcp["fs_pres"], b1fs_mcp["w_fs"], b1fs_mcp["dest_fs"]) == (26, 3, 12, 5)
     assert (model.ad_stats(b1_fs)["FULL"] - 30) + (b1fs_mcp["up_to"] - 17) + b1fs_mcp["fs"] == 64
+
+    # Assert exact 3 FS-canon tools missing from {OPT, COL, PATH_FS} (require BOOL x2 or TEMP x1).
+    missing_fs = {
+        f"{t['server']}/{t['tool']}": tuple(sorted(req - b1_fs))
+        for t, req, cat in model.mcp_reqs
+        if cat in ("fs_strict", "fs_pres") and not (req <= b1_fs)
+    }
+    assert missing_fs == {
+        "filesystem/edit_file": ("BOOL",),
+        "git/git_merge": ("BOOL",),
+        "git/git_log": ("TEMP",),
+    }, missing_fs
 
     # 7. Sensitivity slices for Batch 1 = {OPT, COL} (and +PATH_FS).
     slices = {}
@@ -930,6 +945,13 @@ def check_doc(data: dict) -> None:
         "8 -> 12 strict (up to 19)",
         "13 -> 18 strict (up to 33)",
         "4 FULL / 8 PARTIAL / 2 UNSUPPORTED",
+        "post-rework choice, not a pre-registered one",
+        "COL-Q",
+        "repository.ts:9,30-36",
+        "+24/48 strict (50.0%)",
+        "100% of strict write unlocks",
+        "memory/delete_entities",
+        "memory/delete_relations",
     ]:
         assert needle in text, f"Expected verified number/phrase {needle!r} missing from cost-benefit.md"
 
