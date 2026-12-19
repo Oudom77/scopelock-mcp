@@ -22,14 +22,15 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
-	"scopelock-mcp/internal/registry"
 	"strings"
 	"syscall"
 	"time"
 
 	"scopelock-mcp/internal/approval"
 	"scopelock-mcp/internal/auth"
+	"scopelock-mcp/internal/registry"
 	"scopelock-mcp/internal/revocation"
 )
 
@@ -68,41 +69,41 @@ func main() {
 	}
 }
 
-func run(listen, root, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile, hostUIFile string, openBrowser bool) error {
+func buildServer(listen, root, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile, hostUIFile string) (*approval.HTTPServer, string, error) {
 	priv, err := auth.LoadPrivateKey(keyFile)
 	if err != nil {
-		return fmt.Errorf("issuer private key: %w", err)
+		return nil, "", fmt.Errorf("issuer private key: %w", err)
 	}
 	gwSecret, err := loadSecret("SCOPELOCK_GATEWAY_APPROVAL_SECRET", gatewaySecretFile)
 	if err != nil {
-		return fmt.Errorf("gateway approval secret (run \"scopelock-admin secrets\" first?): %w", err)
+		return nil, "", fmt.Errorf("gateway approval secret (run \"scopelock-admin secrets\" first?): %w", err)
 	}
 	opSecret, err := loadSecret("SCOPELOCK_APPROVAL_SECRET", operatorSecretFile)
 	if err != nil {
-		return fmt.Errorf("operator approval secret (run \"scopelock-admin secrets\" first?): %w", err)
+		return nil, "", fmt.Errorf("operator approval secret (run \"scopelock-admin secrets\" first?): %w", err)
 	}
 
 	var hostUISecret string
 	if hostUIFile != "" {
 		hostUISecret, err = auth.LoadHostSecret(hostUIFile)
 		if err != nil {
-			return fmt.Errorf("host UI secret: %w", err)
+			return nil, "", fmt.Errorf("host UI secret: %w", err)
 		}
 	}
 
 	m, err := registry.Load(root, priv.Public().(ed25519.PublicKey))
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	profiles, err := m.Profiles()
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	var ceil *approval.Ceiling
 	if strings.TrimSpace(ceilingFile) != "" {
 		ceil, err = approval.LoadCeilingFor(ceilingFile, profiles)
 		if err != nil {
-			return fmt.Errorf("ceiling policy: %w", err)
+			return nil, "", fmt.Errorf("ceiling policy: %w", err)
 		}
 		if ceil.Audience != "" && audience == "" {
 			audience = ceil.Audience
@@ -113,13 +114,13 @@ func run(listen, root, keyFile, ceilingFile, audience, statePath, revPath, audit
 	if strings.TrimSpace(revPath) != "" {
 		revStore, err = revocation.New(revPath, time.Now)
 		if err != nil {
-			return fmt.Errorf("revocation store: %w", err)
+			return nil, "", fmt.Errorf("revocation store: %w", err)
 		}
 	}
 
 	pin, err := generatePIN(8)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 
 	baseURL := "http://" + listen
@@ -143,7 +144,7 @@ func run(listen, root, keyFile, ceilingFile, audience, statePath, revPath, audit
 		},
 	})
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 
 	srv, err := approval.NewHTTPServer(approval.ServerConfig{
@@ -155,10 +156,21 @@ func run(listen, root, keyFile, ceilingFile, audience, statePath, revPath, audit
 		OperatorPIN:    pin,
 		AuditLogPath:   auditLog,
 		ExecLogPath:    execLog,
+		Registry:       m,
+		DisabledDir:    filepath.Join(root, "state", "disabled"),
 	})
+	if err != nil {
+		return nil, "", err
+	}
+	return srv, pin, nil
+}
+
+func run(listen, root, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile, hostUIFile string, openBrowser bool) error {
+	srv, pin, err := buildServer(listen, root, keyFile, ceilingFile, audience, statePath, revPath, auditLog, execLog, gatewaySecretFile, operatorSecretFile, hostUIFile)
 	if err != nil {
 		return err
 	}
+	baseURL := "http://" + listen
 
 	httpSrv := &http.Server{
 		Addr:              listen,
