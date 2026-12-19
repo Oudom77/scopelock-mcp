@@ -1,0 +1,20 @@
+{
+  "properties": {
+    "repo_path": {
+      "description": "The path to the Git repository.",
+      "title": "Repo Path",
+      "type": "string"
+    },
+    "revision": {
+      "description": "The commit to show: a branch, tag, commit SHA or relative revision (HEAD~1). <revision>:<path> shows a file's contents or a directory's listing at that revision",
+      "title": "Revision",
+      "type": "string"
+    }
+  },
+  "required": [
+    "repo_path",
+    "revision"
+  ],
+  "type": "object",
+  "title": "showArguments"
+}

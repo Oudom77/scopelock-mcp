@@ -438,6 +438,9 @@ func validatePassthroughSpec(name string, spec ArgSpec) error {
 		if spec.Min == nil || spec.Max == nil || *spec.Min > *spec.Max {
 			return fmt.Errorf("profile: int passthrough %q requires min <= max", name)
 		}
+		if *spec.Min < MinSafeInt || *spec.Max > MaxSafeInt {
+			return fmt.Errorf("profile: int passthrough %q bounds [%d,%d] outside safe integer range [%d,%d]", name, *spec.Min, *spec.Max, MinSafeInt, MaxSafeInt)
+		}
 		if spec.MaxLen != nil || len(spec.Enum) > 0 {
 			return fmt.Errorf("profile: int passthrough %q must not set max_len or enum", name)
 		}
@@ -578,12 +581,8 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 		return errors.New("profile: inputSchema missing \"type\": \"object\"")
 	}
 
-	if err := checkSchemaKeywords(obj); err != nil {
-		return err
-	}
-
 	schemaProps := map[string]struct{}{}
-	if rawProps, ok := obj["properties"]; ok && rawProps != nil {
+	if rawProps, ok := obj["properties"]; ok {
 		pmap, ok := rawProps.(map[string]any)
 		if !ok {
 			return errors.New("profile: inputSchema.properties must be a JSON object")
@@ -593,26 +592,24 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 		}
 	}
 
-	bound := map[string]string{} // prop -> binding kind ("constrained"|"passthrough"|"forbidden"|"composite")
-	compByField := map[string]CompositeSpec{}
+	bindings := make(map[string]propBinding, len(p.Arguments)+len(p.Composites)*2)
 	for k, spec := range p.Arguments {
-		bound[k] = spec.Bind
+		bindings[k] = propBinding{kind: spec.Bind, spec: spec}
 	}
 	for _, cspec := range p.Composites {
 		for _, f := range cspec.Fields {
-			bound[f] = "composite"
-			compByField[f] = cspec
+			bindings[f] = propBinding{kind: "composite", composite: cspec}
 		}
 	}
 
 	// Fail closed if any schema property is unbound.
 	for prop := range schemaProps {
-		if _, ok := bound[prop]; !ok {
+		if _, ok := bindings[prop]; !ok {
 			return fmt.Errorf("profile: inputSchema property %q is not bound", prop)
 		}
 	}
 	// Fail closed if profile binds a property absent from schema.
-	for prop := range bound {
+	for prop := range bindings {
 		if _, ok := schemaProps[prop]; !ok {
 			return fmt.Errorf("profile: bound property %q does not exist in inputSchema", prop)
 		}
@@ -620,7 +617,7 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 
 	// Any schema-required property bound as constrained, passthrough, or
 	// composite source field must be marked required.
-	if rawReq, ok := obj["required"]; ok && rawReq != nil {
+	if rawReq, ok := obj["required"]; ok {
 		reqArr, ok := rawReq.([]any)
 		if !ok {
 			return errors.New("profile: inputSchema.required must be a JSON array")
@@ -633,15 +630,20 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 			if _, ok := schemaProps[reqProp]; !ok {
 				return fmt.Errorf("profile: inputSchema.required references unknown property %q", reqProp)
 			}
-			if spec, ok := p.Arguments[reqProp]; ok && spec.Bind != "forbidden" && !spec.Required {
+			b := bindings[reqProp]
+			if b.kind != "composite" && b.kind != "forbidden" && !b.spec.Required {
 				return fmt.Errorf("profile: schema-required property %q must have required=true", reqProp)
 			}
-			if cspec, ok := compByField[reqProp]; ok && !cspec.Required {
+			if b.kind == "composite" && !b.composite.Required {
 				return fmt.Errorf("profile: schema-required composite source field %q must belong to a required composite", reqProp)
 			}
 		}
 	}
-	return nil
+
+	return checkSchemaObject(obj, schemaContext{
+		level:    schemaLevelRoot,
+		bindings: bindings,
+	})
 }
 
 // ValidateOpPart checks an upstream identifier. MCP tool names also allow uppercase.
@@ -694,59 +696,4 @@ func ValidSHA256Digest(d string) bool {
 		}
 	}
 	return true
-}
-
-// Visit schema objects only. Keys inside properties are argument names, not
-// schema keywords. New constructs need an explicit review before admission.
-func checkSchemaKeywords(value any) error {
-	obj, ok := value.(map[string]any)
-	if !ok {
-		return errors.New("profile: expected a schema object")
-	}
-	for key, item := range obj {
-		switch key {
-		case "type":
-			if _, ok := item.(string); !ok {
-				types, ok := item.([]any)
-				if !ok || len(types) != 2 || !slices.Contains(types, any("array")) || !slices.Contains(types, any("null")) {
-					return errors.New("profile: unsupported schema type union")
-				}
-			}
-		case "title", "description", "format":
-			if _, ok := item.(string); !ok {
-				return fmt.Errorf("profile: %s must be a string", key)
-			}
-		case "enum", "required":
-			values, ok := item.([]any)
-			if !ok || (key == "enum" && len(values) == 0) {
-				return fmt.Errorf("profile: invalid %s list", key)
-			}
-			for _, v := range values {
-				if _, ok := v.(string); !ok {
-					return fmt.Errorf("profile: %s values must be strings", key)
-				}
-			}
-		case "properties":
-			props, ok := item.(map[string]any)
-			if !ok {
-				return errors.New("profile: properties must be an object")
-			}
-			for name, prop := range props {
-				if err := checkSchemaKeywords(prop); err != nil {
-					return fmt.Errorf("property %q: %w", name, err)
-				}
-			}
-		case "items":
-			if err := checkSchemaKeywords(item); err != nil {
-				return fmt.Errorf("items: %w", err)
-			}
-		case "additionalProperties":
-			if item != false {
-				return errors.New("profile: inputSchema additionalProperties must be absent or false")
-			}
-		default:
-			return fmt.Errorf("profile: unsupported inputSchema keyword %q", key)
-		}
-	}
-	return nil
 }
