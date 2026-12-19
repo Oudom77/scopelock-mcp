@@ -776,3 +776,83 @@ func TestAuthorizationTimeoutDeniesWithoutCallingBackend(t *testing.T) {
 		}
 	})
 }
+
+func TestRequireBrokerSessionConfigValidation(t *testing.T) {
+	l := newLab(t)
+	reg, err := session.NewRegistry("", func() time.Time { return l.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := revocation.New("", func() time.Time { return l.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	br, err := broker.New(l.v, reg, rev, 5*time.Minute, func() time.Time { return l.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseCfg := func() Config {
+		return Config{
+			Verifier:          l.v,
+			Delegation:        l.svc,
+			Upstream:          &backend.Client{},
+			Pins:              l.gw.cfg.Pins,
+			Audit:             &audit.Recorder{},
+			Now:               func() time.Time { return l.now },
+			OrchestratorToken: "orch",
+			WorkerToken:       "worker",
+		}
+	}
+
+	// RequireBrokerSession + ImplicitWorkerGrant must fail at startup.
+	cfg := baseCfg()
+	cfg.Broker = br
+	cfg.RequireBrokerSession = true
+	cfg.ImplicitWorkerGrant = true
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected New to reject RequireBrokerSession + ImplicitWorkerGrant")
+	}
+
+	// RequireBrokerSession + AllowLegacyBearer must fail at startup.
+	cfg = baseCfg()
+	cfg.Broker = br
+	cfg.RequireBrokerSession = true
+	cfg.AllowLegacyBearer = true
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected New to reject RequireBrokerSession + AllowLegacyBearer")
+	}
+
+	// RequireBrokerSession without Broker must fail at startup.
+	cfg = baseCfg()
+	cfg.RequireBrokerSession = true
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected New to reject RequireBrokerSession without Broker")
+	}
+
+	// RequireBrokerSession with Broker succeeds and rejects non-context-bound root tokens.
+	cfg = baseCfg()
+	cfg.Broker = br
+	cfg.RequireBrokerSession = true
+	rec := &audit.Recorder{}
+	cfg.Audit = rec
+	gw, err := New(cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	orch, _, err := reg.CreateRoot("ctx_no_bind", "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// l.root has empty ContextID in Block 0.
+	rootView, err := br.BindRoot(orch, l.root, l.now.Add(10*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), callerSessionCtxKey{}, authenticatedSession{session: orch})
+	resp := gw.protected(ctx, "adapter", policy.OpScanTCP, json.RawMessage(`{"target":"192.168.56.110","ports":[80]}`), func(policy.Request) Selection {
+		return Selection{GrantID: rootView.GrantID}
+	})
+	if resp.Decision != audit.Deny || resp.Category != audit.SessionDenied || resp.BackendExecuted {
+		t.Fatalf("non-context-bound root in broker should be denied, got %+v", resp)
+	}
+}

@@ -44,11 +44,21 @@ func env(key, fallback string) string {
 
 // envBool reports whether key is set to a true-ish value (1, true, yes, on).
 func envBool(key string) bool {
+	return envBoolDefault(key, false)
+}
+
+// envBoolDefault parses a boolean environment variable, returning fallback if unset.
+func envBoolDefault(key string, fallback bool) bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "":
+		return fallback
 	case "1", "true", "yes", "on":
 		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
 	}
-	return false
 }
 
 func loadSecret(envKey, path string) (string, error) {
@@ -73,10 +83,11 @@ func main() {
 	maxTTL := flag.Duration("max-delegation-ttl", 5*time.Minute, "maximum lifetime of delegated capabilities")
 	hostAdapter := flag.Bool("host-adapter", false, "enable authenticated host API on loopback")
 	implicitGrant := flag.Bool("implicit-worker-grant", envBool("SCOPELOCK_IMPLICIT_WORKER_GRANT"), "implicit grant mode: no capability handle enters model context; worker calls without a capability use the newest delegated child (requires a worker bearer token)")
+	requireBrokerSession := flag.Bool("require-broker-session", envBoolDefault("SCOPELOCK_REQUIRE_BROKER_SESSION", true), "require an authenticated brokered, context-bound session on /worker/mcp (refuse legacy bearer handles, raw Biscuits, and --implicit-worker-grant)")
 	root := flag.String("registry-root", ".", "directory containing the signed registry and admin trust anchor")
 	flag.Parse()
 
-	if err := run(*listen, *root, *pubFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *audience, *auditFile, *maxTTL, *implicitGrant, *hostAdapter); err != nil {
+	if err := run(*listen, *root, *pubFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *audience, *auditFile, *maxTTL, *implicitGrant, *hostAdapter, *requireBrokerSession); err != nil {
 		log.Fatalf("scopelock-gateway: %v", err)
 	}
 }
@@ -89,7 +100,7 @@ func startRegistry(root string, pub ed25519.PublicKey) (*registry.Runtime, error
 	return m.Runtime(root)
 }
 
-func run(listen, root, pubFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, audience, auditFile string, maxTTL time.Duration, implicitGrant, hostAdapter bool) error {
+func run(listen, root, pubFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, audience, auditFile string, maxTTL time.Duration, implicitGrant, hostAdapter, requireBrokerSession bool) error {
 	var pub ed25519.PublicKey
 	var err error
 	if hexKey := os.Getenv("SCOPELOCK_ISSUER_PUBLIC_KEY"); hexKey != "" {
@@ -172,7 +183,9 @@ func run(listen, root, pubFile, capFile, revFile, sessFile, approvalURL, approva
 		OrchestratorToken: orchToken,
 		WorkerToken:       workerToken,
 
-		ImplicitWorkerGrant: implicitGrant,
+		ImplicitWorkerGrant:  implicitGrant,
+		RequireBrokerSession: requireBrokerSession,
+		AllowLegacyBearer:    !requireBrokerSession,
 	})
 	if err != nil {
 		return err
@@ -237,6 +250,11 @@ func run(listen, root, pubFile, capFile, revFile, sessFile, approvalURL, approva
 	log.Printf("  orchestrator endpoint: %s (bearer auth required)", firewall.PathOrchestrator)
 	log.Printf("  worker endpoint:       %s (Biscuit capability required)", firewall.PathWorker)
 	log.Printf("  signed registry loaded for audience %s", audience)
+	if requireBrokerSession {
+		log.Printf("  worker session mode:   BROKERED CONTEXT-BOUND ONLY (legacy bearer handles and raw tokens disabled)")
+	} else {
+		log.Printf("  worker session mode:   LEGACY BEARER ALLOWED (--require-broker-session=false)")
+	}
 	if implicitGrant {
 		log.Printf("  implicit worker grant: ENABLED (no capability handles in model context; worker calls use the newest delegated child)")
 	}

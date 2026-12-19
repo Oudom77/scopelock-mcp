@@ -52,6 +52,8 @@ func message(reason string) string {
 		return auth.ErrPolicyChanged.Error() + "."
 	case "needs_approval":
 		return "Waiting for human approval."
+	case "internal_error":
+		return "Internal error; request denied."
 	default:
 		return "ScopeLock could not authorize or complete this call."
 	}
@@ -73,10 +75,29 @@ func blocked(reason string) firewall.Selection {
 
 func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Session) {
 	var in callInput
+	wrote := false
+	defer func() {
+		if recover() != nil {
+			resp := s.gateway.RecordInternalError("adapter", caller.ID, caller.ContextID, in.Tool)
+			s.events.add(caller.ContextID, caller.ID, "denied", "Internal error; request denied.", object{
+				"request_id":        resp.RequestID,
+				"backend_attempted": false,
+			})
+			if !wrote {
+				respond(w, http.StatusOK, object{
+					"status":  "denied",
+					"reason":  "internal_error",
+					"message": message("internal_error"),
+				})
+			}
+		}
+	}()
 	if !decode(w, r, &in) {
+		wrote = true
 		return
 	}
 	if in.Wait < 0 || in.Wait > 60 || len(in.Args) == 0 || in.Tool == "" {
+		wrote = true
 		fail(w, 400, "invalid_call", "Supply a tool, arguments and a wait of zero to 60 seconds.")
 		return
 	}
@@ -96,14 +117,17 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 	case audit.AuthAllowed:
 		s.events.add(caller.ContextID, caller.ID, "executed", "Completed request to "+summary+".", detail)
 		text, _ := json.Marshal(resp.Result)
+		wrote = true
 		respond(w, 200, object{"status": "ok", "result": &mcp.CallToolResult{
 			StructuredContent: resp.Result, Content: []mcp.Content{&mcp.TextContent{Text: string(text)}},
 		}})
 		return
 	case audit.ToolArgumentDenied, audit.UnknownTool:
+		wrote = true
 		fail(w, 400, "invalid_call", "Unknown protected tool or invalid tool arguments.")
 		return
 	case audit.ApprovalPending:
+		wrote = true
 		respond(w, 200, object{"status": "needs_approval", "proposal_id": pending.ID, "kind": pending.Kind, "summary": pending.Summary, "diff": pending.Diff, "digest": pending.Digest})
 		return
 	case audit.CapabilityRevoked:
@@ -114,6 +138,11 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 		reason = "outside_scope"
 	case audit.AuditUnavailable:
 		reason = "audit_unavailable"
+	case firewall.CategoryInternalError:
+		s.events.add(caller.ContextID, caller.ID, "denied", message("internal_error"), detail)
+		wrote = true
+		respond(w, 200, object{"status": "denied", "reason": "internal_error", "message": message("internal_error")})
+		return
 	default:
 		if reason == "" || reason == "needs_approval" {
 			reason = strings.ToLower(resp.Category)
@@ -130,6 +159,7 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 		text = resp.Reason + "."
 	}
 	s.events.add(caller.ContextID, caller.ID, "denied", "Could not "+summary+". "+text, detail)
+	wrote = true
 	respond(w, 200, object{"status": "denied", "reason": reason, "message": text, "allowed": allowed})
 }
 
@@ -159,39 +189,47 @@ func (s *server) checkLocked(tree *mission, caller session.Session) string {
 
 func (s *server) selectGrant(ctx context.Context, caller session.Session, req policy.Request, in callInput) (string, *proposalView, string) {
 	key := keyFor(caller.ID, req)
-	s.mu.Lock()
+	locked := false
+	lock := func() {
+		s.mu.Lock()
+		locked = true
+	}
+	unlock := func() {
+		if locked {
+			locked = false
+			s.mu.Unlock()
+		}
+	}
+	defer unlock()
+
+	lock()
 	tree := s.contexts[caller.ContextID]
 	if reason := s.checkLocked(tree, caller); reason != "" {
-		s.mu.Unlock()
 		return "", nil, reason
 	}
 	p := s.open[key]
 	if in.ProposalID != "" {
 		p = s.proposals[in.ProposalID]
 		if p == nil || p.key != key {
-			s.mu.Unlock()
 			return "", nil, "invalid_proposal"
 		}
 	} else if s.covered(tree, caller, req) {
 		id, reason := s.grantLocked(tree, caller, req)
-		s.mu.Unlock()
 		return id, nil, reason
 	}
 	for {
 		if p == nil {
 			if s.client == nil {
-				s.mu.Unlock()
 				return "", nil, "approval_unavailable"
 			}
 			p = s.startLocked(caller, tree, req, in.Intent)
 		}
-		s.mu.Unlock()
+		unlock()
 		if !p.wait(ctx, in.Wait) {
 			return "", nil, "cancelled"
 		}
-		s.mu.Lock()
+		lock()
 		if reason := s.checkLocked(tree, caller); reason != "" {
-			s.mu.Unlock()
 			return "", nil, reason
 		}
 		// A poll may reference either a retired card or the approval that
@@ -205,7 +243,6 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 		p = s.open[key]
 		in.Wait = 0
 	}
-	defer s.mu.Unlock()
 	select {
 	case <-p.done:
 		if p.reason != "" {

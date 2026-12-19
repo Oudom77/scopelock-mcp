@@ -546,16 +546,167 @@ func TestLegacyBearerHandleWithoutContextIsReplayableAcrossWorkers(t *testing.T)
 	}
 }
 
+// TestRequireBrokerSessionRefusesLegacyHandlesAndCrossWorkerReplay pins the
+// hardened default for the signed-registry + broker path (and explicit
+// RequireBrokerSession=true): /worker/mcp requires an authenticated,
+// context-bound broker session, refuses legacy cap_... handles, raw Biscuits,
+// and --implicit-worker-grant, and denies cross-worker capability replay with
+// zero upstream executions.
+func TestRequireBrokerSessionRefusesLegacyHandlesAndCrossWorkerReplay(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, err := auth.GenerateIssuerKey()
+	must(t, err)
+	mock := mocktool.New()
+	backSrv := httptest.NewServer(mock.MCPHandler("backend-secret"))
+	defer backSrv.Close()
+
+	up := backend.New(backSrv.URL, "backend-secret", 3*time.Second)
+	liveTools, err := up.ListTools(ctx)
+	must(t, err)
+	pins, err := toolcontract.NewPins(up.Endpoint, liveTools, time.Now())
+	must(t, err)
+	rt, err := registry.NewLabRuntime(labpolicy.Profiles(), up, pins)
+	must(t, err)
+	v, err := auth.NewVerifier(pub, "test-registry", rt.Profiles())
+	must(t, err)
+	reg, err := session.NewRegistry("", nil)
+	must(t, err)
+	rev, err := revocation.New("", nil)
+	must(t, err)
+	br, err := broker.New(v, reg, rev, 5*time.Minute, nil)
+	must(t, err)
+	delStore := delegation.NewStore(0, nil)
+	delSvc := &delegation.Service{Verifier: v, Store: delStore, MaxTTL: 5 * time.Minute}
+
+	// 1. Signed-registry + broker gateway refuses --implicit-worker-grant by default.
+	if _, err := firewall.New(firewall.Config{
+		Registry:            rt,
+		Verifier:            v,
+		Delegation:          delSvc,
+		Broker:              br,
+		Revocation:          rev,
+		Audit:               &audit.Recorder{},
+		OrchestratorToken:   "orch-secret",
+		WorkerToken:         "worker-secret",
+		ImplicitWorkerGrant: true,
+	}); err == nil {
+		t.Fatal("expected firewall.New to refuse ImplicitWorkerGrant when Registry+Broker defaults to RequireBrokerSession")
+	}
+
+	// 2. Start gateway with Registry+Broker (RequireBrokerSession defaults ON).
+	rec := &audit.Recorder{}
+	gw, err := firewall.New(firewall.Config{
+		Registry:          rt,
+		Verifier:          v,
+		Delegation:        delSvc,
+		Broker:            br,
+		Revocation:        rev,
+		Audit:             rec,
+		OrchestratorToken: "orch-secret",
+		WorkerToken:       "worker-secret",
+	})
+	must(t, err)
+	gwSrv := httptest.NewServer(gw.Handler())
+	defer gwSrv.Close()
+
+	// Create orchestrator + worker A (context A) and worker B (context B).
+	orchA, _, err := reg.CreateRoot("ctx_demo_a", "", 10*time.Minute)
+	must(t, err)
+	orchB, _, err := reg.CreateRoot("ctx_demo_b", "", 10*time.Minute)
+	must(t, err)
+	_, wrkBTok, err := reg.CreateChild(orchB.ID, "", 5*time.Minute)
+	must(t, err)
+	_, siblingATok, err := reg.CreateChild(orchA.ID, "", 5*time.Minute)
+	must(t, err)
+
+	// Root scope for ctx_demo_a covers ports 80 and 443; delegate narrower port 80 to worker A.
+	rootScopeA := labpolicy.ScopeV2("test-registry", time.Now().Add(10*time.Minute), []string{"192.168.56.0/24"}, []int{80, 443}, nil)
+	rootScopeA.ContextID = orchA.ContextID
+	rootTokA, err := auth.Issue(priv, "test-registry", rootScopeA, rt.Profiles())
+	must(t, err)
+	rootViewA, err := br.BindRoot(orchA, rootTokA, rootScopeA.NotAfter)
+	must(t, err)
+
+	narrowScopeA := labpolicy.ScopeV2("test-registry", time.Now().Add(5*time.Minute), []string{"192.168.56.110/32"}, []int{80}, nil)
+	delA, err := br.Delegate(orchA, rootViewA.GrantID, narrowScopeA, 5*time.Minute)
+	must(t, err)
+
+	// Also prepare a legacy non-context-bound raw Biscuit and cap_... handle.
+	legacyScope := labpolicy.ScopeV2("test-registry", time.Now().Add(10*time.Minute), []string{"192.168.56.110/32"}, []int{80}, nil)
+	legacyRaw, err := auth.Issue(priv, "test-registry", legacyScope, rt.Profiles())
+	must(t, err)
+	legacyHandle, err := delStore.Put(legacyRaw, legacyScope.NotAfter)
+	must(t, err)
+
+	noSessWrk, err := mcpclient.Connect(ctx, gwSrv.URL+firewall.PathWorker, "worker-secret")
+	must(t, err)
+	defer noSessWrk.Close()
+	wrkAClient, err := mcpclient.ConnectWithSession(ctx, gwSrv.URL+firewall.PathWorker, "worker-secret", delA.WorkerAuthToken)
+	must(t, err)
+	defer wrkAClient.Close()
+	wrkBClient, err := mcpclient.ConnectWithSession(ctx, gwSrv.URL+firewall.PathWorker, "worker-secret", wrkBTok)
+	must(t, err)
+	defer wrkBClient.Close()
+	siblingAClient, err := mcpclient.ConnectWithSession(ctx, gwSrv.URL+firewall.PathWorker, "worker-secret", siblingATok)
+	must(t, err)
+	defer siblingAClient.Close()
+
+	// All legacy bearer attempts and cross-worker replays must be denied with 0 upstream calls.
+	for _, tc := range []struct {
+		name   string
+		client *mcpclient.Client
+		args   map[string]any
+	}{
+		{"legacy_handle_no_session", noSessWrk, map[string]any{"capability": legacyHandle, "target": "192.168.56.110", "ports": []int{80}}},
+		{"legacy_raw_biscuit_no_session", noSessWrk, map[string]any{"capability": auth.Encode(legacyRaw), "target": "192.168.56.110", "ports": []int{80}}},
+		{"context_bound_raw_biscuit_no_session", noSessWrk, map[string]any{"capability": auth.Encode(rootTokA), "target": "192.168.56.110", "ports": []int{80}}},
+		{"bearer_capability_arg_with_valid_session", wrkAClient, map[string]any{"capability": legacyHandle, "target": "192.168.56.110", "ports": []int{80}}},
+		{"unrelated_worker_replays_grant_id", wrkBClient, map[string]any{"grant_id": delA.Grant.GrantID, "target": "192.168.56.110", "ports": []int{80}}},
+		{"sibling_worker_replays_grant_id", siblingAClient, map[string]any{"grant_id": delA.Grant.GrantID, "target": "192.168.56.110", "ports": []int{80}}},
+	} {
+		r, err := tc.client.Call(ctx, "scan_tcp", tc.args)
+		must(t, err)
+		if r.Allowed() || r.Category != audit.SessionDenied || r.BackendExecuted {
+			t.Fatalf("%s: got %+v, want deny/SESSION_DENIED with BackendExecuted=false", tc.name, r.Response)
+		}
+	}
+	if got := mock.TotalExecutions(); got != 0 {
+		t.Fatalf("legacy bearer and cross-worker replay attempts triggered %d upstream calls, want 0", got)
+	}
+
+	// Legitimate narrower worker A succeeds on port 80 (1 upstream call) and is denied on port 443.
+	r, err := wrkAClient.Call(ctx, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{80}})
+	must(t, err)
+	if !r.Allowed() || !r.BackendExecuted || mock.TotalExecutions() != 1 {
+		t.Fatalf("legitimate worker A call failed: %+v execs=%d", r.Response, mock.TotalExecutions())
+	}
+	r, err = wrkAClient.Call(ctx, "scan_tcp", map[string]any{"target": "192.168.56.110", "ports": []int{443}})
+	must(t, err)
+	if r.Allowed() || r.Category != audit.CapabilityScopeDenied || mock.TotalExecutions() != 1 {
+		t.Fatalf("worker A exceeded narrowed scope: %+v execs=%d", r.Response, mock.TotalExecutions())
+	}
+}
+
 // ============================================================================
 // Question 4: Failures, checker errors, panics, and timeouts -> 0 backend calls
 // ============================================================================
 
-type failingAuditSink struct{ fail atomic.Bool }
+type failingAuditSink struct {
+	fail   atomic.Bool
+	failAt atomic.Int32
+	calls  atomic.Int32
+	mu     sync.Mutex
+	events []audit.Event
+}
 
-func (f *failingAuditSink) Record(audit.Event) error {
-	if f.fail.Load() {
+func (f *failingAuditSink) Record(ev audit.Event) error {
+	n := f.calls.Add(1)
+	if f.fail.Load() || (f.failAt.Load() > 0 && n == f.failAt.Load()) {
 		return errors.New("disk full")
 	}
+	f.mu.Lock()
+	f.events = append(f.events, ev)
+	f.mu.Unlock()
 	return nil
 }
 
@@ -702,28 +853,34 @@ func TestFailurePathsMakeZeroBackendCalls(t *testing.T) {
 		_, err = br.BindRoot(sess, rootTok, sc.NotAfter)
 		must(t, err)
 
-		// Serve an HTTP handler that invokes gw.HostCall with a panicking selector.
-		// net/http recovers the panic and aborts the connection; backend count stays 0.
-		// Note: because firewall.protected has no defer recover(), no audit event is written.
+		// Invoke gw.HostCall with a panicking selector. firewall.protected recovers
+		// the panic, writes an audited INTERNAL_ERROR denial, and never dispatches.
+		var gotResp firewall.Response
 		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			gw.HostCall(r.Context(), tok, policy.OpScanTCP, json.RawMessage(`{"target":"192.168.56.110","ports":[80]}`), func(policy.Request) firewall.Selection {
+			gotResp = gw.HostCall(r.Context(), tok, policy.OpScanTCP, json.RawMessage(`{"target":"192.168.56.110","ports":[80]}`), func(policy.Request) firewall.Selection {
 				panic("simulated checker panic")
 			})
+			w.WriteHeader(http.StatusOK)
 		}))
 		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 		srv.Start()
 		defer srv.Close()
 
 		resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(srv.URL)
-		if err == nil {
-			resp.Body.Close()
-			t.Fatalf("expected connection abort from panicking handler, got status %d", resp.StatusCode)
+		must(t, err)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected recovered HTTP 200, got status %d", resp.StatusCode)
+		}
+		if gotResp.Decision != audit.Deny || gotResp.Category != firewall.CategoryInternalError || gotResp.Reason != "internal error" || gotResp.BackendExecuted {
+			t.Fatalf("unexpected recovered response: %+v", gotResp)
 		}
 		if got := mock.TotalExecutions(); got != 0 {
 			t.Fatalf("panicking selector triggered %d backend executions, want 0", got)
 		}
-		if len(rec.Events()) != 0 {
-			t.Fatalf("expected 0 audit events after unrecovered panic in HostCall, got %d", len(rec.Events()))
+		evs := rec.Events()
+		if len(evs) != 1 || evs[0].Category != firewall.CategoryInternalError || evs[0].Reason != "internal error" || evs[0].Outcome != audit.Deny || evs[0].BackendAttempted || evs[0].ExecutionOutcome != audit.ExecutionDenied {
+			t.Fatalf("expected 1 audited INTERNAL_ERROR denial after recovered panic, got %+v", evs)
 		}
 	})
 
@@ -799,7 +956,7 @@ func TestFailurePathsMakeZeroBackendCalls(t *testing.T) {
 		}
 	})
 
-	t.Run("audit_write_failure_post_dispatch_reports_attempted", func(t *testing.T) {
+	t.Run("audit_write_failure_fails_closed_pre_dispatch_and_reports_post_dispatch", func(t *testing.T) {
 		sink := &failingAuditSink{}
 		sink.fail.Store(true)
 		env, err := labenv.Start(labenv.Options{AuditSink: sink})
@@ -810,20 +967,36 @@ func TestFailurePathsMakeZeroBackendCalls(t *testing.T) {
 		must(t, err)
 		defer wrk.Close()
 
-		// Denied call with failing audit sink: 0 backend calls.
+		// 1. Denied call with failing audit sink: 0 backend calls.
 		r, err := wrk.Call(ctx, "scan_tcp", map[string]any{"capability": "bad", "target": "192.168.56.110", "ports": []int{80}})
 		must(t, err)
 		if r.Category != audit.AuditUnavailable || r.BackendExecuted || env.Mock.TotalExecutions() != 0 {
 			t.Fatalf("denied + audit fail: got %+v execs=%d", r.Response, env.Mock.TotalExecutions())
 		}
 
-		// Allowed call with failing audit sink: audit runs post-dispatch, so backend
-		// executed (count=1), result is suppressed, and BackendExecuted=true is reported honestly.
+		// 2. Authorized call with failing pre-dispatch audit sink: fails closed BEFORE
+		//    calling the backend (execs=0, BackendExecuted=false).
+		r, err = wrk.Call(ctx, "scan_tcp", map[string]any{"capability": auth.Encode(env.RootToken), "target": "192.168.56.110", "ports": []int{80}})
+		must(t, err)
+		if r.Decision != audit.Deny || r.Category != audit.AuditUnavailable || r.BackendExecuted || r.Result != nil || env.Mock.TotalExecutions() != 0 {
+			t.Fatalf("pre-dispatch audit fail must abort before backend: got %+v execs=%d", r.Response, env.Mock.TotalExecutions())
+		}
+
+		// 3. If pre-dispatch succeeds and post-dispatch write fails, pre-dispatch
+		//    evidence is preserved and BackendExecuted=true is reported honestly.
+		sink.fail.Store(false)
+		sink.calls.Store(0)
+		sink.failAt.Store(2)
 		r, err = wrk.Call(ctx, "scan_tcp", map[string]any{"capability": auth.Encode(env.RootToken), "target": "192.168.56.110", "ports": []int{80}})
 		must(t, err)
 		if r.Category != audit.AuditUnavailable || !r.BackendExecuted || r.Result != nil || env.Mock.TotalExecutions() != 1 {
-			t.Fatalf("allowed + audit fail: got %+v execs=%d", r.Response, env.Mock.TotalExecutions())
+			t.Fatalf("post-dispatch audit fail: got %+v execs=%d", r.Response, env.Mock.TotalExecutions())
 		}
+		sink.mu.Lock()
+		if len(sink.events) != 1 || sink.events[0].Category != firewall.CategoryPreDispatch {
+			t.Fatalf("expected preserved pre-dispatch audit event, got %+v", sink.events)
+		}
+		sink.mu.Unlock()
 	})
 }
 
@@ -928,12 +1101,13 @@ func TestArgumentNormalizationForwardsReencodedCanonicalValues(t *testing.T) {
 	up := backend.New(backSrv.URL, "secret", 3*time.Second)
 	pins, err := toolcontract.NewPins(backSrv.URL, []*mcp.Tool{scanDef, docDef}, time.Now())
 	must(t, err)
+	auditRec := &audit.Recorder{}
 	gw, err := firewall.New(firewall.Config{
 		Verifier:          v,
 		Delegation:        &delegation.Service{Verifier: v, Store: delegation.NewStore(0, nil)},
 		Upstream:          up,
 		Pins:              pins,
-		Audit:             &audit.Recorder{},
+		Audit:             auditRec,
 		OrchestratorToken: "orch",
 	})
 	must(t, err)
@@ -1054,6 +1228,11 @@ func TestArgumentNormalizationForwardsReencodedCanonicalValues(t *testing.T) {
 	// Verify read_doc received lowercased owner/repo, passthrough note, and NO "ref" key on wire.
 	if received[1].raw != `{"note":"ok-note","owner":"acme","path":"docs/README.md","repo":"site"}` {
 		t.Fatalf("read_doc forwarded raw = %s, want canonical re-encoded JSON with omitted default ref", received[1].raw)
+	}
+	// Verify audit event logged the canonical composite value ("acme/site") for repo.
+	lastEv, ok := auditRec.Last()
+	if !ok || lastEv.Tool != "read_doc" || lastEv.Params["repo"] != "acme/site" {
+		t.Fatalf("expected read_doc audit event params.repo = \"acme/site\", got %+v", lastEv.Params)
 	}
 }
 

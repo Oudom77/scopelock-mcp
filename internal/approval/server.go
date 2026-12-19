@@ -764,6 +764,49 @@ func (s *HTTPServer) handleOperatorDecide(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
+	reqID, rerr := randomID("dec_")
+	if rerr != nil {
+		writeJSONError(w, http.StatusInternalServerError, "AUDIT_UNAVAILABLE", "could not create audit record")
+		return
+	}
+	via := "operator"
+	if s.isHostUI(r) {
+		via = "host-ui"
+	}
+	category := audit.ApprovalPending
+	outcome := audit.Allow
+	switch prop.Status {
+	case StatusApproved:
+		category = audit.ApprovalGranted
+		outcome = audit.Allow
+	case StatusDenied:
+		category = audit.ApprovalDenied
+		outcome = audit.Deny
+	}
+	ev := audit.Event{
+		Principal:    "operator",
+		RequestID:    reqID,
+		Time:         s.svc.now().UTC(),
+		Endpoint:     "/operator/decide",
+		Tool:         "operator_decide",
+		Category:     category,
+		Outcome:      outcome,
+		ContextID:    prop.ContextID,
+		SessionID:    prop.SessionID,
+		CapabilityID: prop.CapabilityID,
+		Params: map[string]any{
+			"proposal_id": prop.ID,
+			"status":      prop.Status,
+			"approve":     req.Approve,
+			"edited":      req.EditedScope != nil,
+			"via":         via,
+		},
+		Contract: audit.Contract{Status: "not_checked"},
+	}
+	if err := s.writeAuditEvent(ev); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "AUDIT_UNAVAILABLE", "could not record operator decision")
+		return
+	}
 	writeJSON(w, http.StatusOK, prop)
 }
 

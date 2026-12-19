@@ -45,6 +45,13 @@ import (
 	"scopelock-mcp/internal/toolcontract"
 )
 
+// Gateway-emitted audit categories for internal error recovery and
+// fail-closed pre-dispatch logging.
+const (
+	CategoryInternalError = "INTERNAL_ERROR"
+	CategoryPreDispatch   = "AUTH_DISPATCHING"
+)
+
 // Config wires the gateway's dependencies.
 type Config struct {
 	Registry   *registry.Runtime
@@ -82,11 +89,22 @@ type Config struct {
 	// is then the only thing standing between a caller and that grant, New
 	// refuses this mode without a WorkerToken.
 	ImplicitWorkerGrant bool
+	// RequireBrokerSession requires every /worker/mcp protected tool call to
+	// present an authenticated, context-bound broker session. Non-context-bound
+	// cap_... handles, raw Biscuits, and ImplicitWorkerGrant are refused.
+	// Enabled by default whenever both Registry and Broker are configured
+	// unless AllowLegacyBearer is explicitly set.
+	RequireBrokerSession bool
+	// AllowLegacyBearer explicitly opts out of the default broker-session
+	// requirement on the signed-registry + broker path for legacy demos/tests.
+	// Cannot be combined with RequireBrokerSession.
+	AllowLegacyBearer bool
 }
 
 // Gateway is the enforcement point.
 type Gateway struct {
-	cfg Config
+	cfg                  Config
+	requireBrokerSession bool
 
 	missionMu     sync.Mutex
 	missionCapID  string
@@ -113,6 +131,17 @@ func New(cfg Config) (*Gateway, error) {
 		return nil, errors.New("firewall: orchestrator bearer token is required")
 	case cfg.ImplicitWorkerGrant && strings.TrimSpace(cfg.WorkerToken) == "":
 		return nil, errors.New("firewall: implicit worker grant requires a worker bearer token (the worker endpoint must be authenticated)")
+	case cfg.RequireBrokerSession && cfg.AllowLegacyBearer:
+		return nil, errors.New("firewall: RequireBrokerSession and AllowLegacyBearer cannot both be set")
+	}
+	requireBroker := cfg.RequireBrokerSession || (cfg.Registry != nil && cfg.Broker != nil && !cfg.AllowLegacyBearer)
+	if requireBroker {
+		if cfg.ImplicitWorkerGrant {
+			return nil, errors.New("firewall: --implicit-worker-grant cannot be used when brokered session mode is enabled")
+		}
+		if cfg.Broker == nil {
+			return nil, errors.New("firewall: RequireBrokerSession requires a session broker")
+		}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -124,7 +153,7 @@ func New(cfg Config) (*Gateway, error) {
 			return nil, err
 		}
 	}
-	return &Gateway{cfg: cfg}, nil
+	return &Gateway{cfg: cfg, requireBrokerSession: requireBroker}, nil
 }
 
 // Response is the JSON document returned to the agent for every tool call.
@@ -323,19 +352,31 @@ func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt
 
 // protected shares validation, rate limiting and enforcement across MCP and
 // host calls. Only the trusted host callback can supply a grant for the latter.
-func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json.RawMessage, selectGrant GrantSelector) Response {
-	ev := g.newEvent(endpoint, tool)
+func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json.RawMessage, selectGrant GrantSelector) (resp Response) {
+	ev := g.newEvent(endpoint, audit.SanitizeToolName(tool))
 	ev.ExecutionOutcome = audit.ExecutionDenied
-	route, ok := g.cfg.Registry.Resolve(tool)
-	if ok {
-		if prof, hasProf := g.cfg.Verifier.Profiles().Lookup(route.Key); hasProf {
-			ev.Effect = prof.Effect
-		}
-	}
 	host := selectGrant != nil
 	if host {
 		caller, _ := callerSessionFromContext(ctx)
 		ev.SessionID, ev.ContextID = caller.session.ID, caller.session.ContextID
+	}
+	defer func() {
+		if recover() != nil {
+			deny(&ev, CategoryInternalError, "internal error")
+			if !ev.BackendAttempted {
+				ev.ExecutionOutcome = audit.ExecutionDenied
+			} else if ev.ExecutionOutcome == "" || ev.ExecutionOutcome == audit.ExecutionDenied {
+				ev.ExecutionOutcome = audit.ExecutionUnknown
+			}
+			resp = g.record(ev, nil)
+		}
+	}()
+	route, ok := g.cfg.Registry.Resolve(tool)
+	if ok {
+		ev.Tool = tool
+		if prof, hasProf := g.cfg.Verifier.Profiles().Lookup(route.Key); hasProf {
+			ev.Effect = prof.Effect
+		}
 	}
 	if !g.cfg.Limiter.Allow(callerRateKey(ctx, endpoint)) {
 		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
@@ -369,8 +410,13 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 	}
 	args := req.Args.Forward
 	ev.Params = map[string]any{"capability": refKind(capRef)}
-	for name := range req.Args.Constrained {
-		if req.Args.Constrained[name].Primitive != "exact" {
+	for name, ca := range req.Args.Constrained {
+		switch ca.Primitive {
+		case "exact":
+			// Never log untrusted free-text values.
+		case "repo":
+			ev.Params[name] = ca.Canonical
+		default:
 			ev.Params[name] = args[name]
 		}
 	}
@@ -384,11 +430,11 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 		// A human decision can take minutes. Evaluate time at dispatch.
 		req.Now = g.cfg.Now()
 	}
-	return g.enforce(ctx, endpoint, ev, capRef, grantID, req, args, route)
+	return g.enforce(ctx, endpoint, &ev, capRef, grantID, req, args, route)
 }
 
 // enforce runs steps 3-9 of the pipeline for an already-parsed request.
-func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, capRef, grantID string, req policy.Request, upstreamArgs map[string]any, route registry.Route) Response {
+func (g *Gateway) enforce(ctx context.Context, endpoint string, ev *audit.Event, capRef, grantID string, req policy.Request, upstreamArgs map[string]any, route registry.Route) Response {
 	ev.ChecksPassed = []string{"typed_arguments"}
 	rateKey := callerRateKey(ctx, endpoint)
 
@@ -400,49 +446,64 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	// presented token for this purpose.
 	var trustedScope policy.ScopeV2
 	var scopeTrusted bool
+	if g.requireBrokerSession && strings.TrimSpace(capRef) != "" {
+		g.cfg.Limiter.RecordInvalid(rateKey)
+		deny(ev, audit.SessionDenied, "bearer capability handles and raw tokens are disabled; use a brokered session")
+		return g.record(*ev, nil)
+	}
 	if authSess, hasSession := callerSessionFromContext(ctx); hasSession {
 		// Authenticated brokered session path: credentials never travel in LLM arguments.
 		if authSess.err != nil {
 			g.cfg.Limiter.RecordInvalid(rateKey)
 			switch {
 			case errors.Is(authSess.err, session.ErrSessionRevoked):
-				deny(&ev, audit.CapabilityRevoked, "caller session has been revoked")
+				deny(ev, audit.CapabilityRevoked, "caller session has been revoked")
 			case errors.Is(authSess.err, session.ErrSessionExpired):
-				deny(&ev, audit.CapabilityExpired, "caller session has expired")
+				deny(ev, audit.CapabilityExpired, "caller session has expired")
 			default:
-				deny(&ev, audit.SessionDenied, "caller session authentication failed")
+				deny(ev, audit.SessionDenied, "caller session authentication failed")
 			}
-			return g.record(ev, nil)
+			return g.record(*ev, nil)
 		}
 		if g.cfg.Broker == nil {
-			deny(&ev, audit.SessionDenied, "session broker is not configured on this gateway")
-			return g.record(ev, nil)
+			deny(ev, audit.SessionDenied, "session broker is not configured on this gateway")
+			return g.record(*ev, nil)
+		}
+		if g.requireBrokerSession && strings.TrimSpace(authSess.session.ContextID) == "" {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			deny(ev, audit.SessionDenied, "authenticated session is missing a bound context_id")
+			return g.record(*ev, nil)
 		}
 		ev.SessionID = authSess.session.ID
 		ev.ContextID = authSess.session.ContextID
 		// Enforce endpoint role matches authenticated session role.
 		if endpoint == EndpointWorker && authSess.session.Role != policy.RoleWorker {
 			g.cfg.Limiter.RecordInvalid(rateKey)
-			deny(&ev, audit.SessionDenied, "orchestrator session may not invoke worker protected tools directly")
-			return g.record(ev, nil)
+			deny(ev, audit.SessionDenied, "orchestrator session may not invoke worker protected tools directly")
+			return g.record(*ev, nil)
 		}
 		tok, view, err := g.cfg.Broker.ResolveForCaller(authSess.session, strings.TrimSpace(grantID))
 		if err != nil {
 			switch {
 			case errors.Is(err, revocation.ErrUnavailable):
-				deny(&ev, audit.RevocationUnavailable, "revocation state is unavailable or corrupted; failing closed")
+				deny(ev, audit.RevocationUnavailable, "revocation state is unavailable or corrupted; failing closed")
 			case errors.Is(err, broker.ErrGrantRevoked):
-				deny(&ev, audit.CapabilityRevoked, "capability grant or parent authorization has been revoked")
+				deny(ev, audit.CapabilityRevoked, "capability grant or parent authorization has been revoked")
 			case errors.Is(err, broker.ErrGrantExpired):
-				deny(&ev, audit.CapabilityExpired, "capability grant has expired")
+				deny(ev, audit.CapabilityExpired, "capability grant has expired")
 			case errors.Is(err, broker.ErrUnauthorizedGrant):
 				g.cfg.Limiter.RecordInvalid(rateKey)
-				deny(&ev, audit.SessionDenied, "caller session is not entitled to use this grant")
+				deny(ev, audit.SessionDenied, "caller session is not entitled to use this grant")
 			default:
 				g.cfg.Limiter.RecordInvalid(rateKey)
-				deny(&ev, audit.InvalidCapability, err.Error())
+				deny(ev, audit.InvalidCapability, err.Error())
 			}
-			return g.record(ev, nil)
+			return g.record(*ev, nil)
+		}
+		if g.requireBrokerSession && (view.Scope.ContextID == "" || view.Scope.ContextID != authSess.session.ContextID) {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			deny(ev, audit.SessionDenied, "capability is not bound to the caller's session context")
+			return g.record(*ev, nil)
 		}
 		token = tok
 		ev.GrantID = view.GrantID
@@ -454,6 +515,11 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		req.CallerRole = authSess.session.Role
 		ev.ChecksPassed = append(ev.ChecksPassed, "authenticated_session", "broker_entitlement")
 	} else {
+		if g.requireBrokerSession {
+			g.cfg.Limiter.RecordInvalid(rateKey)
+			deny(ev, audit.SessionDenied, "brokered context-bound session is required on /worker/mcp; legacy bearer handles and raw tokens are disabled")
+			return g.record(*ev, nil)
+		}
 		// Explicit capability path (offline-attenuated Biscuit tokens or legacy handles).
 		if strings.TrimSpace(capRef) == "" && g.cfg.ImplicitWorkerGrant && endpoint == EndpointWorker {
 			// Implicit grant: use the NEWEST delegated child only. Never a
@@ -463,8 +529,8 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 			handle, ok := g.cfg.Delegation.NewestDelegated()
 			if !ok {
 				g.cfg.Limiter.RecordInvalid(rateKey)
-				deny(&ev, audit.InvalidCapability, "no delegated worker grant: the orchestrator must call delegate_capability first")
-				return g.record(ev, nil)
+				deny(ev, audit.InvalidCapability, "no delegated worker grant: the orchestrator must call delegate_capability first")
+				return g.record(*ev, nil)
 			}
 			capRef = handle
 			if ev.Params == nil {
@@ -474,15 +540,15 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		}
 		if strings.TrimSpace(capRef) == "" {
 			g.cfg.Limiter.RecordInvalid(rateKey)
-			deny(&ev, audit.InvalidCapability, "missing capability: every protected tool call must present one")
-			return g.record(ev, nil)
+			deny(ev, audit.InvalidCapability, "missing capability: every protected tool call must present one")
+			return g.record(*ev, nil)
 		}
 		var err error
 		token, _, err = g.cfg.Delegation.Store.Resolve(capRef)
 		if err != nil {
 			g.cfg.Limiter.RecordInvalid(rateKey)
-			denyAuth(&ev, err, audit.CapabilityScopeDenied)
-			return g.record(ev, nil)
+			denyAuth(ev, err, audit.CapabilityScopeDenied)
+			return g.record(*ev, nil)
 		}
 		trustedScope, scopeTrusted = g.cfg.Delegation.Store.ScopeOf(capRef)
 		scopeTrusted = scopeTrusted && hasScope(trustedScope)
@@ -492,7 +558,7 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	}
 
 	inf, recheck, err := g.cfg.Verifier.AuthorizeForDispatch(token, req)
-	setCapability(&ev, inf)
+	setCapability(ev, inf)
 	if err != nil {
 		switch auth.KindOf(err) {
 		case auth.KindInvalid:
@@ -502,21 +568,22 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		default:
 			ev.ChecksPassed = append(ev.ChecksPassed, "biscuit_signature_chain")
 		}
-		denyAuth(&ev, err, audit.CapabilityScopeDenied)
+		denyAuth(ev, err, audit.CapabilityScopeDenied)
 		if ev.Category == audit.CapabilityScopeDenied {
-			enrichScopeDenial(&ev, req, trustedScope, scopeTrusted, err)
+			enrichScopeDenial(ev, req, trustedScope, scopeTrusted, err)
 		}
-		return g.record(ev, nil)
+		return g.record(*ev, nil)
 	}
 	ev.ChecksPassed = append(ev.ChecksPassed,
 		"biscuit_signature_chain", "audience", "expiration", "operation_granted", "capability_scope")
 
-	if !g.checkRevocation(&ev, inf.RevocationIDs) {
-		return g.record(ev, nil)
+	if !g.checkRevocation(ev, inf.RevocationIDs) {
+		return g.record(*ev, nil)
 	}
 
 	var contract toolcontract.Result
 	checked := false
+	preAuditFailed := false
 	upstreamCtx := backend.WithRequestID(ctx, ev.CallID)
 	callEv, err := route.Client.CallVerifiedEvidence(upstreamCtx, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
 		contract = g.cfg.Registry.Check(route, current)
@@ -527,11 +594,26 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		// Repeat authorization at dispatch so time and revocation cannot
 		// become stale while the upstream catalog is read.
 		if err := recheck(g.cfg.Now(), contract.Actual); err != nil {
-			denyAuth(&ev, err, audit.CapabilityScopeDenied)
+			denyAuth(ev, err, audit.CapabilityScopeDenied)
 			return err
 		}
-		if !g.checkRevocation(&ev, inf.RevocationIDs) {
+		if !g.checkRevocation(ev, inf.RevocationIDs) {
 			return errors.New("revoked")
+		}
+		// Persist the pre-dispatch authorization decision before calling the
+		// backend so a failing audit sink aborts the call (fail closed) with
+		// zero backend executions rather than losing evidence after execution.
+		preEv := *ev
+		preEv.Time = g.cfg.Now().UTC()
+		preEv.Contract = audit.Contract{Status: contract.Status, Expected: contract.Expected, Actual: contract.Actual}
+		preEv.ChecksPassed = append(append([]string(nil), ev.ChecksPassed...), "tool_contract_fingerprint")
+		preEv.Outcome = audit.Allow
+		preEv.Category = CategoryPreDispatch
+		preEv.BackendAttempted = false
+		preEv.ExecutionOutcome = ""
+		if err := g.cfg.Audit.Record(preEv); err != nil {
+			preAuditFailed = true
+			return err
 		}
 		checked = true
 		return nil
@@ -540,24 +622,36 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	if contract.Status != "" {
 		ev.Contract = audit.Contract{Status: contract.Status, Expected: contract.Expected, Actual: contract.Actual}
 	}
+	if preAuditFailed {
+		ev.ExecutionOutcome = audit.ExecutionDenied
+		deny(ev, audit.AuditUnavailable, "pre-dispatch decision log could not be written; call aborted before backend execution")
+		return Response{
+			Decision:        ev.Outcome,
+			Category:        ev.Category,
+			Reason:          ev.Reason,
+			RequestID:       ev.RequestID,
+			BackendExecuted: false,
+			CapabilityID:    ev.CapabilityID,
+		}
+	}
 	if ev.Category != "" {
 		ev.ExecutionOutcome = audit.ExecutionDenied
-		return g.record(ev, nil)
+		return g.record(*ev, nil)
 	}
 	switch {
 	case errors.Is(err, backend.ErrContract) || err == nil && !checked:
 		ev.ExecutionOutcome = audit.ExecutionDenied
-		deny(&ev, audit.ToolContractMismatch,
+		deny(ev, audit.ToolContractMismatch,
 			auth.ErrPolicyChanged.Error()+" (upstream contract "+ev.Contract.Status+")")
-		return g.record(ev, nil)
+		return g.record(*ev, nil)
 	case err != nil:
 		if callEv.Outcome == backend.OutcomeUnknown {
 			ev.ExecutionOutcome = audit.ExecutionUnknown
 		} else {
 			ev.ExecutionOutcome = audit.ExecutionNotSent
 		}
-		deny(&ev, audit.UpstreamUnavailable, "the protected tool server could not be reached or verified; failing closed")
-		return g.record(ev, nil)
+		deny(ev, audit.UpstreamUnavailable, "the protected tool server could not be reached or verified; failing closed")
+		return g.record(*ev, nil)
 	}
 	ev.ExecutionOutcome = audit.ExecutionCompleted
 	ev.ToolError = callEv.ToolError
@@ -566,13 +660,13 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	prof, _ := g.cfg.Verifier.Profiles().Lookup(req.Tool)
 	result, err := route.Client.Output(req.Tool.Tool, req.Contract, upstreamArgs, callEv.Result, prof.Output.MaxBytes)
 	if err != nil {
-		deny(&ev, audit.UpstreamResultDenied, "the protected tool returned an invalid or unexpected structured output")
-		return g.record(ev, nil)
+		deny(ev, audit.UpstreamResultDenied, "the protected tool returned an invalid or unexpected structured output")
+		return g.record(*ev, nil)
 	}
 	ev.ChecksPassed = append(ev.ChecksPassed, "typed_upstream_output")
 	ev.Outcome = audit.Allow
 	ev.Category = audit.AuthAllowed
-	return g.record(ev, result)
+	return g.record(*ev, result)
 }
 
 // ---- orchestrator tools ----------------------------------------------------

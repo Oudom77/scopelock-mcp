@@ -55,3 +55,18 @@ func (g *Gateway) HostCall(ctx context.Context, token, tool string, raw json.Raw
 		return selection
 	})
 }
+
+// RecordInternalError writes an audited fail-closed denial after a recovered
+// panic in the host adapter call path.
+func (g *Gateway) RecordInternalError(endpoint, sessionID, contextID, tool string) Response {
+	name := "(unknown)"
+	if tool != "" {
+		name = audit.SanitizeToolName(tool)
+	}
+	ev := g.newEvent(endpoint, name)
+	ev.SessionID = sessionID
+	ev.ContextID = contextID
+	ev.ExecutionOutcome = audit.ExecutionDenied
+	deny(&ev, CategoryInternalError, "internal error")
+	return g.record(ev, nil)
+}

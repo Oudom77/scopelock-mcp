@@ -129,7 +129,11 @@ func (g *Gateway) buildServer(endpoint string, tools map[*mcp.Tool]rawHandler) *
 							props = map[string]any{}
 							schema["properties"] = props
 						}
-						for _, field := range []string{"capability", "grant_id"} {
+						fields := []string{"capability", "grant_id"}
+						if g.requireBrokerSession {
+							fields = []string{"grant_id"}
+						}
+						for _, field := range fields {
 							props[field] = map[string]string{"type": "string"}
 						}
 						tool.InputSchema = schema
@@ -148,7 +152,7 @@ func (g *Gateway) buildServer(endpoint string, tools map[*mcp.Tool]rawHandler) *
 					ev := g.newEvent(endpoint, "(unknown)")
 					ev.ExecutionOutcome = audit.ExecutionDenied
 					deny(&ev, audit.UnknownTool, "tool is not exposed by this endpoint")
-					_ = g.cfg.Audit.Record(ev)
+					return g.finish(ev, nil), nil
 				}
 			}
 			return next(ctx, method, req)

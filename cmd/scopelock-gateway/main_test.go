@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/registry"
@@ -30,7 +31,7 @@ func TestStartupRequiresSignedCurrentRegistry(t *testing.T) {
 	must(err)
 	anchor := filepath.Join(keys, "latest")
 	m := registry.New()
-	must(m.AddSource("test", registry.Source{URL: "http://example.invalid/mcp"}))
+	must(m.AddSource("test", registry.Source{URL: "http://example.invalid/mcp", AllowAnonymous: true}))
 	must(m.Publish(path, anchor, key))
 	_, err = startRegistry(dir, pub)
 	must(err)
@@ -68,4 +69,52 @@ func TestStartupRequiresSignedCurrentRegistry(t *testing.T) {
 	must(err)
 	must(os.WriteFile(path, first, 0600))
 	bad()
+}
+
+func TestRunRefusesImplicitGrantWhenBrokerSessionRequired(t *testing.T) {
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pub, priv, err := auth.GenerateIssuerKey()
+	must(err)
+	_, _, err = auth.WriteKeyPair(filepath.Join(dir, "secrets"), pub, priv)
+	must(err)
+	admin, key, err := ed25519.GenerateKey(nil)
+	must(err)
+	keys := filepath.Join(dir, "secrets", "registry-admin")
+	_, _, err = auth.WriteKeyPair(keys, admin, key)
+	must(err)
+	m := registry.New()
+	must(m.AddSource("test", registry.Source{URL: "http://example.invalid/mcp", AllowAnonymous: true}))
+	must(m.Publish(filepath.Join(dir, "state", "registry.json"), filepath.Join(keys, "latest"), key))
+	orchFile := filepath.Join(dir, "secrets", "orch.secret")
+	wrkFile := filepath.Join(dir, "secrets", "worker.secret")
+	must(os.WriteFile(orchFile, []byte("orch-secret-0123456789abcdef0123456789\n"), 0o600))
+	must(os.WriteFile(wrkFile, []byte("wrk-secret-0123456789abcdef0123456789a\n"), 0o600))
+
+	err = run(
+		"127.0.0.1:0",
+		dir,
+		filepath.Join(dir, "secrets", "issuer.pub"),
+		"",
+		filepath.Join(dir, "state", "revoked.json"),
+		filepath.Join(dir, "state", "sessions.json"),
+		"",
+		"",
+		orchFile,
+		wrkFile,
+		"test-aud",
+		"",
+		5*time.Minute,
+		true,  // implicitGrant
+		false, // hostAdapter
+		true,  // requireBrokerSession
+	)
+	if err == nil {
+		t.Fatal("expected run to refuse --implicit-worker-grant when --require-broker-session is enabled")
+	}
 }

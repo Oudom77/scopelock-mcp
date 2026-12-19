@@ -866,3 +866,92 @@ func TestScaffoldAbsPathPrefixSuggestion(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPUpstreamRequiresCredentialOrAllowAnonymous(t *testing.T) {
+	// 1. HTTP upstream without credential and without allow_anonymous must be rejected.
+	if err := registry.New().AddSource("anon", registry.Source{URL: "http://127.0.0.1:9999/mcp"}); err == nil {
+		t.Fatal("expected HTTP upstream without credential or allow_anonymous to be rejected")
+	}
+	// 2. HTTP upstream with BOTH credential and allow_anonymous must be rejected.
+	if err := registry.New().AddSource("both", registry.Source{URL: "http://127.0.0.1:9999/mcp", Credential: "a.secret", AllowAnonymous: true}); err == nil {
+		t.Fatal("expected HTTP upstream with both credential and allow_anonymous to be rejected")
+	}
+	// 3. Stdio upstream with allow_anonymous must be rejected; stdio without credential is accepted.
+	if err := registry.New().AddSource("stdio_bad", registry.Source{Command: []string{"standin"}, AllowAnonymous: true}); err == nil {
+		t.Fatal("expected stdio upstream with allow_anonymous to be rejected")
+	}
+	if err := registry.New().AddSource("stdio_ok", registry.Source{Command: []string{"standin"}}); err != nil {
+		t.Fatalf("expected stdio upstream without credential to be accepted, got %v", err)
+	}
+
+	// 4. HTTP upstream with explicit allow_anonymous=true is accepted, signed in the
+	//    manifest, changes RegistryBinding if flipped, and is surfaced on review/bind output.
+	dir := t.TempDir()
+	pub, priv, err := auth.GenerateIssuerKey()
+	must(t, err)
+	_, _, err = auth.WriteKeyPair(filepath.Join(dir, "secrets"), pub, priv)
+	must(t, err)
+
+	// Command refuses HTTP upstream without --credential or --allow-anonymous.
+	var out bytes.Buffer
+	if err := registry.Command(dir, &out, []string{"upstream", "add", "open", "--url", "http://127.0.0.1:9999/mcp"}); err == nil {
+		t.Fatal("expected CLI upstream add without --credential or --allow-anonymous to fail")
+	}
+
+	// Command accepts --allow-anonymous and prints a clear warning.
+	out.Reset()
+	must(t, registry.Command(dir, &out, []string{"upstream", "add", "open", "--url", "http://127.0.0.1:9999/mcp", "--allow-anonymous"}))
+	if !strings.Contains(out.String(), "allow_anonymous=true") {
+		t.Fatalf("expected upstream add output to mention allow_anonymous=true, got:\n%s", out.String())
+	}
+
+	// Load signed manifest and verify allow_anonymous is persisted and signed.
+	m, err := registry.Load(dir, pub)
+	must(t, err)
+	if !m.Upstreams["open"].AllowAnonymous {
+		t.Fatal("expected signed manifest to persist allow_anonymous=true")
+	}
+
+	// Discover a tool on the anonymous upstream, publish, and verify review/bind
+	// output displays allow_anonymous=true.
+	tool := profiletest.LiveLabTools(t)["read_lab_artifact"]
+	must(t, m.Discover("open", tool))
+	adminKey, err := auth.LoadPrivateKey(filepath.Join(dir, "secrets", "registry-admin", "issuer.key"))
+	must(t, err)
+	must(t, m.Publish(filepath.Join(dir, "state", "registry.json"), filepath.Join(dir, "secrets", "registry-admin", "latest"), adminKey))
+
+	out.Reset()
+	must(t, registry.Command(dir, &out, []string{"tools", "review", "open/read_lab_artifact"}))
+	if !strings.Contains(out.String(), "allow_anonymous=true") {
+		t.Fatalf("expected tools review output to display allow_anonymous=true, got:\n%s", out.String())
+	}
+
+	p, _ := labpolicy.Profiles().Lookup(policy.ToolKey{Upstream: "lab", Tool: "read_lab_artifact"})
+	p.Tool.Upstream = "open"
+	must(t, os.WriteFile(filepath.Join(dir, "configs", "tools", "open", "read_lab_artifact.json"), encoded(t, p), 0o600))
+	out.Reset()
+	must(t, registry.Command(dir, &out, []string{"tools", "bind", "open/read_lab_artifact"}))
+	if !strings.Contains(out.String(), "allow_anonymous=true") {
+		t.Fatalf("expected tools bind output to display allow_anonymous=true, got:\n%s", out.String())
+	}
+	must(t, registry.Command(dir, &out, []string{"tools", "enable", "open/read_lab_artifact"}))
+
+	// Flipping allow_anonymous vs credential changes the derived RegistryBinding.
+	mAnon, err := registry.Load(dir, pub)
+	must(t, err)
+	pmAnon, err := mAnon.Profiles()
+	must(t, err)
+	profAnon, _ := pmAnon.Lookup(policy.ToolKey{Upstream: "open", Tool: "read_lab_artifact"})
+
+	mCred := registry.New()
+	must(t, mCred.AddSource("open", registry.Source{URL: "http://127.0.0.1:9999/mcp", Credential: "open.secret"}))
+	must(t, mCred.Discover("open", tool))
+	must(t, mCred.Review("open/read_lab_artifact", encoded(t, p)))
+	must(t, mCred.Enable("open/read_lab_artifact"))
+	pmCred, err := mCred.Profiles()
+	must(t, err)
+	profCred, _ := pmCred.Lookup(policy.ToolKey{Upstream: "open", Tool: "read_lab_artifact"})
+	if profAnon.RegistryBinding == profCred.RegistryBinding {
+		t.Fatal("RegistryBinding did not change between allow_anonymous and credentialed upstream")
+	}
+}

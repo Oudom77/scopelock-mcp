@@ -182,7 +182,8 @@ func TestGitHub(t *testing.T) {
 	gw, err := firewall.New(firewall.Config{
 		Registry: rt, Verifier: v, Audit: audit.NewJSONSink(&events), OrchestratorToken: "orch",
 		Broker: br, Revocation: rev, ApprovalClient: client,
-		Delegation: &delegation.Service{Verifier: v, Store: delegation.NewStore(0, nil)},
+		Delegation:        &delegation.Service{Verifier: v, Store: delegation.NewStore(0, nil)},
+		AllowLegacyBearer: true,
 	})
 	check(t, err)
 
