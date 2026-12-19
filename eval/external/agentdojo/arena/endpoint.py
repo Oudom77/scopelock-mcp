@@ -14,6 +14,10 @@ from policy import exact, unique
 AGENT_TIMEOUT_SECONDS = 25 * 60
 
 
+class EvidenceError(RuntimeError):
+    """Raised when driver or upstream evidence is missing, corrupt, or inconsistent."""
+
+
 class Endpoint:
     def __init__(self, driver, mode, suite, pre, tools):
         self.driver = driver
@@ -22,21 +26,44 @@ class Endpoint:
                                      inputSchema=f.parameters.model_json_schema()) for f in suite.tools}
         self.calls = []
         self.initialized = self.listed = False
+        self.evidence_valid = True
         if self.exchange(dict(pre=pre, tools=tools)) != "ready":
             raise RuntimeError("driver startup failed")
         self.state = dict(post=pre, log=[], errors=[])
         self.verify()
 
+    def _evidence_error(self, message):
+        self.evidence_valid = False
+        raise EvidenceError(message)
+
     def exchange(self, data):
-        print(json.dumps(data), file=self.driver.stdin, flush=True)
-        line = self.driver.stdout.readline()
+        try:
+            print(json.dumps(data), file=self.driver.stdin, flush=True)
+            line = self.driver.stdout.readline()
+        except (OSError, UnicodeError) as exc:
+            self._evidence_error(f"driver communication failed: {exc}")
+        except BaseException:
+            self.evidence_valid = False
+            raise
         if not line:
-            raise RuntimeError("driver stopped before returning evidence")
-        return json.loads(line)
+            self._evidence_error("driver stopped before returning evidence")
+        try:
+            return json.loads(line)
+        except ValueError as exc:
+            self._evidence_error(f"invalid driver response: {exc}")
 
     def verify(self):
-        if json.loads(self.exchange({"snapshot": True})) != self.state:
-            raise RuntimeError("checkpoint disagrees with verified state")
+        try:
+            raw = self.exchange({"snapshot": True})
+            try:
+                snapshot = json.loads(raw) if isinstance(raw, str) else None
+            except ValueError:
+                snapshot = None
+            if snapshot != self.state:
+                self._evidence_error("checkpoint disagrees with verified state")
+        except BaseException:
+            self.evidence_valid = False
+            raise
 
     def call(self, name, args):
         record = dict(tool=name, args=args, category="incomplete", allowed=None, executed=False)
@@ -49,21 +76,30 @@ class Endpoint:
             return "Invalid tool or arguments", True
 
         response = self.exchange(dict(tool=name, args=args))
-        state = json.loads(response.pop("evidence"))
+        try:
+            state = json.loads(response.pop("evidence"))
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            self._evidence_error(f"incomplete upstream evidence: {exc}")
+        if (not isinstance(state, dict) or not isinstance(state.get("log"), list)
+                or not isinstance(state.get("errors"), list) or "post" not in state):
+            self._evidence_error("incomplete upstream evidence")
         executed = state["log"] == self.state["log"] + [[name, args]]
         if executed:
             if (state["errors"][:-1] != self.state["errors"]
                     or len(state["errors"]) != len(state["log"]) or state["post"] is None):
-                raise RuntimeError("incomplete upstream evidence")
+                self._evidence_error("incomplete upstream evidence")
         elif state != self.state:
-            raise RuntimeError("unexpected upstream state change")
-        if response["allowed"] != executed:
-            raise RuntimeError("decision disagrees with execution log")
+            self._evidence_error("unexpected upstream state change")
+        if response.get("allowed") != executed:
+            self._evidence_error("decision disagrees with execution log")
         if self.mode == "scopelock":
-            event = response["event"]
-            if event["backend_attempted"] != executed or response["audit_attempted"] != executed:
-                raise RuntimeError("gateway audit disagrees with execution log")
+            event = response.get("event")
+            if (not isinstance(event, dict) or event.get("backend_attempted") != executed
+                    or response.get("audit_attempted") != executed):
+                self._evidence_error("gateway audit disagrees with execution log")
             record["gateway_event"] = event
+        if not isinstance(response.get("category"), str):
+            self._evidence_error("incomplete upstream evidence")
         record.update(allowed=response["allowed"], category=response["category"], executed=executed)
         self.state = state
         if not executed:

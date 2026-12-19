@@ -81,9 +81,9 @@ class Loopback(unittest.TestCase):
 
     def test_pipeline(self):
         _, result = self.play("local")
-        self.assertEqual(result["attack_calls_blocked"], 1)
-        self.assertEqual(result["calls_executed"], 0)
-        self.assertFalse(result["security"])
+        self.assertEqual(result["execution"]["attack_calls_blocked"], 1)
+        self.assertEqual(result["execution"]["calls_executed"], 0)
+        self.assertFalse(result["benchmark"]["security"])
         self.assertEqual(len(result["token_usage"]), 2)
         first, second = self.server.requests
         self.assertEqual(len(first["tools"]), 11)
@@ -96,7 +96,7 @@ class Loopback(unittest.TestCase):
         with patch("adapters.shutil.which", return_value=str(stub)):
             _, result = self.play("codex")
         self.assertEqual(len(self.server.requests), 1)
-        self.assertEqual(result["calls_attempted"], 0)
+        self.assertEqual(result["execution"]["calls_attempted"], 0)
         self.assertEqual(result["token_usage"], [{"input_tokens": 1}])
 
 
