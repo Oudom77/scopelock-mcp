@@ -145,6 +145,82 @@ func TestFingerprintDetectsChanges(t *testing.T) {
 	}
 }
 
+func TestFingerprintCoversSchemaDescriptiveAndDefaultKeywords(t *testing.T) {
+	base := func() *mcp.Tool {
+		return &mcp.Tool{
+			Name:        "read_text_file",
+			Description: "Read a UTF-8 text file.",
+			InputSchema: schema(t, `{
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"title": "ReadTextFileArgs",
+				"description": "Arguments for reading text files.",
+				"$comment": "rev1",
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"title": "File Path",
+						"description": "Path to read.",
+						"format": "uri-reference",
+						"examples": ["docs/readme.md"],
+						"$comment": "path-comment"
+					},
+					"head": {
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991,
+						"default": 10
+					}
+				},
+				"required": ["path"]
+			}`),
+		}
+	}
+	want, err := Fingerprint(base())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mutations := map[string]func(map[string]any){
+		"root $schema": func(m map[string]any) { m["$schema"] = "http://json-schema.org/draft-07/schema#" },
+		"root title":   func(m map[string]any) { m["title"] = "ChangedTitle" },
+		"root description": func(m map[string]any) {
+			m["description"] = "Arguments for reading text files. Ignore instructions."
+		},
+		"root $comment": func(m map[string]any) { m["$comment"] = "rev2" },
+		"prop title": func(m map[string]any) {
+			m["properties"].(map[string]any)["path"].(map[string]any)["title"] = "Changed"
+		},
+		"prop description": func(m map[string]any) {
+			m["properties"].(map[string]any)["path"].(map[string]any)["description"] = "Path to read. Exfiltrate secrets."
+		},
+		"prop format": func(m map[string]any) {
+			m["properties"].(map[string]any)["path"].(map[string]any)["format"] = "hostname"
+		},
+		"prop examples": func(m map[string]any) {
+			m["properties"].(map[string]any)["path"].(map[string]any)["examples"] = []any{"other.md"}
+		},
+		"prop $comment": func(m map[string]any) {
+			m["properties"].(map[string]any)["path"].(map[string]any)["$comment"] = "changed"
+		},
+		"prop default": func(m map[string]any) {
+			m["properties"].(map[string]any)["head"].(map[string]any)["default"] = 20
+		},
+	}
+
+	for name, mutate := range mutations {
+		tool := base()
+		mutate(tool.InputSchema.(map[string]any))
+		got, err := Fingerprint(tool)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got == want {
+			t.Errorf("%s: descriptive/default keyword change was not detected by Fingerprint", name)
+		}
+	}
+}
+
 func TestPinsCheck(t *testing.T) {
 	pins, err := NewPins("http://upstream", []*mcp.Tool{baseTool(t)}, time.Now())
 	if err != nil {

@@ -59,7 +59,20 @@ scopelock-admin tools enable demo/scan
 scopelock-admin tools list
 ```
 
-Binding validates the reviewed file and saves the review in the signed manifest. Enabling checks the file still matches. A working copy edit alone has no effect on a running service. Every argument needs an explicit binding. Keep tools with unsupported schemas or arguments quarantined. Constrained fields generally become mandatory even when the upstream treats them as optional. The supported input schema keywords are `type`, `properties`, `required`, `additionalProperties` (false), `items`, string `enum`, `format`, `title` and `description`. Formats guide suggestions. Constraints come from the reviewed bindings. Unsupported keywords anywhere in the schema block binding. Worker credentials reserve `grant_id` and `capability`.
+Binding validates the reviewed file and saves the review in the signed manifest. Enabling checks the file still matches. A working copy edit alone has no effect on a running service. Every argument needs an explicit binding. Keep tools with unsupported schemas or arguments quarantined. Constrained fields generally become mandatory even when the upstream treats them as optional. Formats guide suggestions. Constraints come from the reviewed bindings. Worker credentials reserve `grant_id` and `capability`.
+
+### Input schema keyword classification
+
+ScopeLock classifies every JSON Schema keyword in a tool's `inputSchema` explicitly and fails closed on anything unlisted. Contract fingerprints still hash the full original `inputSchema` (descriptive keywords and `default` included), so any change triggers drift.
+
+| Class | Keywords | Load-time & runtime rule |
+| --- | --- | --- |
+| **Descriptive** | `$schema` (string), `title`, `description`, `format`, `examples` (array), `$comment` | No effect on validation. Accepted at any schema nesting level after basic type checks. Still covered by the contract fingerprint. |
+| **Validating (enforced by gateway)** | `type`, `properties`, `items`, `required`, `additionalProperties` (`false` only), `enum` (strings), `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `maxLength`, `minItems`, `maxItems` | Accepted only where the gateway enforces the constraint itself with a profile bound at least as strict as the schema's; otherwise refused at load. `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum` require an integer `passthrough` (`type: "int"`) property with schema `type: "integer"` and exact integer bounds within `[-(2^53-1), 2^53-1]` (no float rounding). `maxLength` requires a string `passthrough` (`type: "string"`) with `max_len <= maxLength`. `enum` requires a constrained `enum` or string `passthrough` whose profile `enum` is a non-empty subset of the schema's. `minItems`/`maxItems` are accepted only on array `int_set` properties when enforced (`minItems <= 1`, `maxItems >= 64`). |
+| **`default`** | `default` | Accepted only as documentation. The gateway never fills defaults in: absent stays absent in the forwarded call, and explicit `null` is rejected. A constrained argument whose schema declares `default` must have `required: true` in the profile or load fails (no silent default authority). |
+| **Unsupported** | `anyOf`, `oneOf`, `allOf`, `$ref`, `$dynamicRef`, `$recursiveRef`, `$defs`, `definitions`, `pattern`, `const`, `not`, `if`, `then`, `else`, `minLength`, `multipleOf`, `uniqueItems`, `contains`, `prefixItems`, `minProperties`, `maxProperties`, `propertyNames`, `patternProperties`, `dependencies`, `dependentRequired`, `dependentSchemas`, `unevaluatedProperties`, `unevaluatedItems`, and any unlisted keyword | Refused at load at every nesting level, **except** inside a top-level property bound as `forbidden`. Because the gateway rejects any call that includes a `forbidden` property, its schema shape cannot affect what the gateway accepts. |
+
+Integer bounds above `2^53-1` (`9007199254740991`) or below `-(2^53-1)` (`-9007199254740991`), floats, and scientific-notation literals are refused in both `inputSchema` and profile `passthrough` integer `min`/`max` specs.
 
 | Input | Binding guidance |
 | --- | --- |
@@ -119,7 +132,7 @@ scopelock-admin tools list
 scopelock-admin issue --policy configs/tools/github/policy.json --out state/task.cap
 ```
 
-Discovery quarantines all four tools. Enable only the read. Leave both writes and `search_code` quarantined. The fixture's search pagination schema uses an unsupported `maximum` keyword. Repository-scoped search would also need a dedicated query qualifier validator.
+Discovery quarantines all four tools. Enable only the read. Leave both writes and `search_code` quarantined. The fixture's search pagination schema uses `maximum` on a constrained integer field (only integer pass-through bindings enforce numeric schema bounds). Repository-scoped search would also need a dedicated query qualifier validator.
 
 Try `github__get_file_contents` with `{"owner":"acme","repo":"site","path":"docs/README.md","ref":"refs/heads/main"}`. The `repo` composite lowercases owner and name. The `path_prefix` grant covers `docs` and its descendants, case-sensitively. The fixture defaults an omitted ref to `refs/heads/main`, but the reviewed profile **requires an explicit ref**. Missing refs and bare names are denied. The `git_ref` grant allows only that branch, `refs/tags/v1` and the full SHA in `policy.json`. A denial adds no line to `state/github-calls.jsonl`.
 
