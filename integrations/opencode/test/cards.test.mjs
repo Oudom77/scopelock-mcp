@@ -15,7 +15,7 @@ async function loadFormatter() {
     return import("data:text/javascript;base64," + Buffer.from(code).toString("base64"))
   }
 }
-const { formatDiffLines, formatScopePlain, formatModelDenial, decision, shortDigest, narrowingOptions } = await loadFormatter()
+const { formatDiffLines, formatScopePlain, formatModelDenial, formatModelUnknown, decision, shortDigest, narrowingOptions } = await loadFormatter()
 
 const display = (network, values) => ({
   op: "example/query", verb: "Query",
@@ -121,4 +121,25 @@ test("full review accepts Go canonical key order but rejects altered values and 
   p.proposed_scope.grants.reverse()
   p.proposed_scope.grants[1].constraints.address.values[0] = "one two\n"
   assert.throws(() => decision(p, true), /match/)
+})
+
+test("unknown-outcome message states UNKNOWN, may have executed, and no blind retry", () => {
+  const msg = formatModelUnknown({
+    tool: "create_issue",
+    reason: "internal_error",
+    message: "Internal error after dispatch; execution outcome unknown, do not blindly retry.",
+    extraSecrets: ["adapter-secret-value"],
+  })
+  const payload = JSON.parse(msg)
+  assert.equal(payload.scopelock, "unknown")
+  assert.equal(payload.tool, "create_issue")
+  assert.equal(payload.reason, "internal_error")
+  assert.match(payload.status, /UNKNOWN/)
+  assert.match(payload.status, /MAY have executed/)
+  assert.match(payload.status, /Do not blindly retry/)
+  assert.doesNotMatch(msg, /failing closed/i)
+  assert.match(payload.detail, /do not blindly retry/i)
+  const fallback = JSON.parse(formatModelUnknown({ tool: "t", reason: "surprise" }))
+  assert.equal(fallback.reason, "execution_unknown")
+  assert.match(fallback.status, /MAY have executed/)
 })

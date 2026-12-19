@@ -573,6 +573,18 @@ func (c *partialConn) Write(p []byte) (int, error) {
 	return n, syscall.ECONNRESET
 }
 
+type panicSink struct {
+	rec   *audit.Recorder
+	panic atomic.Bool
+}
+
+func (s *panicSink) Record(ev audit.Event) error {
+	if s.panic.Load() {
+		panic("audit sink panic")
+	}
+	return s.rec.Record(ev)
+}
+
 func TestPanicRecoveryPreAndPostDispatch(t *testing.T) {
 	const secret = "0123456789abcdef0123456789abcdef"
 
@@ -582,10 +594,10 @@ func TestPanicRecoveryPreAndPostDispatch(t *testing.T) {
 		srv := httptest.NewServer(mock.MCPHandler(secret))
 		defer srv.Close()
 		*l.gw.cfg.Upstream = *backend.New(srv.URL, secret, 3*time.Second)
-		l.gw.SetCallUpstreamForTest(func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+		l.gw.cfg.CallUpstream = func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
 			panic("injected pre-dispatch panic before verify/AUTH_DISPATCHING")
-		})
-		defer l.gw.SetCallUpstreamForTest(nil)
+		}
+		defer func() { l.gw.cfg.CallUpstream = nil }()
 
 		handle, _ := l.child(t, nil, []string{"auth-log-01"})
 		ev, resp := l.readArtifact(context.Background(), handle, "auth-log-01")
@@ -620,14 +632,14 @@ func TestPanicRecoveryPreAndPostDispatch(t *testing.T) {
 		srv := httptest.NewServer(mock.MCPHandler(secret))
 		defer srv.Close()
 		*l.gw.cfg.Upstream = *backend.New(srv.URL, secret, 3*time.Second)
-		l.gw.SetCallUpstreamForTest(func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+		l.gw.cfg.CallUpstream = func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
 			// Run the real verified call (writing AUTH_DISPATCHING and sending
 			// the request to mocktool), then panic in response handling before
 			// CallVerifiedEvidence returns to enforce.
 			_, _ = client.CallVerifiedEvidence(ctx, name, args, verify)
 			panic("injected post-dispatch response handling panic")
-		})
-		defer l.gw.SetCallUpstreamForTest(nil)
+		}
+		defer func() { l.gw.cfg.CallUpstream = nil }()
 
 		handle, _ := l.child(t, nil, []string{"auth-log-01"})
 		ev, resp := l.readArtifact(context.Background(), handle, "auth-log-01")
@@ -668,8 +680,46 @@ func TestPanicRecoveryPreAndPostDispatch(t *testing.T) {
 			wire["category"] != CategoryInternalError ||
 			wire["execution_outcome"] != audit.ExecutionUnknown ||
 			wire["backend_attempted"] != true ||
-			wire["backend_executed"] != audit.ExecutionUnknown {
+			wire["backend_executed"] != true {
 			t.Fatalf("unexpected post-dispatch wire JSON: %v", wire)
+		}
+	})
+
+	t.Run("panic inside the recover path still answers unknown", func(t *testing.T) {
+		l := newLab(t)
+		mock := mocktool.New()
+		srv := httptest.NewServer(mock.MCPHandler(secret))
+		defer srv.Close()
+		*l.gw.cfg.Upstream = *backend.New(srv.URL, secret, 3*time.Second)
+		sink := &panicSink{rec: l.rec}
+		l.gw.cfg.Audit = sink
+		l.gw.cfg.CallUpstream = func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
+			_, _ = client.CallVerifiedEvidence(ctx, name, args, verify)
+			sink.panic.Store(true)
+			panic("injected post-dispatch panic")
+		}
+		defer func() { l.gw.cfg.CallUpstream = nil }()
+
+		handle, _ := l.child(t, nil, []string{"auth-log-01"})
+		raw, _ := json.Marshal(map[string]any{"capability": handle, "artifact_id": "auth-log-01"})
+		resp := l.gw.protected(context.Background(), EndpointWorker, policy.OpReadLabArtifact, raw, nil)
+		if resp.Decision != audit.ExecutionUnknown || resp.ExecutionOutcome != audit.ExecutionUnknown || !resp.BackendExecuted || resp.Category != CategoryInternalError {
+			t.Fatalf("unexpected guarded recover response: %+v", resp)
+		}
+		res := resp.toolResult()
+		if !res.IsError {
+			t.Fatal("expected IsError=true on guarded recover")
+		}
+		body := res.Content[0].(*mcp.TextContent).Text
+		if strings.Contains(strings.ToLower(body), "denied") {
+			t.Fatalf("guarded recover caller JSON must never say denied: %s", body)
+		}
+		var wire map[string]any
+		if err := json.Unmarshal([]byte(body), &wire); err != nil {
+			t.Fatalf("unmarshal toolResult: %v", err)
+		}
+		if wire["decision"] != audit.ExecutionUnknown || wire["execution_outcome"] != audit.ExecutionUnknown || wire["backend_executed"] != true {
+			t.Fatalf("unexpected guarded recover wire JSON: %v", wire)
 		}
 	})
 }

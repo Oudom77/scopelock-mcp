@@ -142,6 +142,15 @@ export type AdapterCallResponse =
       message: string
       allowed?: AllowedSummary
     }
+  | {
+      status: "unknown"
+      reason: string
+      message?: string
+      execution_outcome?: string
+      backend_attempted?: boolean
+      backend_executed?: boolean
+      request_id?: string
+    }
 
 export interface DecisionPayload {
   proposal_id: string

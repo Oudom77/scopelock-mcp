@@ -251,3 +251,37 @@ export function formatModelDenial(params: {
   }
   return redactIdentifiers(JSON.stringify(payload), params.extraSecrets)
 }
+
+const UNKNOWN_REASON_MESSAGES: Record<string, string> = {
+  internal_error: "ScopeLock hit an internal error after dispatching this call.",
+  audit_unavailable: "ScopeLock could not record the post-dispatch audit decision.",
+}
+
+/**
+ * Formats a model-facing message for an adapter `status: "unknown"`
+ * response. The call was dispatched and may have executed; the model must
+ * not blindly retry it.
+ */
+export function formatModelUnknown(params: {
+  tool: string
+  reason?: string
+  message?: string
+  extraSecrets?: string[]
+}): string {
+  const rawReason = String(params.reason ?? "").trim().toLowerCase()
+  const reason = Object.prototype.hasOwnProperty.call(UNKNOWN_REASON_MESSAGES, rawReason)
+    ? rawReason
+    : "execution_unknown"
+  const payload = {
+    scopelock: "unknown",
+    tool: redactIdentifiers(params.tool, params.extraSecrets),
+    reason,
+    status: "Outcome UNKNOWN: the call MAY have executed. Do not blindly retry; check the current state first or ask the user before retrying.",
+    detail: redactIdentifiers(
+      (UNKNOWN_REASON_MESSAGES[reason] ?? "ScopeLock could not confirm whether this call executed.") +
+        (params.message ? " " + params.message : ""),
+      params.extraSecrets,
+    ),
+  }
+  return redactIdentifiers(JSON.stringify(payload), params.extraSecrets)
+}

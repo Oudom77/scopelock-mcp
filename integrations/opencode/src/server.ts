@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin"
 import { appendFileSync } from "node:fs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { loadConfig, readAdapterSecret, readHostUISecret } from "./config.ts"
-import { formatModelDenial, redactToolResult } from "./format.ts"
+import { formatModelDenial, formatModelUnknown, redactToolResult } from "./format.ts"
 import { checkBuiltinToolGuard } from "./guard.ts"
 import type {
   AdapterCallResponse,
@@ -552,6 +552,27 @@ export default Plugin.define({
                 reason: result.reason || "declined",
                 message: result.message,
                 allowed: result.allowed,
+                extraSecrets: secrets,
+              }),
+            )
+          }
+
+          if (result.status === "unknown") {
+            try {
+              await ctx.storage.remove(storageKey)
+            } catch {}
+            audit({
+              kind: "tool_outcome_unknown",
+              tool: toolName,
+              reason: result.reason,
+              execution_outcome: result.execution_outcome ?? "unknown",
+              host_session_id: hostSessionId,
+            })
+            throw new Error(
+              formatModelUnknown({
+                tool: toolName,
+                reason: result.reason,
+                message: result.message,
                 extraSecrets: secrets,
               }),
             )

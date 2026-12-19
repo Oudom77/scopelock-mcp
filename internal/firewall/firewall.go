@@ -101,6 +101,11 @@ type Config struct {
 	// requirement on the signed-registry + broker path for legacy demos/tests.
 	// Cannot be combined with RequireBrokerSession.
 	AllowLegacyBearer bool
+	// CallUpstream overrides the upstream dispatch function used by enforce.
+	// It exists only so tests can inject panics before or after the
+	// pre-dispatch audit commit. Production callers leave it nil, which uses
+	// (*backend.Client).CallVerifiedEvidence.
+	CallUpstream func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error)
 }
 
 // Gateway is the enforcement point.
@@ -112,18 +117,6 @@ type Gateway struct {
 	missionCapID  string
 	missionHandle string
 	missionExp    time.Time
-
-	callUpstreamMu sync.RWMutex
-	callUpstream   func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error)
-}
-
-// SetCallUpstreamForTest overrides the upstream dispatch function used by
-// enforce so tests can inject panics before or after pre-dispatch commit.
-// Pass nil to restore the default (*backend.Client).CallVerifiedEvidence.
-func (g *Gateway) SetCallUpstreamForTest(fn func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error)) {
-	g.callUpstreamMu.Lock()
-	g.callUpstream = fn
-	g.callUpstreamMu.Unlock()
 }
 
 // New validates the configuration and returns a Gateway.
@@ -251,7 +244,7 @@ func (resp Response) toolResult() *mcp.CallToolResult {
 			Reason           string `json:"reason,omitempty"`
 			RequestID        string `json:"request_id"`
 			BackendAttempted bool   `json:"backend_attempted"`
-			BackendExecuted  string `json:"backend_executed"`
+			BackendExecuted  bool   `json:"backend_executed"`
 			ExecutionOutcome string `json:"execution_outcome"`
 			CapabilityID     string `json:"capability_id,omitempty"`
 		}{
@@ -260,7 +253,7 @@ func (resp Response) toolResult() *mcp.CallToolResult {
 			Reason:           resp.Reason,
 			RequestID:        resp.RequestID,
 			BackendAttempted: true,
-			BackendExecuted:  audit.ExecutionUnknown,
+			BackendExecuted:  true,
 			ExecutionOutcome: audit.ExecutionUnknown,
 			CapabilityID:     resp.CapabilityID,
 		})
@@ -269,7 +262,7 @@ func (resp Response) toolResult() *mcp.CallToolResult {
 	}
 	if err != nil {
 		if resp.Decision == audit.ExecutionUnknown {
-			body = []byte(`{"decision":"unknown","category":"INTERNAL_ERROR","reason":"internal error after dispatch; execution outcome unknown, do not blindly retry","backend_attempted":true,"backend_executed":"unknown","execution_outcome":"unknown"}`)
+			body = []byte(`{"decision":"unknown","category":"INTERNAL_ERROR","reason":"internal error after dispatch; execution outcome unknown, do not blindly retry","backend_attempted":true,"backend_executed":true,"execution_outcome":"unknown"}`)
 		} else {
 			body = []byte(`{"decision":"deny","category":"INTERNAL_ERROR","backend_executed":false}`)
 		}
@@ -410,20 +403,7 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 	}
 	defer func() {
 		if recover() != nil {
-			if marker.Dispatched() || ev.BackendAttempted {
-				ev.Time = g.cfg.Now().UTC()
-				ev.BackendAttempted = true
-				ev.ExecutionOutcome = audit.ExecutionUnknown
-				deny(&ev, CategoryInternalError, postDispatchPanicReason)
-				resp = g.record(ev, nil)
-				resp.Decision = audit.ExecutionUnknown
-				resp.ExecutionOutcome = audit.ExecutionUnknown
-				resp.BackendExecuted = true
-				return
-			}
-			deny(&ev, CategoryInternalError, "internal error")
-			ev.ExecutionOutcome = audit.ExecutionDenied
-			resp = g.record(ev, nil)
+			resp = g.recoverProtectedPanic(ev, marker)
 		}
 	}()
 	route, ok := g.cfg.Registry.Resolve(tool)
@@ -486,6 +466,55 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 		req.Now = g.cfg.Now()
 	}
 	return g.enforce(ctx, endpoint, &ev, marker, capRef, grantID, req, args, route)
+}
+
+// recoverProtectedPanic builds the response for a panic recovered inside
+// protected. It guards itself so a panicking audit sink or registry cannot
+// escape the recover path and leave the caller with no answer.
+func (g *Gateway) recoverProtectedPanic(ev audit.Event, marker *DispatchMarker) (resp Response) {
+	dispatched := marker.Dispatched() || ev.BackendAttempted
+	defer func() {
+		if recover() != nil {
+			resp = panicFallbackResponse(ev, dispatched)
+		}
+	}()
+	if dispatched {
+		ev.Time = g.cfg.Now().UTC()
+		ev.BackendAttempted = true
+		ev.ExecutionOutcome = audit.ExecutionUnknown
+		deny(&ev, CategoryInternalError, postDispatchPanicReason)
+		resp = g.record(ev, nil)
+		resp.Decision = audit.ExecutionUnknown
+		resp.ExecutionOutcome = audit.ExecutionUnknown
+		resp.BackendExecuted = true
+		return resp
+	}
+	deny(&ev, CategoryInternalError, "internal error")
+	ev.ExecutionOutcome = audit.ExecutionDenied
+	return g.record(ev, nil)
+}
+
+func panicFallbackResponse(ev audit.Event, dispatched bool) Response {
+	if dispatched {
+		return Response{
+			Decision:         audit.ExecutionUnknown,
+			Category:         CategoryInternalError,
+			Reason:           postDispatchPanicReason,
+			RequestID:        ev.RequestID,
+			BackendExecuted:  true,
+			ExecutionOutcome: audit.ExecutionUnknown,
+			CapabilityID:     ev.CapabilityID,
+		}
+	}
+	return Response{
+		Decision:         audit.Deny,
+		Category:         CategoryInternalError,
+		Reason:           "internal error",
+		RequestID:        ev.RequestID,
+		BackendExecuted:  false,
+		ExecutionOutcome: audit.ExecutionDenied,
+		CapabilityID:     ev.CapabilityID,
+	}
 }
 
 // enforce runs steps 3-9 of the pipeline for an already-parsed request.
@@ -643,11 +672,9 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev *audit.Event,
 	callFn := func(ctx context.Context, client *backend.Client, name string, args map[string]any, verify func(*mcp.Tool) error) (backend.CallEvidence, error) {
 		return client.CallVerifiedEvidence(ctx, name, args, verify)
 	}
-	g.callUpstreamMu.RLock()
-	if g.callUpstream != nil {
-		callFn = g.callUpstream
+	if g.cfg.CallUpstream != nil {
+		callFn = g.cfg.CallUpstream
 	}
-	g.callUpstreamMu.RUnlock()
 	callEv, err := callFn(upstreamCtx, route.Client, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
 		contract = g.cfg.Registry.Check(route, current)
 		if !contract.OK() || contract.Actual != req.Contract {

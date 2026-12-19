@@ -79,31 +79,53 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 	var in callInput
 	var dispatch firewall.DispatchMarker
 	wrote := false
+	respondUnknownHTTP := func(requestID, reasonCode string) {
+		if wrote {
+			return
+		}
+		wrote = true
+		respond(w, http.StatusOK, object{
+			"status":            audit.ExecutionUnknown,
+			"reason":            reasonCode,
+			"execution_outcome": audit.ExecutionUnknown,
+			"backend_attempted": true,
+			"backend_executed":  true,
+			"request_id":        requestID,
+			"message":           message("internal_error_unknown"),
+		})
+	}
 	respondUnknown := func(requestID, reasonCode string) {
 		msg := message("internal_error_unknown")
 		s.events.add(caller.ContextID, caller.ID, audit.ExecutionUnknown, msg, object{
 			"request_id":        requestID,
 			"backend_attempted": true,
-			"backend_executed":  audit.ExecutionUnknown,
+			"backend_executed":  true,
 			"execution_outcome": audit.ExecutionUnknown,
 		})
-		if !wrote {
-			wrote = true
-			respond(w, http.StatusOK, object{
-				"status":            audit.ExecutionUnknown,
-				"reason":            reasonCode,
-				"execution_outcome": audit.ExecutionUnknown,
-				"backend_attempted": true,
-				"backend_executed":  audit.ExecutionUnknown,
-				"request_id":        requestID,
-				"message":           msg,
-			})
-		}
+		respondUnknownHTTP(requestID, reasonCode)
 	}
 	defer func() {
-		if recover() != nil {
-			if dispatch.Dispatched() {
-				resp := s.gateway.RecordPostDispatchInternalError("adapter", caller.ID, caller.ContextID, in.Tool, dispatch.RequestID())
+		if recover() == nil {
+			return
+		}
+		dispatched := dispatch.Dispatched()
+		requestID := dispatch.RequestID()
+		func() {
+			defer func() {
+				if recover() != nil {
+					// Recording the recovered panic failed too (e.g. a panicking
+					// audit sink). Still answer the caller instead of letting the
+					// connection drop with no body.
+					if dispatched {
+						respondUnknownHTTP(requestID, "internal_error")
+					} else if !wrote {
+						wrote = true
+						respond(w, http.StatusOK, object{"status": "denied", "reason": "internal_error", "message": message("internal_error")})
+					}
+				}
+			}()
+			if dispatched {
+				resp := s.gateway.RecordPostDispatchInternalError("adapter", caller.ID, caller.ContextID, in.Tool, requestID)
 				reasonCode := "internal_error"
 				if resp.Category == audit.AuditUnavailable {
 					reasonCode = "audit_unavailable"
@@ -117,13 +139,14 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 				"backend_attempted": false,
 			})
 			if !wrote {
+				wrote = true
 				respond(w, http.StatusOK, object{
 					"status":  "denied",
 					"reason":  "internal_error",
 					"message": message("internal_error"),
 				})
 			}
-		}
+		}()
 	}()
 	if !decode(w, r, &in) {
 		wrote = true
