@@ -147,9 +147,11 @@ func newRequestID() string {
 }
 
 func (g *Gateway) newEvent(endpoint, tool string) audit.Event {
+	id := newRequestID()
 	return audit.Event{
 		Time:      g.cfg.Now().UTC(),
-		RequestID: newRequestID(),
+		RequestID: id,
+		CallID:    id,
 		Endpoint:  endpoint,
 		Tool:      tool,
 		Outcome:   audit.Deny,
@@ -321,6 +323,13 @@ func (g *Gateway) cachedMissionHandle(capID string, tokenBytes []byte, expiresAt
 // host calls. Only the trusted host callback can supply a grant for the latter.
 func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json.RawMessage, selectGrant GrantSelector) Response {
 	ev := g.newEvent(endpoint, tool)
+	ev.ExecutionOutcome = audit.ExecutionDenied
+	route, ok := g.cfg.Registry.Resolve(tool)
+	if ok {
+		if prof, hasProf := g.cfg.Verifier.Profiles().Lookup(route.Key); hasProf {
+			ev.Effect = prof.Effect
+		}
+	}
 	host := selectGrant != nil
 	if host {
 		caller, _ := callerSessionFromContext(ctx)
@@ -330,7 +339,6 @@ func (g *Gateway) protected(ctx context.Context, endpoint, tool string, raw json
 		deny(&ev, audit.RateLimited, "too many invalid authorization attempts; try again after cooldown")
 		return g.record(ev, nil)
 	}
-	route, ok := g.cfg.Registry.Resolve(tool)
 	key := route.Key
 	op, _ := key.OperationID()
 	if g.cfg.Registry.State(op) == registry.Disabled {
@@ -504,8 +512,8 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 
 	var contract toolcontract.Result
 	checked := false
-	upstreamCtx := backend.WithRequestID(ctx, ev.RequestID)
-	res, attempted, err := route.Client.CallVerified(upstreamCtx, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
+	upstreamCtx := backend.WithRequestID(ctx, ev.CallID)
+	callEv, err := route.Client.CallVerifiedEvidence(upstreamCtx, req.Tool.Tool, upstreamArgs, func(current *mcp.Tool) error {
 		contract = g.cfg.Registry.Check(route, current)
 		if !contract.OK() || contract.Actual != req.Contract {
 			return fmt.Errorf("status %s", contract.Status)
@@ -523,26 +531,35 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 		checked = true
 		return nil
 	})
-	ev.BackendAttempted = attempted
+	ev.BackendAttempted = callEv.Attempted
 	if contract.Status != "" {
 		ev.Contract = audit.Contract{Status: contract.Status, Expected: contract.Expected, Actual: contract.Actual}
 	}
 	if ev.Category != "" {
+		ev.ExecutionOutcome = audit.ExecutionDenied
 		return g.record(ev, nil)
 	}
 	switch {
 	case errors.Is(err, backend.ErrContract) || err == nil && !checked:
+		ev.ExecutionOutcome = audit.ExecutionDenied
 		deny(&ev, audit.ToolContractMismatch,
 			auth.ErrPolicyChanged.Error()+" (upstream contract "+ev.Contract.Status+")")
 		return g.record(ev, nil)
 	case err != nil:
+		if callEv.Outcome == backend.OutcomeUnknown {
+			ev.ExecutionOutcome = audit.ExecutionUnknown
+		} else {
+			ev.ExecutionOutcome = audit.ExecutionNotSent
+		}
 		deny(&ev, audit.UpstreamUnavailable, "the protected tool server could not be reached or verified; failing closed")
 		return g.record(ev, nil)
 	}
+	ev.ExecutionOutcome = audit.ExecutionCompleted
+	ev.ToolError = callEv.ToolError
 	ev.ChecksPassed = append(ev.ChecksPassed, "tool_contract_fingerprint")
 
 	prof, _ := g.cfg.Verifier.Profiles().Lookup(req.Tool)
-	result, err := route.Client.Output(req.Tool.Tool, req.Contract, upstreamArgs, res, prof.Output.MaxBytes)
+	result, err := route.Client.Output(req.Tool.Tool, req.Contract, upstreamArgs, callEv.Result, prof.Output.MaxBytes)
 	if err != nil {
 		deny(&ev, audit.UpstreamResultDenied, "the protected tool returned an invalid or unexpected structured output")
 		return g.record(ev, nil)

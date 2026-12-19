@@ -12,11 +12,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/configs/tools"
@@ -52,13 +57,43 @@ type Upstream interface {
 	CallVerified(ctx context.Context, name string, args map[string]any, verify func(*mcp.Tool) error) (res *mcp.CallToolResult, attempted bool, err error)
 }
 
-// HeaderRequestID propagates the gateway's unique request_id to the protected
-// backend so the backend can record independent correlated execution logs.
+// HeaderRequestID propagates the gateway's unique call/request ID to the
+// protected HTTP backend so the backend can record independent correlated
+// execution logs.
 const HeaderRequestID = "X-ScopeLock-Request-ID"
 
-type reqIDKey struct{}
+// MetaKeyCallID is the MCP params._meta key carrying the gateway's unique
+// call ID on tools/call requests across both HTTP and stdio transports.
+const MetaKeyCallID = "scopelock.mcp/call_id"
 
-// WithRequestID attaches the gateway request_id to ctx for upstream correlation.
+// DispatchOutcome classifies the wire-level outcome of one upstream tools/call
+// attempt. It is distinct from authorization decisions and from state changes.
+type DispatchOutcome string
+
+const (
+	// OutcomeNotSent means no bytes of the tools/call request reached the upstream.
+	OutcomeNotSent DispatchOutcome = "not_sent"
+	// OutcomeUnknown means at least some bytes of the tools/call request were
+	// written toward the upstream, but no MCP CallToolResult reply was received
+	// (e.g. timeout, connection dropped, killed upstream, protocol error).
+	OutcomeUnknown DispatchOutcome = "unknown"
+	// OutcomeCompleted means the upstream replied with an MCP CallToolResult
+	// (including tool-level isError results).
+	OutcomeCompleted DispatchOutcome = "completed"
+)
+
+// CallEvidence describes the wire-level outcome of one CallVerifiedEvidence call.
+type CallEvidence struct {
+	Result    *mcp.CallToolResult
+	Outcome   DispatchOutcome
+	Attempted bool
+	ToolError bool
+}
+
+type reqIDKey struct{}
+type wireTrackerKey struct{}
+
+// WithRequestID attaches the gateway call/request ID to ctx for upstream correlation.
 func WithRequestID(ctx context.Context, requestID string) context.Context {
 	return context.WithValue(ctx, reqIDKey{}, requestID)
 }
@@ -66,6 +101,33 @@ func WithRequestID(ctx context.Context, requestID string) context.Context {
 func requestIDFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(reqIDKey{}).(string)
 	return v
+}
+
+type wireTracker struct {
+	writingToolCall atomic.Bool
+	bytesSent       atomic.Bool
+}
+
+func withWireTracker(ctx context.Context, t *wireTracker) context.Context {
+	return context.WithValue(ctx, wireTrackerKey{}, t)
+}
+
+func wireTrackerFromContext(ctx context.Context) *wireTracker {
+	v, _ := ctx.Value(wireTrackerKey{}).(*wireTracker)
+	return v
+}
+
+type trackingReadCloser struct {
+	io.ReadCloser
+	tracker *wireTracker
+}
+
+func (r *trackingReadCloser) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if n > 0 {
+		r.tracker.bytesSent.Store(true)
+	}
+	return n, err
 }
 
 type authTransport struct {
@@ -81,6 +143,9 @@ func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if rid := requestIDFromContext(r.Context()); rid != "" {
 		clone.Header.Set(HeaderRequestID, rid)
+	}
+	if tracker := wireTrackerFromContext(r.Context()); tracker != nil && clone.Body != nil {
+		clone.Body = &trackingReadCloser{ReadCloser: clone.Body, tracker: tracker}
 	}
 	resp, err := t.base.RoundTrip(clone)
 	if err != nil {
@@ -143,10 +208,154 @@ func NewWithTransport(endpoint, secret string, timeout time.Duration, transport 
 }
 
 func (c *Client) connect(ctx context.Context) (*mcp.ClientSession, error) {
-	return c.session(ctx, nil)
+	return c.session(ctx, nil, nil)
 }
 
-func (c *Client) session(ctx context.Context, changed func()) (*mcp.ClientSession, error) {
+type trackingTransport struct {
+	base    mcp.Transport
+	tracker *wireTracker
+	stdio   bool
+}
+
+func (t *trackingTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	conn, err := t.base.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &trackingConn{Connection: conn, tracker: t.tracker, stdio: t.stdio}, nil
+}
+
+type trackingConn struct {
+	mcp.Connection
+	tracker *wireTracker
+	stdio   bool
+	writeMu sync.Mutex
+}
+
+func (c *trackingConn) Write(ctx context.Context, msg jsonrpc.Message) error {
+	req, isCall := msg.(*jsonrpc.Request)
+	isToolCall := isCall && req.Method == "tools/call"
+	if c.stdio {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		if isToolCall {
+			c.tracker.writingToolCall.Store(true)
+			defer c.tracker.writingToolCall.Store(false)
+		}
+		return c.Connection.Write(ctx, msg)
+	}
+	if isToolCall {
+		ctx = withWireTracker(ctx, c.tracker)
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			WroteHeaders: func() {
+				c.tracker.bytesSent.Store(true)
+			},
+			WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err == nil {
+					c.tracker.bytesSent.Store(true)
+				}
+			},
+		})
+	}
+	return c.Connection.Write(ctx, msg)
+}
+
+type trackedCommandTransport struct {
+	cmd               *exec.Cmd
+	terminateDuration time.Duration
+	tracker           *wireTracker
+}
+
+func (t *trackedCommandTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	stdout, err := t.cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdin, err := t.cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := t.cmd.Start(); err != nil {
+		return nil, err
+	}
+	td := t.terminateDuration
+	if td <= 0 {
+		td = time.Second
+	}
+	ioTransport := &mcp.IOTransport{
+		Reader: io.NopCloser(stdout),
+		Writer: &trackedCmdWriter{
+			cmd:               t.cmd,
+			stdin:             stdin,
+			terminateDuration: td,
+			tracker:           t.tracker,
+		},
+	}
+	return ioTransport.Connect(ctx)
+}
+
+type trackedCmdWriter struct {
+	cmd               *exec.Cmd
+	stdin             io.WriteCloser
+	terminateDuration time.Duration
+	tracker           *wireTracker
+	closeOnce         sync.Once
+	closeErr          error
+}
+
+func (w *trackedCmdWriter) Write(p []byte) (int, error) {
+	n, err := w.stdin.Write(p)
+	if n > 0 && w.tracker.writingToolCall.Load() {
+		w.tracker.bytesSent.Store(true)
+	}
+	return n, err
+}
+
+func (w *trackedCmdWriter) Close() error {
+	w.closeOnce.Do(func() {
+		stdinErr := w.stdin.Close()
+		resChan := make(chan error, 1)
+		go func() {
+			resChan <- w.cmd.Wait()
+		}()
+		wait := func() (error, bool) {
+			select {
+			case err := <-resChan:
+				return err, true
+			case <-time.After(w.terminateDuration):
+				return nil, false
+			}
+		}
+		if err, ok := wait(); ok {
+			if stdinErr != nil {
+				w.closeErr = fmt.Errorf("closing stdin: %v", stdinErr)
+			} else {
+				w.closeErr = err
+			}
+			return
+		}
+		if w.cmd.Process != nil {
+			if err := w.cmd.Process.Signal(syscall.SIGTERM); err == nil {
+				if err, ok := wait(); ok {
+					w.closeErr = err
+					return
+				}
+			}
+			if err := w.cmd.Process.Kill(); err != nil {
+				w.closeErr = err
+				return
+			}
+			if err, ok := wait(); ok {
+				w.closeErr = err
+				return
+			}
+		}
+		w.closeErr = fmt.Errorf("unresponsive subprocess")
+	})
+	return w.closeErr
+}
+
+func (c *Client) session(ctx context.Context, changed func(), tracker *wireTracker) (*mcp.ClientSession, error) {
 	if ctx.Err() != nil || c.Secret == "" && !c.Anonymous {
 		return nil, ErrUnavailable
 	}
@@ -162,12 +371,23 @@ func (c *Client) session(ctx context.Context, changed func()) (*mcp.ClientSessio
 		if c.Secret != "" {
 			cmd.Env = append(cmd.Env, "MCP_TOKEN="+c.Secret)
 		}
-		transport = &mcp.CommandTransport{Command: cmd, TerminateDuration: time.Second}
+		if tracker != nil {
+			transport = &trackingTransport{
+				base:    &trackedCommandTransport{cmd: cmd, terminateDuration: time.Second, tracker: tracker},
+				tracker: tracker,
+				stdio:   true,
+			}
+		} else {
+			transport = &mcp.CommandTransport{Command: cmd, TerminateDuration: time.Second}
+		}
 	} else {
 		if !strings.HasPrefix(c.Endpoint, "http://") && !strings.HasPrefix(c.Endpoint, "https://") {
 			return nil, ErrUnavailable
 		}
 		transport = &mcp.StreamableClientTransport{Endpoint: c.Endpoint, HTTPClient: c.HTTP, MaxRetries: -1, DisableStandaloneSSE: changed == nil}
+		if tracker != nil {
+			transport = &trackingTransport{base: transport, tracker: tracker}
+		}
 	}
 	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
@@ -186,7 +406,7 @@ func (c *Client) Watch(ctx context.Context, update func([]*mcp.Tool)) {
 			case changes <- struct{}{}:
 			default:
 			}
-		})
+		}, nil)
 		if err == nil {
 			closed := make(chan struct{})
 			go func() { _ = cs.Wait(); close(closed) }()
@@ -256,42 +476,63 @@ func (c *Client) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
 // one MCP session, which narrows (but cannot close) the window between
 // checking the contract and using the tool.
 func (c *Client) CallVerified(ctx context.Context, name string, args map[string]any, verify func(*mcp.Tool) error) (*mcp.CallToolResult, bool, error) {
+	ev, err := c.CallVerifiedEvidence(ctx, name, args, verify)
+	return ev.Result, ev.Attempted, err
+}
+
+// CallVerifiedEvidence verifies the upstream's live tool contract and executes
+// the tool on the same MCP session, classifying the wire-level dispatch
+// outcome into OutcomeNotSent, OutcomeUnknown, or OutcomeCompleted.
+func (c *Client) CallVerifiedEvidence(ctx context.Context, name string, args map[string]any, verify func(*mcp.Tool) error) (CallEvidence, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
-	cs, err := c.connect(ctx)
+	tracker := &wireTracker{}
+	cs, err := c.session(ctx, nil, tracker)
 	if err != nil {
-		return nil, false, err
+		return CallEvidence{Outcome: OutcomeNotSent}, err
 	}
 	defer cs.Close()
 
 	tools, err := listAll(ctx, cs)
 	if err != nil {
-		return nil, false, err
+		return CallEvidence{Outcome: OutcomeNotSent}, err
 	}
 	var current *mcp.Tool
 	for _, t := range tools {
 		if t == nil {
-			return nil, false, fmt.Errorf("%w: upstream returned nil tool definition", ErrUnavailable)
+			return CallEvidence{Outcome: OutcomeNotSent}, fmt.Errorf("%w: upstream returned nil tool definition", ErrUnavailable)
 		}
 		if t.Name == name {
 			if current != nil {
 				_ = verify(nil)
-				return nil, false, fmt.Errorf("%w: tool %q advertised twice", ErrContract, name)
+				return CallEvidence{Outcome: OutcomeNotSent}, fmt.Errorf("%w: tool %q advertised twice", ErrContract, name)
 			}
 			current = t
 		}
 	}
 	if err := verify(current); err != nil {
-		return nil, false, fmt.Errorf("%w: %v", ErrContract, err)
+		return CallEvidence{Outcome: OutcomeNotSent}, fmt.Errorf("%w: %v", ErrContract, err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, false, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return CallEvidence{Outcome: OutcomeNotSent}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	params := &mcp.CallToolParams{Name: name, Arguments: args}
+	if rid := requestIDFromContext(ctx); rid != "" {
+		params.Meta = mcp.Meta{MetaKeyCallID: rid}
+	}
+	res, err := cs.CallTool(ctx, params)
 	if err != nil {
-		return nil, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		if tracker.bytesSent.Load() {
+			return CallEvidence{Outcome: OutcomeUnknown, Attempted: true}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+		return CallEvidence{Outcome: OutcomeNotSent, Attempted: false}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	return res, true, nil
+	return CallEvidence{
+		Result:    res,
+		Outcome:   OutcomeCompleted,
+		Attempted: true,
+		ToolError: res != nil && res.IsError,
+	}, nil
 }
 
 // Typed upstream output structures. The gateway never relays arbitrary

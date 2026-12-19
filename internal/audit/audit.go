@@ -47,6 +47,32 @@ const (
 	Deny  = "deny"
 )
 
+// Execution outcomes for forwarded (protected) tool calls. Each forwarded call
+// gets exactly one value from this fixed set, recorded by the gateway itself
+// (never by the agent).
+const (
+	// ExecutionDenied means the call was never sent upstream (authorization,
+	// timeout, rate limit, quarantine, contract drift, etc.).
+	ExecutionDenied = "denied"
+	// ExecutionNotSent means the call was allowed by authorization but failed
+	// before any bytes of the tools/call request reached the upstream.
+	ExecutionNotSent = "not_sent"
+	// ExecutionUnknown means at least some bytes of the tools/call request were
+	// sent toward the upstream, but delivery or completion is unknown (timeout,
+	// lost connection, killed upstream, protocol error).
+	ExecutionUnknown = "unknown"
+	// ExecutionCompleted means the upstream replied with an MCP CallToolResult
+	// (including tool-level isError results, recorded with ToolError: true).
+	ExecutionCompleted = "completed"
+)
+
+// Tool effects copied from the reviewed tool profile (never inferred from
+// replies). "completed" is strictly separate from whether state changed.
+const (
+	EffectRead  = "read"
+	EffectWrite = "write"
+)
+
 // Contract describes the tool-contract check for one event.
 type Contract struct {
 	// Status is "match", "mismatch", "not_pinned", "not_advertised",
@@ -61,11 +87,17 @@ type Event struct {
 	Principal string    `json:"principal,omitempty"`
 	Time      time.Time `json:"time"`
 	RequestID string    `json:"request_id"`
-	Endpoint  string    `json:"endpoint"`
-	Tool      string    `json:"tool"`
-	Category  string    `json:"category"`
-	Outcome   string    `json:"outcome"`
-	Reason    string    `json:"reason,omitempty"`
+	// CallID is the unique per-call identifier correlated with the upstream
+	// request (via HTTP header and/or MCP _meta) where the transport allows.
+	CallID   string `json:"call_id,omitempty"`
+	Endpoint string `json:"endpoint"`
+	Tool     string `json:"tool"`
+	// Effect is copied from the reviewed tool profile ("read" or "write"),
+	// never inferred from replies.
+	Effect   string `json:"effect,omitempty"`
+	Category string `json:"category"`
+	Outcome  string `json:"outcome"`
+	Reason   string `json:"reason,omitempty"`
 	// Params are the sanitized request parameters (never the capability).
 	Params map[string]any `json:"params,omitempty"`
 	// CapabilityID / RootCapabilityID are public identifiers derived from
@@ -79,6 +111,12 @@ type Event struct {
 	ChecksPassed     []string `json:"checks_passed,omitempty"`
 	Contract         Contract `json:"tool_contract"`
 	BackendAttempted bool     `json:"backend_attempted"`
+	// ExecutionOutcome is one of ExecutionDenied, ExecutionNotSent,
+	// ExecutionUnknown, or ExecutionCompleted for forwarded tool calls.
+	ExecutionOutcome string `json:"execution_outcome,omitempty"`
+	// ToolError is true when ExecutionOutcome is ExecutionCompleted and the
+	// upstream returned a tool-level isError result.
+	ToolError bool `json:"tool_error,omitempty"`
 }
 
 // SanitizeToolName prevents arbitrary caller strings (such as accidentally

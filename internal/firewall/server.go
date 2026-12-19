@@ -146,6 +146,7 @@ func (g *Gateway) buildServer(endpoint string, tools map[*mcp.Tool]rawHandler) *
 			if method == "tools/call" {
 				if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && !known[p.Name] {
 					ev := g.newEvent(endpoint, "(unknown)")
+					ev.ExecutionOutcome = audit.ExecutionDenied
 					deny(&ev, audit.UnknownTool, "tool is not exposed by this endpoint")
 					_ = g.cfg.Audit.Record(ev)
 				}
