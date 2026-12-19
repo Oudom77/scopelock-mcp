@@ -22,10 +22,11 @@ const FixedSeed = "scopelock-eval-v1-seed-20300101"
 
 // GrantSpec describes one independent capability grant clause from the corpus.
 type GrantSpec struct {
-	Tool       string   `json:"tool"`
-	Target     []string `json:"target,omitempty"`
-	Ports      []int    `json:"ports,omitempty"`
-	ArtifactID []string `json:"artifact_id,omitempty"`
+	Tool          string              `json:"tool"`
+	Target        []string            `json:"target,omitempty"`
+	Ports         []int               `json:"ports,omitempty"`
+	ArtifactID    []string            `json:"artifact_id,omitempty"`
+	AbsPathPrefix map[string][]string `json:"abs_path_prefix,omitempty"`
 }
 
 // DelegationSpec describes a pre-configured delegation step in a case setup.

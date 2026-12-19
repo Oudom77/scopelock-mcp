@@ -19,6 +19,8 @@ import (
 
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/primitive"
+	"scopelock-mcp/internal/profile"
 	"scopelock-mcp/internal/toolcontract"
 )
 
@@ -176,6 +178,12 @@ func CompileCedarPolicies(sub string, claims CedarJWTClaims, profiles *policy.Pr
 					parts[idx] = strconv.Quote(id)
 				}
 				conds = append(conds, fmt.Sprintf("[%s].contains(context.%s)", strings.Join(parts, ", "), field))
+			case "abs_path_prefix":
+				expr, err := CedarAbsPathPrefixExpr(field, gs.AbsPathPrefix[field])
+				if err != nil {
+					return "", nil, err
+				}
+				conds = append(conds, expr)
 			default:
 				return "", nil, fmt.Errorf("cedar: unsupported primitive %q", primName)
 			}
@@ -189,6 +197,38 @@ func CompileCedarPolicies(sub string, claims CedarJWTClaims, profiles *policy.Pr
 		return src, nil, fmt.Errorf("cedar compile: %w", err)
 	}
 	return src, ps, nil
+}
+
+// CedarAbsPathPrefixExpr returns the deterministic Cedar boolean expression
+// equivalent to primitive.AbsPathPrefix containment for field and prefixes:
+// for each canonical prefix G, matches context.<field> == G or
+// context.<field> like "<G>/*" (with literal metacharacters escaped via
+// cedar.NewPattern).
+func CedarAbsPathPrefixExpr(field string, prefixes []string) (string, error) {
+	if !profile.ValidFieldName(field) {
+		return "", fmt.Errorf("cedar: invalid field name %q", field)
+	}
+	if len(prefixes) == 0 {
+		return "", fmt.Errorf("cedar: empty abs_path_prefix constraint for %q", field)
+	}
+	var prim primitive.AbsPathPrefix
+	canon := make([]string, 0, len(prefixes))
+	for _, raw := range prefixes {
+		c, err := prim.Canonical(raw)
+		if err != nil {
+			return "", fmt.Errorf("cedar: %w", err)
+		}
+		canon = append(canon, c)
+	}
+	slices.Sort(canon)
+	canon = slices.Compact(canon)
+	parts := make([]string, len(canon))
+	for i, g := range canon {
+		exact := string(cedar.String(g).MarshalCedar())
+		subtree := string(cedar.NewPattern(g+"/", cedar.Wildcard{}).MarshalCedar())
+		parts[i] = fmt.Sprintf("(context.%s == %s || context.%s like %s)", field, exact, field, subtree)
+	}
+	return "(" + strings.Join(parts, " || ") + ")", nil
 }
 
 func normalizeCedarCIDR(raw string) (netip.Prefix, error) {
@@ -488,6 +528,8 @@ func (p *CedarPDP) Authorize(rawToken, callerSub, callerCtx, callerRole, tool st
 				ctxMap[cedar.String(field)] = cedar.NewSet(vals...)
 			case "id_set":
 				ctxMap[cedar.String(field)] = cedar.String(arg.Canonical)
+			case "abs_path_prefix":
+				ctxMap[cedar.String(field)] = cedar.String(arg.Canonical)
 			}
 		}
 		forwardArgs = extracted.Forward
@@ -534,6 +576,13 @@ func (p *CedarPDP) Authorize(rawToken, callerSub, callerCtx, callerRole, tool st
 				ctxMap[cedar.String(field)] = cedar.NewSet(vals...)
 				forwardArgs[field] = fwdPorts
 			case "id_set":
+				s, ok := val.(string)
+				if !ok {
+					return nil, fmt.Errorf("argument %q must be string", field)
+				}
+				ctxMap[cedar.String(field)] = cedar.String(s)
+				forwardArgs[field] = s
+			case "abs_path_prefix":
 				s, ok := val.(string)
 				if !ok {
 					return nil, fmt.Errorf("argument %q must be string", field)

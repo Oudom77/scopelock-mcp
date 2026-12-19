@@ -78,10 +78,13 @@ Integer bounds above `2^53-1` (`9007199254740991`) or below `-(2^53-1)` (`-90071
 | --- | --- |
 | IP address, target or host | Use `cidr` for IP literals. Approve addresses or scoped networks. |
 | Integer ports | Use `int_set` for arrays. Keep `"type":"int"` on a scalar port. Values are 1–65535. |
-| Path | Use `path_prefix` only for compatible relative paths. |
+| Path (relative) | Use `path_prefix` only for compatible relative paths. |
+| Path (absolute POSIX) | Use `abs_path_prefix` for canonical absolute POSIX paths (single leading `/`, no trailing `/`, no `//`, no `.` or `..` segments, printable ASCII only, no `\`, `%`, or `~`, no leading/trailing spaces in segments, ≤1024 bytes, ≤32 segments; `/` itself is forbidden). Containment is case-sensitive and segment-aligned (`/lab/ev` does not cover `/lab/evidence`). |
 | Fixed string modes | Use `enum` with a reviewed `"enum":["fast","slow"]` allowlist. A grant can select a subset. |
 | DNS host | Use `hostname`. Names normalize to lowercase IDNA ASCII, up to 32 labels. IPs and wildcard call arguments are rejected. A grant for `*.example.org` covers descendants and excludes the apex. |
 | Literal flags or a free-form string | Use `exact` for byte equality of the decoded UTF-8 string. Case, whitespace and Unicode composition matter. Review the entire full-mode card. |
+
+**Name-level path claim (`abs_path_prefix`).** `abs_path_prefix` restricts path *names* lexically, not underlying file objects. Symlinks and hard links already inside a granted folder can reach files outside it. Operators must use a trusted-initialised folder with no cross-boundary links, and should also confine the upstream server independently (for the filesystem server, configure its own allowed-directories list).
 
 **Known limitation and disadvantage.** ScopeLock cannot interpret shell syntax, flag combinations or the downstream effects of a command. The scaffolder suggests `exact` for free-form strings, including flags and commands. A free-form command or shell argument requires an explicit `exact` binding. A separate mode with a fixed set of choices still uses `enum`. Name and description heuristics cannot identify every such argument. Review the actual semantics yourself. Even one approved literal can have dangerous effects. Leave the tool quarantined if you cannot safely approve an entire value. The fixture's `run_command` only echoes JSON and never runs the supplied text.
 

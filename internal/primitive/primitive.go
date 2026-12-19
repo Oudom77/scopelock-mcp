@@ -2,6 +2,12 @@
 // primitives. Each primitive defines canonical parsing, containment (Covers),
 // conservative subset checking (SubsetOf), bounded Biscuit ambient fact
 // emission (Facts / MaxFacts), and parameterized Datalog check generation.
+//
+// Name-level claim for abs_path_prefix: abs_path_prefix restricts path names
+// lexically, not file objects. Symlinks and hard links inside a granted folder
+// can reach files outside it; operators must use a trusted-initialised folder
+// without cross-boundary links, and the upstream should also be independently
+// confined (for the filesystem server, its own allowed-directories list).
 package primitive
 
 import (
@@ -98,8 +104,9 @@ var registry = map[string]Primitive{
 	"int_set":     IntSet{},
 	"id_set":      IDSet{},
 	"repo":        Repo{},
-	"path_prefix": PathPrefix{},
-	"git_ref":     GitRef{},
+	"path_prefix":     PathPrefix{},
+	"abs_path_prefix": AbsPathPrefix{},
+	"git_ref":         GitRef{},
 }
 
 // Lookup returns the registered Primitive by name.
