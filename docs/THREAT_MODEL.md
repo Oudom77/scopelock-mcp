@@ -72,6 +72,12 @@ Scope: a controlled university research prototype running on a single machine (l
 
 ---
 
+## Authorization Deadline & Concurrency Bound
+
+In `biscuit-go` v2.2.2, `datalog.WithMaxDuration` applies only inside `World.Run` and does not bound subsequent check or policy queries. To enforce one fail-closed deadline across the entire authorization—token unmarshaling, signature verification, block syntax/context checks, `World.Run` (still capped at 100 ms), every check in every block, every policy, expiry diagnosis, and the per-call dispatch re-check—`auth.Verifier` runs each evaluation inside a goroutine governed by a single request timer (500 ms by default) and a fixed concurrency semaphore (`maxAuthConcurrency = 16` per verifier). When the deadline expires (or no semaphore slot becomes available before the deadline), authorization fails closed with the stable reason `"authorization timeout"`—even if a later check branch would have matched—is audited as a denial, and never reaches the backend; panics remain caught and fail closed. **Residual goroutine cost:** because Go cannot preempt an in-progress `biscuit-go` query, a timed-out evaluation goroutine remains alive and holds its semaphore slot until it returns. At most 16 timed-out goroutines can therefore remain in flight per verifier at any time; once all 16 slots are occupied, further requests fail closed within the deadline without spawning unbounded goroutines, though a sustained flood of wedged evaluations can cause temporary denial-of-service until those goroutines finish.
+
+---
+
 ## Explicit Limitations & Non-Guarantees
 
 1. **Handles in model context (legacy mode) vs. implicit grant (opt-in):** OpenCode v2.2.5's static `opencode.json` MCP config cannot inject per-subagent session headers, so the brokered session mode (`X-ScopeLock-Session-Token`) is not usable from OpenCode today.

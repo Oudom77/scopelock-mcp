@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse-biscuit/biscuit-go/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"scopelock-mcp/configs/tools"
@@ -559,4 +560,219 @@ func TestDispatchRechecksAuthorization(t *testing.T) {
 			}
 		})
 	}
+}
+
+func wireMockUpstream(t *testing.T, l *lab, onRequest func()) *mocktool.Server {
+	t.Helper()
+	mock := mocktool.New()
+	handler := mock.MCPHandler("secret")
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if onRequest != nil {
+			onRequest()
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	transport := srv.Client().Transport.(*http.Transport)
+	*l.gw.cfg.Upstream = *backend.NewWithTransport("http://lab/mcp", "secret", 5*time.Second, transport)
+	return mock
+}
+
+func TestAuthorizationTimeoutDeniesWithoutCallingBackend(t *testing.T) {
+	multiBranch := func(t *testing.T, l *lab) string {
+		t.Helper()
+		sc := labpolicy.ScopeV2(l.v.Audience(), l.now.Add(30*time.Minute), []string{"10.0.0.0/24"}, []int{22}, nil)
+		sc.Grants = append(sc.Grants, labpolicy.Grants([]string{"192.168.56.0/24"}, []int{80}, nil)...)
+		tok, err := auth.Issue(l.priv, l.v.Audience(), sc, labpolicy.Profiles())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return auth.Encode(tok)
+	}
+
+	t.Run("normal call allowed", func(t *testing.T) {
+		l := newLab(t)
+		mock := wireMockUpstream(t, l, nil)
+		tok := multiBranch(t, l)
+		ev, body := l.scan(t.Context(), tok, "192.168.56.110", 80)
+		if ev.Outcome != audit.Allow || ev.Category != audit.AuthAllowed || mock.TotalExecutions() != 1 {
+			t.Fatalf("normal multi-branch call should execute backend: %s (execs=%d)", body, mock.TotalExecutions())
+		}
+	})
+
+	waitSignal := func(t *testing.T, ch <-chan struct{}, label string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for %s", label)
+		}
+	}
+
+	t.Run("timeout before later matching branch", func(t *testing.T) {
+		l := newLab(t)
+		mock := wireMockUpstream(t, l, nil)
+		tok := multiBranch(t, l)
+
+		entered := make(chan struct{}, 1)
+		finished := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var started atomic.Bool
+		l.gw.cfg.Verifier = l.v.CloneWithDeadlineForTest(80*time.Millisecond, 2, func(a biscuit.Authorizer) error {
+			started.Store(true)
+			entered <- struct{}{}
+			defer func() { finished <- struct{}{} }()
+			<-release
+			return a.Authorize()
+		})
+		t.Cleanup(func() {
+			close(release)
+			if started.Load() {
+				<-finished
+			}
+		})
+
+		ev, body := l.scan(t.Context(), tok, "192.168.56.110", 80)
+		waitSignal(t, entered, "evaluator entry")
+		if ev.Outcome != audit.Deny || ev.Reason != "authorization timeout" || ev.BackendAttempted || mock.TotalExecutions() != 0 {
+			t.Fatalf("want timeout denial with 0 backend calls, got %s (execs=%d)", body, mock.TotalExecutions())
+		}
+		if slices.Contains(ev.ChecksPassed, "biscuit_signature_chain") {
+			t.Fatalf("timeout should not claim signature check passed: %v", ev.ChecksPassed)
+		}
+	})
+
+	t.Run("timeout with missing final atom", func(t *testing.T) {
+		l := newLab(t)
+		mock := wireMockUpstream(t, l, nil)
+		sc := labpolicy.ScopeV2(l.v.Audience(), l.now.Add(30*time.Minute), []string{"192.168.56.0/24"}, []int{80}, nil)
+		sc.ContextID = "ctx-required"
+		tok, err := auth.Issue(l.priv, l.v.Audience(), sc, labpolicy.Profiles())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		entered := make(chan struct{}, 1)
+		finished := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var started atomic.Bool
+		l.gw.cfg.Verifier = l.v.CloneWithDeadlineForTest(80*time.Millisecond, 2, func(a biscuit.Authorizer) error {
+			started.Store(true)
+			entered <- struct{}{}
+			defer func() { finished <- struct{}{} }()
+			<-release
+			return a.Authorize()
+		})
+		t.Cleanup(func() {
+			close(release)
+			if started.Load() {
+				<-finished
+			}
+		})
+
+		ev, body := l.scan(t.Context(), auth.Encode(tok), "192.168.56.110", 80)
+		waitSignal(t, entered, "evaluator entry")
+		if ev.Outcome != audit.Deny || ev.Reason != "authorization timeout" || ev.BackendAttempted || mock.TotalExecutions() != 0 {
+			t.Fatalf("want timeout denial on missing final atom, got %s (execs=%d)", body, mock.TotalExecutions())
+		}
+	})
+
+	t.Run("dispatch recheck timeout", func(t *testing.T) {
+		l := newLab(t)
+		var contacted, blockRecheck, started atomic.Bool
+		var once sync.Once
+		mock := wireMockUpstream(t, l, func() {
+			once.Do(func() {
+				contacted.Store(true)
+				blockRecheck.Store(true)
+			})
+		})
+
+		entered := make(chan struct{}, 1)
+		finished := make(chan struct{}, 1)
+		release := make(chan struct{})
+		// Give initial 2-block authorization ample budget under -race so only
+		// the blocked dispatch recheck hits the deadline.
+		l.gw.cfg.Verifier = l.v.CloneWithDeadlineForTest(150*time.Millisecond, 2, func(a biscuit.Authorizer) error {
+			if blockRecheck.Load() {
+				started.Store(true)
+				entered <- struct{}{}
+				defer func() { finished <- struct{}{} }()
+				<-release
+			}
+			return a.Authorize()
+		})
+		t.Cleanup(func() {
+			close(release)
+			if started.Load() {
+				<-finished
+			}
+		})
+
+		handle, _ := l.child(t, []int64{80}, nil)
+		ev, body := l.scan(t.Context(), handle, "192.168.56.110", 80)
+		waitSignal(t, entered, "recheck evaluator entry")
+		if !contacted.Load() || ev.Outcome != audit.Deny || ev.Reason != "authorization timeout" || ev.BackendAttempted || mock.TotalExecutions() != 0 {
+			t.Fatalf("want dispatch recheck timeout denial with 0 backend calls, got %s (contacted=%v execs=%d)", body, contacted.Load(), mock.TotalExecutions())
+		}
+	})
+
+	t.Run("semaphore full fails closed", func(t *testing.T) {
+		l := newLab(t)
+		mock := wireMockUpstream(t, l, nil)
+		handle, _ := l.child(t, []int64{80}, nil)
+
+		var block, started atomic.Bool
+		block.Store(true)
+		var calls atomic.Int32
+		entered := make(chan struct{}, 2)
+		finished := make(chan struct{}, 2)
+		release := make(chan struct{})
+		l.gw.cfg.Verifier = l.v.CloneWithDeadlineForTest(120*time.Millisecond, 1, func(a biscuit.Authorizer) error {
+			calls.Add(1)
+			if block.Load() {
+				started.Store(true)
+				entered <- struct{}{}
+				defer func() { finished <- struct{}{} }()
+				<-release
+			}
+			return a.Authorize()
+		})
+		released := false
+		t.Cleanup(func() {
+			if !released {
+				close(release)
+				if started.Load() {
+					<-finished
+				}
+			}
+		})
+
+		ev1, body1 := l.scan(t.Context(), handle, "192.168.56.110", 80)
+		waitSignal(t, entered, "first slot entry")
+		if ev1.Outcome != audit.Deny || ev1.Reason != "authorization timeout" || mock.TotalExecutions() != 0 {
+			t.Fatalf("first call want timeout denial, got %s", body1)
+		}
+
+		start := time.Now()
+		ev2, body2 := l.scan(t.Context(), handle, "192.168.56.110", 80)
+		if elapsed := time.Since(start); elapsed > 600*time.Millisecond {
+			t.Fatalf("semaphore-full request blocked too long: %v", elapsed)
+		}
+		if ev2.Outcome != audit.Deny || ev2.Reason != "authorization timeout" || ev2.BackendAttempted || mock.TotalExecutions() != 0 {
+			t.Fatalf("semaphore-full call want timeout denial with 0 backend calls, got %s", body2)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("evaluator called %d times while single slot was occupied; want 1", calls.Load())
+		}
+
+		block.Store(false)
+		close(release)
+		released = true
+		<-finished
+
+		ev3, body3 := l.scan(t.Context(), handle, "192.168.56.110", 80)
+		if ev3.Outcome != audit.Allow || mock.TotalExecutions() != 1 {
+			t.Fatalf("normal call after drain should succeed: %s (execs=%d)", body3, mock.TotalExecutions())
+		}
+	})
 }
