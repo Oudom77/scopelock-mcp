@@ -219,6 +219,8 @@ func denyAuth(ev *audit.Event, err error, scopeCategory string) {
 		deny(ev, audit.CapabilityExpired, err.Error())
 	case auth.KindScope:
 		deny(ev, scopeCategory, err.Error())
+	case auth.KindTimeout:
+		deny(ev, audit.InvalidCapability, auth.DenialReason(err))
 	default:
 		deny(ev, audit.InvalidCapability, err.Error())
 	}
@@ -484,9 +486,12 @@ func (g *Gateway) enforce(ctx context.Context, endpoint string, ev audit.Event, 
 	inf, recheck, err := g.cfg.Verifier.AuthorizeForDispatch(token, req)
 	setCapability(&ev, inf)
 	if err != nil {
-		if auth.KindOf(err) == auth.KindInvalid {
+		switch auth.KindOf(err) {
+		case auth.KindInvalid:
 			g.cfg.Limiter.RecordInvalid(rateKey)
-		} else {
+		case auth.KindTimeout:
+			// Timeout may occur before signature verification completes.
+		default:
 			ev.ChecksPassed = append(ev.ChecksPassed, "biscuit_signature_chain")
 		}
 		denyAuth(&ev, err, audit.CapabilityScopeDenied)

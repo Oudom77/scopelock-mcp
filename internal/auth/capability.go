@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
@@ -33,6 +34,17 @@ const (
 	maxDatalogDuration   = 100 * time.Millisecond
 	maxDatalogFacts      = 256
 	maxDatalogIterations = 64
+
+	// maxAuthDuration bounds one complete authorization (wire/protobuf parsing,
+	// signature verification, block syntax reconstruction across up to
+	// MaxBlocks blocks, World.Run, every check, and every policy) as well as
+	// the per-call dispatch re-check.
+	maxAuthDuration = 500 * time.Millisecond
+
+	// maxAuthConcurrency bounds the number of concurrent (including timed-out)
+	// authorization goroutines per Verifier so wedged Biscuit evaluations
+	// cannot accumulate without bound.
+	maxAuthConcurrency = 16
 )
 
 // Kind classifies why a capability was not accepted.
@@ -45,6 +57,20 @@ const (
 	KindExpired
 	// KindScope: valid, unexpired, but the request is outside its scope.
 	KindScope
+	// KindTimeout: authorization did not complete within the request deadline
+	// or could not acquire a bounded evaluation slot before the deadline.
+	KindTimeout
+)
+
+// ErrAuthTimeout is the fail-closed denial returned when authorization exceeds
+// its request deadline or cannot acquire an evaluation slot in time.
+var ErrAuthTimeout = &Error{Kind: KindTimeout, Detail: "authorization timeout"}
+
+// Package-level hooks for tests to inject slowness or panics without putting
+// sleeps in production code.
+var (
+	authorizeEvaluator = func(a biscuit.Authorizer) error { return a.Authorize() }
+	unmarshalToken     = unmarshal
 )
 
 // Error is returned for every rejected capability.
@@ -158,31 +184,35 @@ func safeUnmarshal(raw []byte) (b *biscuit.Biscuit, err error) {
 	return biscuit.Unmarshal(raw)
 }
 
-func safeAuthorizer(b *biscuit.Biscuit, pub ed25519.PublicKey) (a biscuit.Authorizer, err error) {
+func safeAuthorizer(b *biscuit.Biscuit, pub ed25519.PublicKey, deadline time.Time) (a biscuit.Authorizer, err error) {
 	defer func() {
 		if recover() != nil {
 			a = nil
 			err = errors.New("capability signature verification panic")
 		}
 	}()
-	return b.Authorizer(pub, worldLimits())
+	return b.Authorizer(pub, worldLimits(deadline))
 }
 
-func worldLimits() biscuit.AuthorizerOption {
+func worldLimits(deadline time.Time) biscuit.AuthorizerOption {
+	rem := min(time.Until(deadline), maxDatalogDuration)
+	if rem < time.Nanosecond {
+		rem = time.Nanosecond
+	}
 	return biscuit.WithWorldOptions(
-		datalog.WithMaxDuration(maxDatalogDuration),
+		datalog.WithMaxDuration(rem),
 		datalog.WithMaxFacts(maxDatalogFacts),
 		datalog.WithMaxIterations(maxDatalogIterations),
 	)
 }
 
-func safeAuthorize(a biscuit.Authorizer) (err error) {
+func safeAuthorize(a biscuit.Authorizer, evalFn func(biscuit.Authorizer) error) (err error) {
 	defer func() {
 		if recover() != nil {
-			err = errors.New("capability Datalog evaluation panic")
+			err = &Error{Kind: KindInvalid, Detail: "capability Datalog evaluation panic"}
 		}
 	}()
-	return a.Authorize()
+	return evalFn(a)
 }
 
 // blockCount is the total number of blocks. Biscuit's BlockCount reports
@@ -220,6 +250,9 @@ type Verifier struct {
 	pub      ed25519.PublicKey
 	audience string
 	policy   biscuit.Policy
+	deadline time.Duration
+	sem      chan struct{}
+	eval     func(biscuit.Authorizer) error
 }
 
 // NewVerifier builds a Verifier for one issuer key and one audience.
@@ -237,7 +270,100 @@ func NewVerifier(pub ed25519.PublicKey, audience string, profiles *policy.Profil
 	if err != nil {
 		return nil, err
 	}
-	return &Verifier{profiles: profiles, pub: append(ed25519.PublicKey(nil), pub...), audience: audience, policy: pol}, nil
+	return &Verifier{
+		profiles: profiles,
+		pub:      append(ed25519.PublicKey(nil), pub...),
+		audience: audience,
+		policy:   pol,
+		deadline: maxAuthDuration,
+		sem:      make(chan struct{}, maxAuthConcurrency),
+	}, nil
+}
+
+// CloneWithDeadlineForTest returns a copy of v with a custom authorization
+// deadline, bounded concurrency semaphore, and optional evaluator hook. It is
+// intended for tests in this module to inject slowness and test semaphore
+// saturation without modifying global state.
+func (v *Verifier) CloneWithDeadlineForTest(deadline time.Duration, maxConcurrent int, eval func(biscuit.Authorizer) error) *Verifier {
+	cp := *v
+	cp.pub = append(ed25519.PublicKey(nil), v.pub...)
+	if deadline > 0 {
+		cp.deadline = deadline
+	}
+	if maxConcurrent > 0 {
+		cp.sem = make(chan struct{}, maxConcurrent)
+	} else {
+		cp.sem = make(chan struct{}, maxAuthConcurrency)
+	}
+	cp.eval = eval
+	return &cp
+}
+
+func (v *Verifier) authTimeout() time.Duration {
+	if v.deadline > 0 {
+		return v.deadline
+	}
+	return maxAuthDuration
+}
+
+func (v *Verifier) evaluator() func(biscuit.Authorizer) error {
+	if v.eval != nil {
+		return v.eval
+	}
+	return authorizeEvaluator
+}
+
+type timedResult[T any] struct {
+	val T
+	err error
+}
+
+// runWithDeadline executes fn in a goroutine bounded by v's semaphore and a
+// single wall-clock deadline. If the semaphore is full or the deadline expires
+// before fn completes, it returns ErrAuthTimeout without waiting indefinitely.
+// Any panic inside fn is caught and converted to a fail-closed denial.
+func runWithDeadline[T any](v *Verifier, fn func(deadline time.Time) (T, error)) (T, error) {
+	var zero T
+	timeout := v.authTimeout()
+	if timeout <= 0 || v.sem == nil {
+		return zero, ErrAuthTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case v.sem <- struct{}{}:
+	case <-timer.C:
+		return zero, ErrAuthTimeout
+	}
+	if !time.Now().Before(deadline) {
+		<-v.sem
+		return zero, ErrAuthTimeout
+	}
+
+	done := make(chan timedResult[T], 1)
+	go func() {
+		var res timedResult[T]
+		defer func() {
+			if recover() != nil {
+				res = timedResult[T]{err: &Error{Kind: KindInvalid, Detail: "capability authorization panic"}}
+			}
+			<-v.sem
+			done <- res
+		}()
+		res.val, res.err = fn(deadline)
+	}()
+
+	select {
+	case res := <-done:
+		if !time.Now().Before(deadline) {
+			return zero, ErrAuthTimeout
+		}
+		return res.val, res.err
+	case <-timer.C:
+		return zero, ErrAuthTimeout
+	}
 }
 
 // Audience returns the audience this verifier asserts.
@@ -252,7 +378,7 @@ func (v *Verifier) Inspect(token []byte) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	if _, err := safeAuthorizer(b, v.pub); err != nil {
+	if _, err := safeAuthorizer(b, v.pub, time.Now().Add(v.authTimeout())); err != nil {
 		return Info{}, &Error{Kind: KindInvalid, Detail: "capability signature verification failed"}
 	}
 	scopes, err := verifiedScopes(token, v.profiles, true)
@@ -296,65 +422,92 @@ func (v *Verifier) Authorize(token []byte, req policy.Request) (Info, error) {
 	return inf, err
 }
 
+type authOutcome struct {
+	b   *biscuit.Biscuit
+	inf Info
+}
+
 // AuthorizeForDispatch returns a call-local recheck only after both signature
-// and syntax verification and a successful authorization. The caller must
+// and syntax verification and a successful authorization. One request deadline
+// covers the entire authorization (parsing, signature verification, World.Run,
+// every check in every block, and every policy), failing closed on expiry. The
+// returned recheck enforces the same deadline rule at dispatch. The caller must
 // still check revocation and the live tool definition before dispatch.
 func (v *Verifier) AuthorizeForDispatch(token []byte, req policy.Request) (Info, func(time.Time, string) error, error) {
 	if req.Now.IsZero() || req.Now.Unix() <= 0 {
 		return Info{}, nil, &Error{Kind: KindInvalid, Detail: "request timestamp is required"}
 	}
-	b, err := unmarshal(token)
-	if err != nil {
-		return Info{}, nil, err
-	}
-	a, err := safeAuthorizer(b, v.pub)
-	if err != nil {
-		return Info{}, nil, &Error{KindInvalid, "capability signature verification failed"}
-	}
-	scopes, err := verifiedScopes(token, v.profiles, false)
-	if err != nil {
-		return Info{}, nil, err
-	}
-	inf := info(b)
-	if err := v.evaluateRequest(b, a, req); err != nil {
-		if KindOf(err) == KindScope && policyChanged(scopes, req) {
-			err = ErrPolicyChanged
+	raw := bytes.Clone(token)
+	evalFn := v.evaluator()
+	parseFn := unmarshalToken
+
+	out, err := runWithDeadline(v, func(deadline time.Time) (authOutcome, error) {
+		b, err := parseFn(raw)
+		if err != nil {
+			return authOutcome{}, err
 		}
-		return inf, nil, err
+		a, err := safeAuthorizer(b, v.pub, deadline)
+		if err != nil {
+			return authOutcome{}, &Error{KindInvalid, "capability signature verification failed"}
+		}
+		scopes, err := verifiedScopes(raw, v.profiles, false)
+		if err != nil {
+			return authOutcome{}, err
+		}
+		inf := info(b)
+		if err := v.evaluateRequest(b, a, req, deadline, evalFn); err != nil {
+			if KindOf(err) == KindScope && policyChanged(scopes, req) {
+				err = ErrPolicyChanged
+			}
+			return authOutcome{inf: inf}, err
+		}
+		return authOutcome{b: b, inf: inf}, nil
+	})
+	if err != nil {
+		return out.inf, nil, err
 	}
 
 	// biscuit.NewVerifier skips signature verification. Use it only on the
 	// exact parsed token verified above. Reset would retain old ambient facts.
-	recheck := func(now time.Time, contract string) (err error) {
-		defer func() {
-			if recover() != nil {
-				err = &Error{KindInvalid, "capability dispatch verification failed"}
-			}
-		}()
+	b := out.b
+	recheck := func(now time.Time, contract string) error {
 		if now.IsZero() || now.Unix() <= 0 {
 			return &Error{KindInvalid, "request timestamp is required"}
 		}
-		fresh, err := biscuit.NewVerifier(b, worldLimits())
-		if err != nil {
-			return &Error{KindInvalid, "capability dispatch verification failed"}
-		}
-		current := req
-		current.Now, current.Contract = now, contract
-		return v.evaluateRequest(b, fresh, current)
+		recheckEval := v.evaluator()
+		_, err := runWithDeadline(v, func(deadline time.Time) (struct{}, error) {
+			fresh, err := biscuit.NewVerifier(b, worldLimits(deadline))
+			if err != nil {
+				return struct{}{}, &Error{KindInvalid, "capability dispatch verification failed"}
+			}
+			current := req
+			current.Now, current.Contract = now, contract
+			return struct{}{}, v.evaluateRequest(b, fresh, current, deadline, recheckEval)
+		})
+		return err
 	}
-	return inf, recheck, nil
+	return out.inf, recheck, nil
 }
 
-func (v *Verifier) evaluateRequest(b *biscuit.Biscuit, a biscuit.Authorizer, req policy.Request) error {
-	err := v.evaluate(a, b.BlockCount(), req)
+func (v *Verifier) evaluateRequest(b *biscuit.Biscuit, a biscuit.Authorizer, req policy.Request, deadline time.Time, evalFn func(biscuit.Authorizer) error) error {
+	err := v.evaluate(a, b.BlockCount(), req, deadline, evalFn)
 	if KindOf(err) == KindScope {
+		if !time.Now().Before(deadline) {
+			return ErrAuthTimeout
+		}
 		// Diagnose expiry using the real verifier: every time check ScopeLock
 		// writes is an upper bound, so a token that passes at the epoch but
 		// not now failed only because it expired.
 		past := req
 		past.Now = time.Unix(1, 0)
-		if retry, e := safeAuthorizer(b, v.pub); e == nil && v.evaluate(retry, b.BlockCount(), past) == nil {
-			return &Error{Kind: KindExpired, Detail: "capability has expired"}
+		if retry, e := safeAuthorizer(b, v.pub, deadline); e == nil {
+			retryErr := v.evaluate(retry, b.BlockCount(), past, deadline, evalFn)
+			if retryErr == nil {
+				return &Error{Kind: KindExpired, Detail: "capability has expired"}
+			}
+			if KindOf(retryErr) == KindTimeout {
+				return ErrAuthTimeout
+			}
 		}
 	}
 	return err
@@ -388,7 +541,10 @@ func policyChanged(scopes []policy.ScopeV2, req policy.Request) bool {
 	return false
 }
 
-func (v *Verifier) evaluate(a biscuit.Authorizer, depth int, req policy.Request) error {
+func (v *Verifier) evaluate(a biscuit.Authorizer, depth int, req policy.Request, deadline time.Time, evalFn func(biscuit.Authorizer) error) error {
+	if !time.Now().Before(deadline) {
+		return ErrAuthTimeout
+	}
 	p, ok := v.profiles.Lookup(req.Tool)
 	if !ok || req.Contract != p.Contract {
 		return &Error{KindScope, "unknown operation or contract"}
@@ -401,11 +557,20 @@ func (v *Verifier) evaluate(a biscuit.Authorizer, depth int, req policy.Request)
 		a.AddFact(fact)
 	}
 	a.AddPolicy(v.policy)
-	if err := safeAuthorize(a); err != nil {
+	if err := safeAuthorize(a, evalFn); err != nil {
+		if errors.Is(err, datalog.ErrWorldRunLimitTimeout) || KindOf(err) == KindTimeout {
+			return ErrAuthTimeout
+		}
+		if KindOf(err) == KindInvalid {
+			return err
+		}
 		if errors.Is(err, datalog.ErrWorldRunLimitMaxFacts) {
 			return fmt.Errorf("%w: %w", &Error{KindScope, "fact limit"}, err)
 		}
 		return &Error{KindScope, describeFailure(err)}
+	}
+	if !time.Now().Before(deadline) {
+		return ErrAuthTimeout
 	}
 	return nil
 }
@@ -435,6 +600,8 @@ func DenialReason(err error) string {
 		return "expired"
 	case KindScope:
 		return "scope"
+	case KindTimeout:
+		return ErrAuthTimeout.Detail
 	}
 	return err.Error()
 }
