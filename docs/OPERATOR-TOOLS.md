@@ -19,6 +19,42 @@ scopelock-admin upstream add lab --url http://127.0.0.1:9000/mcp --credential ba
 
 The lab option uses only the embedded definitions and reviewed profiles. Additional live tools require the normal review process. Existing deployments using an unsigned pin file must set up a signed registry and reissue capabilities.
 
+## Guided onboarding (`scopelock-admin add`)
+
+`scopelock-admin add` replaces the five manual registry steps (`upstream add`, `tools discover`, `tools review`, `tools bind`, `tools enable`) with one guided command per upstream while keeping the exact same signed registry, quarantine workflow, and drift protection underneath.
+
+### 5-step walkthrough
+
+1. **Preview with `--dry-run` (optional, changes nothing).** Inspect what an upstream advertises, the deterministic binding proposals, and any unrestricted arguments before touching `state/registry.json`:
+   ```sh
+   scopelock-admin add fs --stdio "/usr/local/bin/mcp-server-filesystem /workspace/demo" \
+     --allow-root /workspace/demo --dry-run
+   ```
+   Or for a Streamable HTTP server:
+   ```sh
+   scopelock-admin add lab --url http://127.0.0.1:9000/mcp --credential backend.secret --dry-run
+   ```
+
+2. **Connect and quarantine.** Run `scopelock-admin add` interactively (TTY required). Every discovered tool enters `quarantined` in the signed registry immediately, and a status table is printed:
+   ```sh
+   scopelock-admin add fs --stdio "/usr/local/bin/mcp-server-filesystem /workspace/demo" \
+     --allow-root /workspace/demo --write-approve-file configs/tools/fs/reviewed.json
+   ```
+   Select the tools to review (`all` or comma-separated names; leave empty to exit with everything quarantined).
+
+3. **Review the definition, proposed bindings, and unrestricted arguments.** For each selected tool, ScopeLock prints the exact fingerprinted definition and JSON Schema (the same data as `tools review`), followed by deterministic binding suggestions labelled `suggestion, not a decision`:
+   * Known arguments map to typed primitives (for example `path`/`repo_path` → `abs_path_prefix`, `revision`/`ref` → `git_ref`, `owner`+`repo` → `repo` composite, bounded `head`/`tail`/`max_count` → integer `passthrough`, file `content` → bounded string `passthrough`).
+   * Any argument without a confident rule defaults to `forbidden` (never silently `passthrough`). Required unknown or unsupported arguments block approval so the tool stays quarantined.
+   * All pass-through and free-text arguments are highlighted in a prominent **`NOT RESTRICTED by ScopeLock`** list.
+
+4. **Supply allowed values and confirm effective authority.** Allowed directory prefixes come from `--allow-root <dir>` or are prompted; ScopeLock never guesses allowed values. Before enabling, ScopeLock prints the effective authority in plain words (tool, `read`/`write` effect, each restricted argument with its allowed values, each unrestricted argument, and forbidden arguments) and requires you to type `yes` or the exact tool name per tool. Any other input declines the tool and leaves it quarantined.
+
+5. **Issue a capability or replay non-interactively.** Approved tools are written to `configs/tools/<upstream>/<tool>.json`, bound and enabled via the standard registry commands, and collected into `configs/tools/<upstream>/policy.json`:
+   ```sh
+   scopelock-admin issue --policy configs/tools/fs/policy.json --out state/task.cap
+   ```
+   Non-interactive stdin is refused unless `--approve-file <reviewed.json>` is provided (written by `--write-approve-file` or by hand). Every entry in `--approve-file` is re-validated against the live tool definitions, schema rules, and contract hashes; if an upstream contract changes, approval is refused and all discovered tools remain quarantined.
+
 ## Connect a server
 
 Choose one transport per upstream. The following examples use a local echo fixture and an illustrative Streamable HTTP endpoint.
