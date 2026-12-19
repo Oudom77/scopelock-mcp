@@ -27,6 +27,7 @@ import (
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
 	"scopelock-mcp/internal/backend"
+	"scopelock-mcp/internal/onboard"
 	"scopelock-mcp/internal/policy"
 	"scopelock-mcp/internal/registry"
 	"scopelock-mcp/internal/revocation"
@@ -46,6 +47,7 @@ func main() {
 		return
 	}
 	cmds := map[string]func([]string) error{
+		"add":       addCmd,
 		"keygen":    keygen,
 		"secrets":   initSecrets,
 		"issue":     issue,
@@ -69,6 +71,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage: scopelock-admin <command> [flags]
 
 commands:
+  add        guided onboarding for an HTTP or stdio MCP server (discover, review, bind, enable)
   upstream   add or remove a named HTTP or stdio server
   tools      discover, review, bind, enable, list, disable or remove tools
   keygen     generate the issuer Ed25519 key pair (private key stays with the administrator)
@@ -414,4 +417,94 @@ func revokeCmd(args []string) error {
 		fmt.Printf("revoked context %s in %s\n", *ctxID, *revFile)
 	}
 	return nil
+}
+
+func isTerminal(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+func addCmd(args []string) error {
+	var positional string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		positional = args[0]
+		args = args[1:]
+	}
+
+	fs := flag.NewFlagSet("add", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, `usage: scopelock-admin add [upstream] [flags]
+
+Guided onboarding for an MCP upstream server: connects the server, discovers
+and quarantines its tools, proposes deterministic argument bindings, shows
+unrestricted arguments and effective authority, and runs bind/enable only after
+explicit per-tool confirmation (or a re-validated --approve-file).
+
+flags:`)
+		fs.PrintDefaults()
+	}
+	nameFlag := fs.String("name", "", "upstream name (optional if passed as positional argument)")
+	urlFlag := fs.String("url", "", "HTTP(S) MCP endpoint URL")
+	stdioFlag := fs.String("stdio", "", "stdio program and space-separated arguments (no shell)")
+	credFlag := fs.String("credential", "", "optional basename of .secret file under secrets/")
+	var allowRoots []string
+	fs.Func("allow-root", "allowed absolute directory prefix for abs_path_prefix arguments (repeatable)", func(v string) error {
+		allowRoots = append(allowRoots, v)
+		return nil
+	})
+	toolsFlag := fs.String("tools", "", "optional comma-separated tool names to review")
+	policyFlag := fs.String("policy", "", "policy file path to write (default: configs/tools/<upstream>/policy.json)")
+	audienceFlag := fs.String("audience", "", "policy audience (default: scopelock-lab-gateway)")
+	ttlFlag := fs.String("ttl", "", "policy TTL duration (default: 30m)")
+	approveFile := fs.String("approve-file", "", "reviewed JSON approval file for non-interactive onboarding (re-validated against live contracts)")
+	writeApproveFile := fs.String("write-approve-file", "", "save reviewed approvals to a JSON file for reproducible replay")
+	dryRun := fs.Bool("dry-run", false, "discover and print proposals and effective authority without modifying any files")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() > 1 {
+		return errors.New("unexpected extra positional arguments")
+	}
+	if fs.NArg() == 1 {
+		if positional != "" {
+			return errors.New("upstream name specified more than once")
+		}
+		positional = fs.Arg(0)
+	}
+	upstream := *nameFlag
+	if positional != "" {
+		if upstream != "" && upstream != positional {
+			return errors.New("conflicting upstream name in positional argument and --name")
+		}
+		upstream = positional
+	}
+
+	return onboard.Run(context.Background(), onboard.Options{
+		Root:             ".",
+		Upstream:         upstream,
+		URL:              *urlFlag,
+		Stdio:            *stdioFlag,
+		Credential:       *credFlag,
+		AllowRoots:       allowRoots,
+		Tools:            splitList(*toolsFlag),
+		PolicyPath:       *policyFlag,
+		Audience:         *audienceFlag,
+		TTL:              *ttlFlag,
+		ApproveFile:      *approveFile,
+		WriteApproveFile: *writeApproveFile,
+		DryRun:           *dryRun,
+		Interactive:      isTerminal(os.Stdin),
+		In:               os.Stdin,
+		Out:              os.Stdout,
+	})
 }

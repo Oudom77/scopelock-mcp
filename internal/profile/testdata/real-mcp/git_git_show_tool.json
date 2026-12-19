@@ -1,0 +1,32 @@
+{
+  "contract": "sha256:c649f272ca88bc4fdf7e8a1c5ef34bccce9c312779a8e7bda2a0a74114839e79",
+  "definition": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Shows the contents of a commit, or of a file or directory given as <revision>:<path>",
+    "inputSchema": {
+      "properties": {
+        "repo_path": {
+          "description": "The path to the Git repository.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "The commit to show: a branch, tag, commit SHA or relative revision (HEAD~1). <revision>:<path> shows a file's contents or a directory's listing at that revision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo_path",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "name": "git_show",
+    "outputSchema": null,
+    "title": null
+  }
+}

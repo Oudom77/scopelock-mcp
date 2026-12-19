@@ -948,6 +948,50 @@ func loadAllConfigToolProfiles(t *testing.T) map[string]*profile.Profile {
 	}
 	out["configs/tools/github/get_file_contents.json"] = ghP
 
+	// Real-MCP filesystem and git profiles verified against full pinned tool
+	// definitions captured from the built upstream servers.
+	realTools := []struct {
+		upstream string
+		tool     string
+	}{
+		{"filesystem", "read_text_file"},
+		{"filesystem", "list_directory"},
+		{"filesystem", "write_file"},
+		{"git", "git_log"},
+		{"git", "git_show"},
+	}
+	for _, rt := range realTools {
+		defPath := filepath.Join("testdata", "real-mcp", fmt.Sprintf("%s_%s_tool.json", rt.upstream, rt.tool))
+		defRaw, err := os.ReadFile(defPath)
+		if err != nil {
+			t.Fatalf("read pinned tool definition %s: %v", defPath, err)
+		}
+		var pinned struct {
+			Contract   string    `json:"contract"`
+			Definition *mcp.Tool `json:"definition"`
+		}
+		if err := json.Unmarshal(defRaw, &pinned); err != nil {
+			t.Fatalf("unmarshal pinned tool definition %s: %v", defPath, err)
+		}
+		if pinned.Definition == nil {
+			t.Fatalf("pinned tool definition %s missing definition", defPath)
+		}
+		fp, err := toolcontract.Fingerprint(pinned.Definition)
+		if err != nil {
+			t.Fatalf("fingerprint %s: %v", defPath, err)
+		}
+		if fp != pinned.Contract {
+			t.Fatalf("pinned tool %s fingerprint mismatch: got %s, want %s", defPath, fp, pinned.Contract)
+		}
+		profPath := filepath.Join("..", "..", "configs", "tools", rt.upstream, rt.tool+".json")
+		p, err := profile.LoadFileForTool(rt.upstream, profPath, pinned.Definition)
+		if err != nil {
+			t.Fatalf("LoadFileForTool(%s/%s): %v", rt.upstream, rt.tool, err)
+		}
+		rel := fmt.Sprintf("configs/tools/%s/%s.json", rt.upstream, rt.tool)
+		out[rel] = p
+	}
+
 	// Sanity check: confirm every profile_version JSON file under configs/tools/ is covered.
 	err = filepath.WalkDir(filepath.Join("..", "..", "configs", "tools"), func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() || filepath.Ext(path) != ".json" {
@@ -1002,8 +1046,15 @@ func TestRoundTripFixedPointProperty(t *testing.T) {
 		cfgNames = append(cfgNames, k)
 	}
 	slices.Sort(cfgNames)
+	cfgDefaultBearers := map[string]map[string]bool{
+		"configs/tools/git/git_log.json": {
+			"max_count":       true,
+			"start_timestamp": true,
+			"end_timestamp":   true,
+		},
+	}
 	for _, k := range cfgNames {
-		entries = append(entries, suiteEntry{name: k, prof: cfgProfiles[k]})
+		entries = append(entries, suiteEntry{name: k, prof: cfgProfiles[k], defaultBearers: cfgDefaultBearers[k]})
 	}
 
 	// 2. All five real-MCP target tool profiles.
@@ -1194,6 +1245,43 @@ func TestRoundTripFixedPointProperty(t *testing.T) {
 					t.Errorf("field %q = null must be rejected (raw=%s)", field, rawNull)
 				}
 			}
+
+			// 5. Invalid abs_path_prefix values MUST be rejected for any
+			// profile binding an abs_path_prefix field.
+			invalidAbsPaths := []string{
+				"",
+				"/",
+				"relative/path.txt",
+				"/lab/evidence/",
+				"/lab//evidence/auth.log",
+				"/lab/evidence/../private/canary.txt",
+				"/lab/./evidence/auth.log",
+				"/lab/~/evidence",
+				"/lab/%2e%2e/private",
+				`/lab\evidence\auth.log`,
+				"/lab/ leading-space",
+				"/lab/trailing-space ",
+				"/lab/evidence\x00auth.log",
+			}
+			for field, spec := range entry.prof.Arguments {
+				if spec.Bind != "constrained" || spec.Primitive != "abs_path_prefix" {
+					continue
+				}
+				for _, bad := range invalidAbsPaths {
+					mut := make(map[string]json.RawMessage, len(baseObj)+1)
+					for k, v := range baseObj {
+						mut[k] = v
+					}
+					mut[field] = mustMarshalJSON(bad)
+					rawBad, err := json.Marshal(mut)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := entry.prof.Extract(rawBad); err == nil {
+						t.Errorf("field %q = %q must be rejected as invalid abs_path_prefix (raw=%s)", field, bad, rawBad)
+					}
+				}
+			}
 		})
 	}
 }
@@ -1276,6 +1364,15 @@ func generateValidFieldValue(rng *rand.Rand, spec profile.ArgSpec) json.RawMessa
 			return mustMarshalJSON(ids[rng.IntN(len(ids))])
 		case "path_prefix":
 			paths := []string{"", "docs", "docs/README.md", "reports/2026/finding-1.md", "src/a/b"}
+			return mustMarshalJSON(paths[rng.IntN(len(paths))])
+		case "abs_path_prefix":
+			paths := []string{
+				"/lab/evidence",
+				"/lab/evidence/auth.log",
+				"/lab/evidence/nmap-scan.txt",
+				"/lab/reports/2026/finding-1.md",
+				"/lab/repos/audit-target",
+			}
 			return mustMarshalJSON(paths[rng.IntN(len(paths))])
 		case "git_ref":
 			refs := []string{

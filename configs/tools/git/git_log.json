@@ -1,0 +1,37 @@
+{
+  "profile_version": 1,
+  "tool": {
+    "upstream": "git",
+    "name": "git_log"
+  },
+  "contract": "sha256:05a542520b0e19d6db27beb9b99079ae6a23a44c88145cc2f6eb1bd7da1778e6",
+  "effect": "read",
+  "arguments": {
+    "repo_path": {
+      "bind": "constrained",
+      "primitive": "abs_path_prefix",
+      "required": true
+    },
+    "max_count": {
+      "bind": "passthrough",
+      "type": "int",
+      "min": 1,
+      "max": 100
+    },
+    "start_timestamp": {
+      "bind": "forbidden"
+    },
+    "end_timestamp": {
+      "bind": "forbidden"
+    }
+  },
+  "output": {
+    "max_bytes": 65536
+  },
+  "card": {
+    "verb": "Read Git commit log",
+    "fields": [
+      "repo_path"
+    ]
+  }
+}
