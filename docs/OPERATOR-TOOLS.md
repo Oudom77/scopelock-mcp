@@ -55,6 +55,14 @@ The lab option uses only the embedded definitions and reviewed profiles. Additio
    ```
    Non-interactive stdin is refused unless `--approve-file <reviewed.json>` is provided (written by `--write-approve-file` or by hand). Every entry in `--approve-file` is re-validated against the live tool definitions, schema rules, and contract hashes; if an upstream contract changes, approval is refused and all discovered tools remain quarantined.
 
+## Tools page
+
+Mission Control includes a read-only **Tools** tab backed by `GET /operator/tools` (behind the same operator and host-UI authentication as `/operator/activity`). It renders directly from the signed registry manifest the approval service already trusts at startup—never reading unsigned files—and checks runtime drift markers in `state/disabled/` when configured.
+
+- **Status table:** shows each upstream tool's operation (`upstream/tool`), public name, status (`quarantined`, `enabled`, `disabled`, `drifted`, or `reviewed`), effect (`read`/`write`), argument counts, contract hash, and profile digest.
+- **Effective-authority panel:** selecting a tool displays its authority in the same plain words as `scopelock-admin add`, including restricted arguments (with allowed values from the active mission or root policy when available), a prominent **Not restricted by ScopeLock** list for pass-through bounds and free-text `exact` literals, forbidden arguments (`never sent`), and any blocking/unsupported schema reasons.
+- **Read-only by design:** no write operations are available from the browser. Approving, binding, or enabling tools always happens from the operator terminal with `scopelock-admin add <upstream> --tools <tool>` (and `scopelock-admin tools disable <upstream/tool>` first for a drifted tool). Upstream-derived text is sanitized against control and bidi characters and rendered as plain text (`textContent`), never raw HTML.
+
 ## Connect a server
 
 Choose one transport per upstream. The following examples use a local echo fixture and an illustrative Streamable HTTP endpoint.

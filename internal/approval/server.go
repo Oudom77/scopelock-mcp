@@ -20,6 +20,7 @@ import (
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/registry"
 	"scopelock-mcp/internal/strictjson"
 )
 
@@ -55,6 +56,13 @@ type ServerConfig struct {
 	// renders a live plain-English correlated activity timeline.
 	AuditLogPath string
 	ExecLogPath  string
+	// Registry is the signed registry manifest already trusted at startup.
+	// When set, GET /operator/tools serves a read-only view of its tools
+	// without reading unsigned files or adding a second trust path.
+	Registry *registry.Manifest
+	// DisabledDir optionally points to the gateway's runtime drift marker
+	// directory (state/disabled) so runtime-drifted tools are shown as drifted.
+	DisabledDir string
 }
 
 // HTTPServer exposes the gateway proposal API and the human operator approval UI.
@@ -67,6 +75,8 @@ type HTTPServer struct {
 	operatorPIN    string
 	auditLogPath   string
 	execLogPath    string
+	registry       *registry.Manifest
+	disabledDir    string
 
 	mu             sync.Mutex
 	sessions       map[string]time.Time
@@ -109,6 +119,8 @@ func NewHTTPServer(cfg ServerConfig) (*HTTPServer, error) {
 		operatorPIN:    strings.TrimSpace(cfg.OperatorPIN),
 		auditLogPath:   strings.TrimSpace(cfg.AuditLogPath),
 		execLogPath:    strings.TrimSpace(cfg.ExecLogPath),
+		registry:       cfg.Registry,
+		disabledDir:    strings.TrimSpace(cfg.DisabledDir),
 		sessions:       map[string]time.Time{},
 		magicToken:     hex.EncodeToString(mb[:]),
 		magicExpiresAt: time.Now().Add(magicTokenTTL),
@@ -155,6 +167,7 @@ func (s *HTTPServer) Handler() http.Handler {
 	// Human operator JSON endpoints (authenticated via session cookie OR Bearer OperatorSecret).
 	mux.Handle("GET /operator/proposals", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorList)))
 	mux.Handle("GET /operator/activity", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorActivity)))
+	mux.Handle("GET /operator/tools", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorTools)))
 	mux.Handle("POST /operator/mission", s.requireOperator(http.HandlerFunc(s.handleOperatorMission)))
 	mux.Handle("POST /operator/decide", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorDecide)))
 	mux.Handle("POST /operator/revoke", s.operatorOrHostUI(http.HandlerFunc(s.handleOperatorRevoke)))
@@ -242,7 +255,7 @@ func (s *HTTPServer) requireOperator(next http.Handler) http.Handler {
 	})
 }
 
-// Only the four explicitly registered routes accept the native UI bearer.
+// Only the explicitly registered routes accept the native UI bearer.
 // It is never accepted for a browser login, magic link or direct mission.
 func (s *HTTPServer) operatorOrHostUI(next http.Handler) http.Handler {
 	operator := s.requireOperator(next)
@@ -1004,10 +1017,30 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
   .btn-revoke:hover { background: #7c2d12; }
   .btn-logout { background: #334155; color: #e2e8f0; }
   .status { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
-  .st-pending { background: #1d4ed8; color: #dbeafe; }
-  .st-approved, .st-consumed { background: #065f46; color: #d1fae5; }
-  .st-denied, .st-revoked { background: #7f1d1d; color: #fecaca; }
-  .st-expired { background: #334155; color: #cbd5e1; }
+  .st-pending, .st-reviewed { background: #1d4ed8; color: #dbeafe; }
+  .st-approved, .st-consumed, .st-enabled { background: #065f46; color: #d1fae5; }
+  .st-denied, .st-revoked, .st-drifted { background: #7f1d1d; color: #fecaca; }
+  .st-expired, .st-disabled { background: #334155; color: #cbd5e1; }
+  .st-quarantined { background: #78350f; color: #fde68a; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 18px; border-bottom: 1px solid #1e293b; padding-bottom: 10px; }
+  .tab-btn { background: #162033; color: #94a3b8; border: 1px solid #334155; padding: 8px 16px; border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .tab-btn.active { background: #1d4ed8; color: #f8fafc; border-color: #3b82f6; }
+  .tool-row { cursor: pointer; }
+  .tool-row:hover { background: #1e293b; }
+  .tool-row.selected { background: #172554; }
+  .notice-cli { background: #111c33; border: 1px solid #1e3a5f; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; color: #cbd5e1; line-height: 1.5; }
+  .warn-box { background: #451a03; border: 1px solid #d97706; color: #fef3c7; border-radius: 10px; padding: 14px 16px; margin: 14px 0; }
+  .warn-box h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #fde68a; }
+  .warn-box.ok-none { background: #0f172a; border-color: #334155; color: #94a3b8; }
+  .warn-box.ok-none h4 { color: #cbd5e1; }
+  .blocked-box { background: #450a0a; border: 1px solid #dc2626; color: #fecaca; border-radius: 10px; padding: 14px 16px; margin: 14px 0; }
+  .blocked-box h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #fca5a5; }
+  .auth-kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; font-size: 13px; margin: 10px 0 14px; }
+  .auth-k { color: #94a3b8; font-weight: 600; }
+  .auth-v { color: #f8fafc; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  .auth-list { margin: 6px 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.6; }
+  .auth-sub { font-size: 13px; font-weight: 700; color: #cbd5e1; margin: 12px 0 4px; }
+  .cmd-box { background: #0b1120; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; font-family: ui-monospace, monospace; font-size: 12px; color: #93c5fd; overflow-wrap: anywhere; margin-top: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #1e293b; vertical-align: top; }
   th { color: #94a3b8; font-size: 12px; text-transform: uppercase; }
@@ -1031,6 +1064,12 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
   <div id="ceilingBox" class="ceiling">Loading administrator policy ceiling...</div>
   <div id="flash" class="msg"></div>
 
+  <nav class="tabs" role="tablist" aria-label="Mission Control views">
+    <button type="button" class="tab-btn active" id="tabBtnMission" data-tab="mission" role="tab" aria-selected="true">Mission Control</button>
+    <button type="button" class="tab-btn" id="tabBtnTools" data-tab="tools" role="tab" aria-selected="false">Tools (<span id="toolsCount">0</span>)</button>
+  </nav>
+
+  <div id="tabMission">
   <div class="section-title">Active Mission Scope (Zero Popups While In Bounds)</div>
   <div class="card" id="missionCard">
     <div id="missionStatus" style="margin-bottom:12px;font-size:14px;color:#cbd5e1">No active mission yet — click a 1-click preset below or submit a prompt in OpenCode.</div>
@@ -1084,6 +1123,37 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
       </tbody>
     </table>
   </div>
+  </div>
+
+  <div id="tabTools" style="display:none">
+    <div class="notice-cli">
+      <strong>Read-only tool catalog</strong> from the signed registry trusted at startup. Approvals, profile bindings, and enabling happen in the operator terminal with <code>scopelock-admin add</code> (never from the browser).
+    </div>
+
+    <div class="section-title">Signed Registry Tools</div>
+    <div class="card">
+      <table>
+        <thead>
+          <tr>
+            <th>Operation</th>
+            <th>Public Name</th>
+            <th>Status</th>
+            <th>Effect</th>
+            <th>Arguments</th>
+            <th>Contract / Profile</th>
+          </tr>
+        </thead>
+        <tbody id="toolsBody">
+          <tr><td colspan="6" class="empty">Loading signed registry tools...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section-title">Effective Authority (Selected Tool)</div>
+    <div class="card" id="toolDetailCard">
+      <div class="empty">Select a tool above to inspect its effective authority, unrestricted arguments, and exact <code>scopelock-admin add</code> command.</div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -1092,6 +1162,10 @@ let lastActivityJSON = '';
 let lastHistoryJSON = '';
 let lastMissionJSON = '';
 let lastPresetsJSON = '';
+let lastToolsJSON = '';
+let toolsState = { registry_loaded: false, tools: [] };
+let selectedToolOp = '';
+let activeTab = 'mission';
 let presetsByKey = Object.create(null);
 let busy = false;
 let maxTTLSec = 1800;
@@ -1243,8 +1317,18 @@ function buildPendingCard(p) {
 }
 
 document.addEventListener('click', (e) => {
+  const row = e.target.closest('tr[data-tool-op]');
+  if (row) {
+    selectedToolOp = row.dataset.toolOp || '';
+    renderToolsTab();
+    return;
+  }
   const btn = e.target.closest('button');
   if (!btn) return;
+  if (btn.dataset.tab) {
+    setActiveTab(btn.dataset.tab);
+    return;
+  }
   if (btn.dataset.preset) {
     const p = presetsByKey[btn.dataset.preset];
     if (p) activatePreset({label:p.label,targets:p.targets,ports:p.ports,artifact_ids:p.artifact_ids,ttl_seconds:p.ttl_seconds},btn);
@@ -1273,6 +1357,212 @@ document.addEventListener('click', (e) => {
   }
 });
 
+function setActiveTab(tab) {
+  activeTab = (tab === 'tools') ? 'tools' : 'mission';
+  document.getElementById('tabMission').style.display = activeTab === 'mission' ? '' : 'none';
+  document.getElementById('tabTools').style.display = activeTab === 'tools' ? '' : 'none';
+  const mBtn = document.getElementById('tabBtnMission');
+  const tBtn = document.getElementById('tabBtnTools');
+  mBtn.classList.toggle('active', activeTab === 'mission');
+  tBtn.classList.toggle('active', activeTab === 'tools');
+  mBtn.setAttribute('aria-selected', String(activeTab === 'mission'));
+  tBtn.setAttribute('aria-selected', String(activeTab === 'tools'));
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function toolStatusClass(st) {
+  switch (st) {
+    case 'enabled': return 'st-enabled';
+    case 'quarantined': return 'st-quarantined';
+    case 'disabled': return 'st-disabled';
+    case 'drifted': return 'st-drifted';
+    case 'reviewed': return 'st-reviewed';
+    default: return 'st-expired';
+  }
+}
+
+function summarizeToolArgs(t) {
+  const args = Array.isArray(t.arguments) ? t.arguments : [];
+  let r = 0, u = 0, f = 0;
+  for (const a of args) {
+    if (a.binding_kind === 'restricted') r++;
+    if (a.not_restricted || a.binding_kind === 'not_restricted') u++;
+    if (a.forbidden || a.binding_kind === 'forbidden') f++;
+  }
+  const parts = [];
+  if (r > 0) parts.push(r + ' restricted');
+  if (u > 0) parts.push(u + ' unrestricted');
+  if (f > 0) parts.push(f + ' forbidden');
+  if (t.blocked || t.unsupported) parts.push('BLOCKED');
+  return parts.length ? parts.join(', ') : 'no arguments';
+}
+
+function shortDigest(d) {
+  if (!d) return '—';
+  return d.length > 19 ? d.slice(0, 19) + '…' : d;
+}
+
+// Render the Tools tab strictly with DOM APIs and textContent (never innerHTML
+// with upstream-derived strings).
+function renderToolsTab() {
+  const tools = Array.isArray(toolsState.tools) ? toolsState.tools : [];
+  document.getElementById('toolsCount').textContent = String(tools.length);
+
+  const tbody = document.getElementById('toolsBody');
+  tbody.replaceChildren();
+
+  if (tools.length === 0) {
+    const tr = document.createElement('tr');
+    const td = el('td', 'empty', toolsState.registry_loaded
+      ? 'No upstream tools in the signed registry yet. Run scopelock-admin add in the operator terminal.'
+      : 'Signed registry not attached to this approval server instance.');
+    td.colSpan = 6;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    renderToolDetail(null);
+    return;
+  }
+
+  let selected = tools.find(t => t.operation === selectedToolOp);
+  if (!selected) {
+    selected = tools[0];
+    selectedToolOp = selected.operation;
+  }
+
+  for (const t of tools) {
+    const tr = el('tr', 'tool-row' + (t.operation === selected.operation ? ' selected' : ''));
+    tr.dataset.toolOp = t.operation;
+
+    const tdOp = document.createElement('td');
+    tdOp.appendChild(el('code', '', t.operation));
+    tr.appendChild(tdOp);
+
+    const tdPub = document.createElement('td');
+    tdPub.appendChild(el('code', '', t.public_name));
+    tr.appendChild(tdPub);
+
+    const tdSt = document.createElement('td');
+    tdSt.appendChild(el('span', 'status ' + toolStatusClass(t.status), t.status));
+    if (t.blocked || t.unsupported) {
+      tdSt.appendChild(document.createTextNode(' '));
+      tdSt.appendChild(el('span', 'status st-denied', 'blocked'));
+    }
+    tr.appendChild(tdSt);
+
+    tr.appendChild(el('td', '', t.effect || '—'));
+    tr.appendChild(el('td', '', summarizeToolArgs(t)));
+
+    const tdDig = document.createElement('td');
+    tdDig.appendChild(el('div', '', 'contract: ' + shortDigest(t.contract_hash)));
+    tdDig.appendChild(el('div', '', 'profile: ' + shortDigest(t.profile_digest)));
+    tr.appendChild(tdDig);
+
+    tbody.appendChild(tr);
+  }
+
+  renderToolDetail(selected);
+}
+
+function renderToolDetail(t) {
+  const card = document.getElementById('toolDetailCard');
+  card.replaceChildren();
+  if (!t) {
+    card.appendChild(el('div', 'empty', 'Select a tool above to inspect its effective authority.'));
+    return;
+  }
+
+  const title = el('h3', '', 'Effective authority for ' + t.operation);
+  title.style.margin = '0 0 10px';
+  title.style.fontSize = '16px';
+  card.appendChild(title);
+
+  const kv = el('div', 'auth-kv');
+  const addKV = (k, v) => {
+    kv.appendChild(el('div', 'auth-k', k));
+    kv.appendChild(el('div', 'auth-v', v));
+  };
+  addKV('Tool', t.operation + ' (public name: ' + t.public_name + ')');
+  addKV('Status', t.status);
+  addKV('Effect', t.effect_summary || t.effect || '—');
+  addKV('Contract', t.contract_hash || '—');
+  addKV('Profile', t.profile_digest || '(not bound — quarantined)');
+  if (t.description) {
+    addKV('Description', t.description);
+  }
+  card.appendChild(kv);
+
+  const notRestricted = Array.isArray(t.not_restricted) ? t.not_restricted : [];
+  const warnBox = el('div', notRestricted.length > 0 ? 'warn-box' : 'warn-box ok-none');
+  warnBox.appendChild(el('h4', '', notRestricted.length > 0
+    ? 'Not restricted by ScopeLock'
+    : 'Not restricted by ScopeLock: none'));
+  if (notRestricted.length > 0) {
+    const ul = el('ul', 'auth-list');
+    for (const item of notRestricted) {
+      ul.appendChild(el('li', '', item));
+    }
+    warnBox.appendChild(ul);
+  }
+  card.appendChild(warnBox);
+
+  const blockedReasons = Array.isArray(t.blocked_reasons) ? t.blocked_reasons : [];
+  if (t.blocked || t.unsupported || blockedReasons.length > 0) {
+    const bBox = el('div', 'blocked-box');
+    bBox.appendChild(el('h4', '', 'Unsupported / Blocked'));
+    const ul = el('ul', 'auth-list');
+    if (blockedReasons.length > 0) {
+      for (const reason of blockedReasons) {
+        ul.appendChild(el('li', '', reason));
+      }
+    } else {
+      ul.appendChild(el('li', '', 'Tool has unsupported schema or arguments and remains quarantined.'));
+    }
+    bBox.appendChild(ul);
+    card.appendChild(bBox);
+  }
+
+  const args = Array.isArray(t.arguments) ? t.arguments : [];
+  const restricted = args.filter(a => a.binding_kind === 'restricted');
+  card.appendChild(el('div', 'auth-sub', 'Restricted arguments:'));
+  const rList = el('ul', 'auth-list');
+  if (restricted.length === 0) {
+    rList.appendChild(el('li', '', '(none)'));
+  } else {
+    const srcLabel = t.allowed_source === 'active_mission'
+      ? ' [active mission]'
+      : (t.allowed_source === 'root_policy' ? ' [root policy]' : '');
+    for (const a of restricted) {
+      const vals = Array.isArray(a.allowed_values) && a.allowed_values.length > 0
+        ? '[' + a.allowed_values.join(', ') + ']' + srcLabel
+        : '(none)';
+      const comp = a.composite && Array.isArray(a.composite_of) && a.composite_of.length > 0
+        ? ', composite of ' + a.composite_of.join(' + ')
+        : '';
+      rList.appendChild(el('li', '', a.name + ' (' + a.primitive + comp + '): allowed values = ' + vals));
+    }
+  }
+  card.appendChild(rList);
+
+  const forbidden = Array.isArray(t.forbidden_args) ? t.forbidden_args : [];
+  card.appendChild(el('div', 'auth-sub', 'Forbidden arguments (never sent):'));
+  const fList = el('ul', 'auth-list');
+  fList.appendChild(el('li', '', forbidden.length > 0 ? forbidden.join(', ') : '(none)'));
+  card.appendChild(fList);
+
+  const cliNote = el('div', 'auth-sub', 'Approvals and enabling happen in the operator terminal with scopelock-admin add (read-only in browser):');
+  card.appendChild(cliNote);
+  if (t.status === 'drifted') {
+    card.appendChild(el('div', 'cmd-box', 'scopelock-admin tools disable ' + t.operation));
+  }
+  card.appendChild(el('div', 'cmd-box', t.admin_command || ('scopelock-admin add ' + t.upstream + ' --tools ' + t.name)));
+}
+
 function formatMMSS(sec) {
   const m = Math.floor((sec || 0) / 60);
   const s = (sec || 0) % 60;
@@ -1281,14 +1571,22 @@ function formatMMSS(sec) {
 
 async function refresh() {
   try {
-    const [res, actRes] = await Promise.all([
+    const [res, actRes, toolsRes] = await Promise.all([
       fetch('/operator/proposals'),
-      fetch('/operator/activity')
+      fetch('/operator/activity'),
+      fetch('/operator/tools')
     ]);
-    if (res.status === 401 || actRes.status === 401) { window.location.href = '/login'; return; }
+    if (res.status === 401 || actRes.status === 401 || toolsRes.status === 401) { window.location.href = '/login'; return; }
     document.getElementById('offlineBanner').style.display = 'none';
     const data = await res.json();
     const actData = await actRes.json();
+    const toolsData = await toolsRes.json();
+    const toolsJSON = JSON.stringify(toolsData || {});
+    if (toolsJSON !== lastToolsJSON) {
+      lastToolsJSON = toolsJSON;
+      toolsState = toolsData || { registry_loaded: false, tools: [] };
+      renderToolsTab();
+    }
 
     const c = data.ceiling;
     if (c) {
