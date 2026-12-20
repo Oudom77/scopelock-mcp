@@ -159,7 +159,7 @@ LAB_DIR="$MISSION_DIR/lab"
 WS_DIR="$MISSION_DIR/ws"
 
 if [[ -e "$LAB_DIR" || -L "$LAB_DIR" || -e "$WS_DIR" || -L "$WS_DIR" ]]; then
-  echo "error: mission lab/workspace already exists under $MISSION_DIR; run scripts/mission/mission-down.sh and remove it before re-running" >&2
+  echo "error: mission lab/workspace already exists under $MISSION_DIR; run scripts/mission/mission-down.sh --remove-lab before re-running" >&2
   exit 1
 fi
 

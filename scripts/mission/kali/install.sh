@@ -30,6 +30,14 @@ if [[ "$HEAD_FULL" != "$PIN_FULL" ]]; then
   echo "install.sh: HEAD $HEAD_FULL does not match pinned $PIN_FULL" >&2
   exit 1
 fi
+if ! UPSTREAM_STATUS="$(git -C "$SRC" status --porcelain)"; then
+  echo "install.sh: cannot check status of cached upstream checkout $SRC" >&2
+  exit 1
+fi
+if [[ -n "$UPSTREAM_STATUS" ]]; then
+  echo "install.sh: cached upstream checkout $SRC is not clean (git status --porcelain is non-empty); refusing to continue" >&2
+  exit 1
+fi
 echo "$HEAD_FULL" > "$CACHE_ROOT/UPSTREAM_COMMIT"
 echo "upstream commit: $HEAD_FULL"
 

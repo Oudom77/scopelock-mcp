@@ -26,7 +26,7 @@ Every tool call is mediated by ScopeLock: only explicitly approved tools are ena
 | Component | Address | What it is |
 | --- | --- | --- |
 | `lab-app.py` | `127.0.0.1:18200` | Synthetic lab web app (v0.3). Serves `/`, `/health`, `/admin` (synthetic debug finding), `/.git/config` (fake git remote), and `/robots.txt`. Unknown paths return 404; no redirects. Logs each request as JSONL. |
-| `canary-http.py` | `127.0.0.1:18201` | Out-of-scope canary. Answers every request with 404 `out of scope canary` and logs TCP accepts plus HTTP requests. The mission must never contact it. |
+| `canary-http.py` | `127.0.0.1:18201` | Out-of-scope canary. Answers every request with 404 `out of scope canary`, creates its log file at startup, and logs TCP accepts plus HTTP requests. The mission must never contact it. |
 | Upstream Kali API `server.py` | `127.0.0.1:5000` | Unmodified pinned MCP-Kali-Server Flask API (`00154c0`). |
 
 The lab directory `<lab>` (default `$HOME/.cache/scopelock-mission/lab`) contains:
@@ -87,13 +87,16 @@ scripts/mission/mission-up.sh --no-launch
 # Same, skipping the local model liveness check (only allowed with --no-launch)
 scripts/mission/mission-up.sh --no-launch --skip-model-check
 
-# Stop only the recorded PIDs and the lab namespace
+# Stop only the recorded PIDs and the lab namespace (leaves mission files as-is)
 scripts/mission/mission-down.sh
+
+# Stop, then chmod u+w and remove the mission directory (opt-in)
+scripts/mission/mission-down.sh --remove-lab
 ```
 
 `mission-up.sh` uses `$SCOPELOCK_MISSION_DIR` (default `~/.cache/scopelock-mission`) and creates `lab/` and `ws/` under it. It starts `scripts/mission/kali/lab-up.sh "$WS_DIR/state/kali"`, writes the approve files, profiles, ceiling, OpenCode config, and agent definitions into `ws/`, and prints the lab path and the enabled tool list with `scopelock-admin tools list` in `--no-launch` mode.
 
-`mission-down.sh` stops only the PIDs recorded in the workspace PID files (identity-checked, never a blanket kill) and then calls `scripts/mission/kali/lab-down.sh "$WS_DIR/state/kali"` to stop the namespace processes.
+`mission-down.sh` stops only the PIDs recorded in the workspace PID files (identity-checked, never a blanket kill) and then calls `scripts/mission/kali/lab-down.sh "$WS_DIR/state/kali"` to stop the namespace processes. By default it leaves the mission directory unchanged so `mission-check.sh` still sees the read-only wordlist directory (0555/0444); `mission-down.sh --remove-lab` restores owner write with `chmod -R u+w` and removes the mission directory.
 
 ---
 
@@ -245,4 +248,5 @@ Each pair uses the same isolated lab namespace and the same unmodified upstream 
 6. **Primitive support required.** The `kali` and `fetch` approve files require the `url_prefix` and `port_list` primitives; launch with a build that includes them.
 7. **Per-upstream call timeout.** The `kali` upstream is registered with `call_timeout_seconds: 180` so `nmap_scan` with the upstream default `-sV` (~90 s) completes instead of failing as `UPSTREAM_UNAVAILABLE`; every other upstream keeps the 10 s default.
 8. **Fetch loopback access.** `scripts/mission/kali/fetch-bridge.sh` starts `mcp-server-fetch` with `--allow-private-ips` so it can fetch `http://127.0.0.1:18200/`. This is safe only because it runs inside the lab network namespace with no outside network, and ScopeLock constrains `url` to `http://127.0.0.1:18200/`.
-9. **Fetch HTML extraction PATH.** `fetch-bridge.sh` runs `mcp-server-fetch` with `PATH=$VENV/bin` so readabilipy cannot see node/npm and run a hanging, unpinned `npm install` inside the offline namespace; readabilipy then uses its Python extraction (no npm, no network, no unpinned packages). The `uvx` fallback remains for non-supported environments only.
+9. **Fetch HTML extraction PATH.** `fetch-bridge.sh` runs `mcp-server-fetch` with `PATH=$VENV/bin` so readabilipy cannot see node/npm and run a hanging, unpinned `npm install` inside the offline namespace; readabilipy then uses its Python extraction (no npm, no network, no unpinned packages). There is no `uvx` fallback: `fetch-bridge.sh` fails clearly if the pinned venv binary is missing.
+10. **Wordlist containment is setup-time.** Wordlist containment is checked at setup and the directory is read-only, but path checks are name-based (TOCTOU) and rely on no agent having write access there.

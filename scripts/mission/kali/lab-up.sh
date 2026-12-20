@@ -44,22 +44,51 @@ unshare -rn --fork --pid --mount-proc sleep infinity >/dev/null 2>&1 &
 HOLDER_PID=$!
 echo "$HOLDER_PID" > "$STATE_DIR/ns.pid"
 
+fail_holder() {
+  local reason="$1"
+  echo "lab-up: $reason" >&2
+  local child=""
+  child="$(pgrep -P "$HOLDER_PID" 2>/dev/null | head -1 || true)"
+  [[ -n "$child" ]] && kill "$child" 2>/dev/null || true
+  kill "$HOLDER_PID" 2>/dev/null || true
+  wait "$HOLDER_PID" 2>/dev/null || true
+  rm -f "$STATE_DIR/ns.pid" "$STATE_DIR/ns.child.pid"
+  exit 1
+}
+
+# Wait until the holder is actually in a different network namespace; the
+# unshare PID briefly still shows the caller's ns/net before unshare(2).
+SELF_NETNS="$(readlink /proc/self/ns/net)"
+HOLDER_NETNS=""
 for _ in $(seq 1 100); do
-  kill -0 "$HOLDER_PID" 2>/dev/null || {
-    echo "lab-up: holder exited early" >&2
-    exit 1
-  }
+  kill -0 "$HOLDER_PID" 2>/dev/null || fail_holder "holder exited early"
   if [[ -r "/proc/$HOLDER_PID/ns/net" ]]; then
-    break
+    HOLDER_NETNS="$(readlink "/proc/$HOLDER_PID/ns/net" 2>/dev/null || true)"
+    if [[ -n "$HOLDER_NETNS" && "$HOLDER_NETNS" != "$SELF_NETNS" ]]; then
+      break
+    fi
   fi
+  HOLDER_NETNS=""
   sleep 0.05
 done
+if [[ -z "$HOLDER_NETNS" ]]; then
+  fail_holder "holder network namespace did not differ from /proc/self/ns/net"
+fi
 CHILD_PID="$(pgrep -P "$HOLDER_PID" 2>/dev/null | head -1 || true)"
 [[ -n "$CHILD_PID" ]] && echo "$CHILD_PID" > "$STATE_DIR/ns.child.pid"
 
 ns_exec() {
   nsenter -t "$HOLDER_PID" -U -n --preserve-credentials "$@"
 }
+
+# The fresh network namespace must contain only the loopback interface before
+# anything is started inside it.
+LINKS="$(ns_exec ip -o link show 2>/dev/null)" \
+  || fail_holder "cannot list interfaces inside the lab network namespace"
+IFACES="$(printf '%s\n' "$LINKS" | awk -F': ' '{print $2}' | sort | paste -sd, -)"
+if [[ "$IFACES" != "lo" ]]; then
+  fail_holder "lab network namespace must contain only lo; found: ${IFACES:-<none>}"
+fi
 
 # Loopback is down in a fresh network namespace.
 ns_exec ip link set lo up

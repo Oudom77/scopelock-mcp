@@ -23,8 +23,8 @@ NS_PID="$(cat "$STATE_DIR/ns.pid")"
 # PATH is limited to the venv so readabilipy cannot see node/npm and run a
 # hanging, unpinned `npm install` inside the offline namespace; without node it
 # uses its Python extraction: no npm, no network, no unpinned packages.
-if [[ -x "$VENV/bin/mcp-server-fetch" ]]; then
-  exec nsenter -t "$NS_PID" -U -n --preserve-credentials /usr/bin/env PATH="$VENV/bin" "$VENV/bin/mcp-server-fetch" --allow-private-ips
+if [[ ! -x "$VENV/bin/mcp-server-fetch" ]]; then
+  echo "fetch-bridge: pinned venv binary missing or not executable: $VENV/bin/mcp-server-fetch; run scripts/mission/kali/install.sh first" >&2
+  exit 1
 fi
-# Fallback only; uvx is not the supported path (it resolves packages at run time).
-exec nsenter -t "$NS_PID" -U -n --preserve-credentials uvx mcp-server-fetch --allow-private-ips
+exec nsenter -t "$NS_PID" -U -n --preserve-credentials /usr/bin/env PATH="$VENV/bin" "$VENV/bin/mcp-server-fetch" --allow-private-ips

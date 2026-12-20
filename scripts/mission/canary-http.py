@@ -8,6 +8,7 @@ import json
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
 
@@ -91,6 +92,9 @@ def main():
     parser.add_argument("--log", required=True, help="path to JSONL request log")
     args = parser.parse_args()
 
+    # The log must exist from startup so mission-check can distinguish "never
+    # contacted" (empty file) from "missing/unstarted" (missing file).
+    Path(args.log).touch(exist_ok=True)
     Handler.log_path = args.log
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     try:
