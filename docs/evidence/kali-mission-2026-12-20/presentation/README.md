@@ -5,7 +5,8 @@ from unedited tool output; nothing is typed by hand.
 
 | File | What it shows | Source |
 | --- | --- | --- |
-| `1-approval-card.png` | A pending permission request in Mission Control, with Approve and Deny | crop of `../screenshots/02` |
+| `1-approval-card-opencode.png` | The approval card inside OpenCode, where the agent asks for permission | crop of `../screenshots/01` |
+| `1b-approval-card-mission-control.png` | The same kind of request in the Mission Control web page (backup) | crop of `../screenshots/02` |
 | `2-kali-results.png` | Agent's findings after approved nmap and gobuster calls | crop of `../screenshots/04` |
 | `3-probes-blocked.png` | 11 unauthorized probes plus 2 aggregate checks, all blocked with 0 upstream calls | `evidence-figs.py probes raw/probe-deny-screenshot-run.ansi` |
 | `4-independent-evidence.png` | Canary log, Kali API log and the independent tap | crop of `../screenshots/08` |
