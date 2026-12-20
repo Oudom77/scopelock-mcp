@@ -1333,6 +1333,7 @@ function buildPendingCard(p) {
       '<span><strong>' + esc(p.proposal_id) + '</strong></span>' +
       '<span>context: ' + esc(p.context_id) + '</span>' +
       (p.session_id ? '<span>session: ' + esc(p.session_id) + '</span>' : '') +
+      (p.session_title ? '<span>Requested by ' + esc(p.session_title) + '</span>' : '') +
       '<span class="countdown">expires in ' + esc(p.remaining_seconds) + 's</span>' +
     '</div>' +
     '<p class="summary">' + esc(p.task_summary) + '</p>' +

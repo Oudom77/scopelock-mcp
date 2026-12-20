@@ -232,6 +232,7 @@ func cloneViews(views []GrantView) []GrantView {
 func (p Proposal) snapshot() Proposal {
 	// No slice, map or pointer in the pending record may escape the lock.
 	p.OriginalScope = nil
+	p.AgentGrantCeilings = nil
 	p.ExplicitRequirements = slices.Clone(p.ExplicitRequirements)
 	p.InferredPermissions = slices.Clone(p.InferredPermissions)
 	p.AmbiguousOrMissing = slices.Clone(p.AmbiguousOrMissing)

@@ -276,7 +276,7 @@ const DENIAL_REASON_MESSAGES: Record<string, string> = {
   superseded: "The mission was replaced while this request was under review.",
   cancelled: "The user cancelled the pending approval request.",
   outside_ceiling: "The request exceeds the administrator safety ceiling and cannot be approved.",
-  outside_agent_ceiling: "The helper can only call tools covered by both its configured limits and the parent mission.",
+  outside_agent_ceiling: "This call exceeds the configured limits for the helper or one of its parent agents.",
   unknown_agent: "ScopeLock could not match this helper to a configured agent ceiling.",
   outside_scope: "The approved mission scope does not cover this call.",
   scope_narrowed: "The human operator approved a narrower scope that does not cover this call.",

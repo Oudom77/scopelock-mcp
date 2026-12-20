@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 
 	"scopelock-mcp/internal/policy"
@@ -63,6 +65,32 @@ func LoadAgentCeilings(path, rootPath string, pm *policy.ProfileMap) (*AgentCeil
 
 // Check reports whether the agent has an entry and whether it covers the grant.
 func (c *AgentCeilings) Check(agent string, grant policy.Grant) (known, covered bool) {
-	grants, known := c.grants[agent]
+	grants, known := c.Limits(agent)
 	return known, grant.CoveredBy(grants)
+}
+
+// Limits returns the agent's normalized grant list. Callers must treat it as read-only.
+func (c *AgentCeilings) Limits(agent string) ([]policy.Grant, bool) {
+	grants, known := c.grants[agent]
+	return grants, known
+}
+
+// ValidateGrantCeilings requires every added or changed grant to fit each
+// ceiling. Exact grants carried forward from the approved base belong to the
+// shared mission and do not give the requesting child any additional authority.
+func ValidateGrantCeilings(grants, base []policy.Grant, ceilings [][]policy.Grant) error {
+	if len(ceilings) == 0 {
+		return nil
+	}
+	for _, grant := range grants {
+		if slices.ContainsFunc(base, func(existing policy.Grant) bool { return reflect.DeepEqual(existing, grant) }) {
+			continue
+		}
+		for _, ceiling := range ceilings {
+			if !grant.CoveredBy(ceiling) {
+				return ErrExceedsCeiling
+			}
+		}
+	}
+	return nil
 }
