@@ -197,7 +197,49 @@ echo "[3/8] Creating fresh synthetic mission lab and isolated ScopeLock workspac
 mkdir -m 0700 -- "$LAB_DIR"
 mkdir -m 0755 -- "$LAB_DIR/reports"
 mkdir -m 0755 -- "$LAB_DIR/repos"
+mkdir -m 0755 -- "$LAB_DIR/wordlists"
 mkdir -m 0700 -- "$LAB_DIR/private"
+
+# Synthetic wordlist for gobuster_scan. Ubuntu has no
+# /usr/share/wordlists/dirb/common.txt, so the upstream default fails; the
+# approve file constrains wordlist to this lab directory.
+(
+  set -C
+  cat >"$LAB_DIR/wordlists/common.txt" <<'EOF'
+admin
+login
+.git/config
+.env
+robots.txt
+health
+api
+static
+backup
+config
+debug
+server-status
+test
+uploads
+index.html
+dashboard
+register
+assets
+images
+files
+logs
+secret
+private
+wp-admin
+.htaccess
+api/v1
+admin/login
+old
+tmp
+dev
+EOF
+)
+chmod 0755 "$LAB_DIR/wordlists"
+chmod 0644 "$LAB_DIR/wordlists/common.txt"
 
 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
   "$SCRIPT_DIR/make-webapp-repo.sh" "$LAB_DIR/repos/webapp"

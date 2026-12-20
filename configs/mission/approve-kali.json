@@ -22,12 +22,17 @@
           "required": true
         },
         "wordlist": {
-          "bind": "forbidden"
+          "bind": "constrained",
+          "primitive": "abs_path_prefix",
+          "required": true
         }
       },
       "allowed_values": {
         "url": [
           "http://127.0.0.1:18200/"
+        ],
+        "wordlist": [
+          "/SCOPELOCK_MISSION_LAB/wordlists"
         ]
       }
     },
