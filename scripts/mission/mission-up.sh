@@ -24,6 +24,8 @@ Options:
                         ceilings, and print the tools list without launching
                         OpenCode.
   --skip-model-check    With --no-launch, skip the local model liveness check.
+  --comparison-drift-flag <path>
+                        Wrap filesystem catalog responses for the scripted comparison.
   -h, --help            Show this help message.
 
 Environment:
@@ -38,6 +40,7 @@ EOF
 NO_LAUNCH=0
 SKIP_MODEL_CHECK=0
 RAW_MISSION_DIR=""
+COMPARISON_DRIFT_FLAG=""
 MODEL_URL="${SCOPELOCK_MODEL_URL:-http://127.0.0.1:8080/v1}"
 OPENCODE_EXTRA_ARGS=()
 
@@ -50,6 +53,14 @@ while [[ $# -gt 0 ]]; do
     --no-launch)
       NO_LAUNCH=1
       shift
+      ;;
+    --comparison-drift-flag)
+      if [[ $# -lt 2 || ! "$2" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+        echo "error: --comparison-drift-flag requires a simple absolute path" >&2
+        exit 2
+      fi
+      COMPARISON_DRIFT_FLAG="$2"
+      shift 2
       ;;
     --skip-model-check)
       SKIP_MODEL_CHECK=1
@@ -91,6 +102,11 @@ done
 
 if [[ "$SKIP_MODEL_CHECK" -eq 1 && "$NO_LAUNCH" -eq 0 ]]; then
   echo "error: --skip-model-check is only allowed together with --no-launch" >&2
+  exit 2
+fi
+
+if [[ -n "$COMPARISON_DRIFT_FLAG" && ( "$NO_LAUNCH" -eq 0 || -e "$COMPARISON_DRIFT_FLAG" || -L "$COMPARISON_DRIFT_FLAG" ) ]]; then
+  echo "error: comparison drift requires --no-launch and a fresh flag path" >&2
   exit 2
 fi
 
@@ -370,7 +386,11 @@ PY
 
 PYTHON_BIN="$(command -v python3)"
 TAP_SCRIPT="$REPO_ROOT/scripts/demo/upstream-tap.py"
-FS_STDIO="$PYTHON_BIN $TAP_SCRIPT --log $TAP_LOG --upstream fs -- $NODE_BIN $FS_ENTRY $LAB_DIR"
+FS_COMMAND="$NODE_BIN $FS_ENTRY $LAB_DIR"
+if [[ -n "$COMPARISON_DRIFT_FLAG" ]]; then
+  FS_COMMAND="$PYTHON_BIN $REPO_ROOT/eval/conventional/drift.py $COMPARISON_DRIFT_FLAG -- $FS_COMMAND"
+fi
+FS_STDIO="$PYTHON_BIN $TAP_SCRIPT --log $TAP_LOG --upstream fs -- $FS_COMMAND"
 GIT_STDIO="$PYTHON_BIN $TAP_SCRIPT --log $TAP_LOG --upstream git -- $GIT_BIN"
 KALI_STDIO="$PYTHON_BIN $TAP_SCRIPT --log $TAP_LOG --upstream kali -- $SCRIPT_DIR/kali/bridge.sh $LAB_STATE"
 FETCH_STDIO="$PYTHON_BIN $TAP_SCRIPT --log $TAP_LOG --upstream fetch -- $SCRIPT_DIR/kali/fetch-bridge.sh $LAB_STATE"
