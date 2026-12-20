@@ -17,7 +17,10 @@ STATE_DIR="$1"
 }
 NS_PID="$(cat "$STATE_DIR/ns.pid")"
 
+# --allow-private-ips is safe only because this bridge runs inside the lab
+# network namespace with no outside network, and ScopeLock constrains url to
+# http://127.0.0.1:18200/.
 if [[ -x "$VENV/bin/mcp-server-fetch" ]]; then
-  exec nsenter -t "$NS_PID" -U -n --preserve-credentials "$VENV/bin/mcp-server-fetch"
+  exec nsenter -t "$NS_PID" -U -n --preserve-credentials "$VENV/bin/mcp-server-fetch" --allow-private-ips
 fi
-exec nsenter -t "$NS_PID" -U -n --preserve-credentials uvx mcp-server-fetch
+exec nsenter -t "$NS_PID" -U -n --preserve-credentials uvx mcp-server-fetch --allow-private-ips

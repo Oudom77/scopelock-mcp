@@ -321,7 +321,7 @@ FETCH_STDIO="$PYTHON_BIN $TAP_SCRIPT --log $TAP_LOG --upstream fetch -- $SCRIPT_
   cd "$WS_DIR"
   "$ADMIN_BIN" add fs --stdio "$FS_STDIO" --approve-file "$WS_DIR/configs/mission/approve-fs.json"
   "$ADMIN_BIN" add git --stdio "$GIT_STDIO" --approve-file "$WS_DIR/configs/mission/approve-git.json"
-  "$ADMIN_BIN" add kali --stdio "$KALI_STDIO" --approve-file "$WS_DIR/configs/mission/approve-kali.json"
+  "$ADMIN_BIN" add kali --stdio "$KALI_STDIO" --approve-file "$WS_DIR/configs/mission/approve-kali.json" --call-timeout 180
   "$ADMIN_BIN" add fetch --stdio "$FETCH_STDIO" --approve-file "$WS_DIR/configs/mission/approve-fetch.json"
 )
 
