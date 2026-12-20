@@ -1,0 +1,744 @@
+=== ScopeLock Kali Mission Setup ===
+  Mission root : /tmp/scopelock-compare-iq5qj3lq
+  Lab dir      : /tmp/scopelock-compare-iq5qj3lq/lab
+  Workspace    : /tmp/scopelock-compare-iq5qj3lq/ws
+  Servers      : /home/catcado/.cache/scopelock-lab/servers
+  Model URL    : http://127.0.0.1:8080/v1
+
+[1/8] Building ScopeLock binaries (make build)...
+make: Entering directory '/home/catcado/scopelock-mcp-worktrees/cedar-compare'
+go build -o bin/ ./cmd/...
+make: Leaving directory '/home/catcado/scopelock-mcp-worktrees/cedar-compare'
+[2/8] Checking real filesystem and git MCP servers...
+  Using prebuilt real MCP servers in /home/catcado/.cache/scopelock-lab/servers.
+[3/8] Creating fresh synthetic mission lab and isolated ScopeLock workspace...
+created synthetic webapp repo at /tmp/scopelock-compare-iq5qj3lq/lab/repos/webapp
+[4/8] Generating issuer keys and local secrets in /tmp/scopelock-compare-iq5qj3lq/ws/secrets...
+issuer private key: secrets/issuer.key   (administrator only - never give this to the gateway or an agent)
+issuer public key:  secrets/issuer.pub   (give this to the gateway)
+connection secret ready: secrets/backend.secret
+connection secret ready: secrets/orch.secret
+connection secret ready: secrets/approval.secret
+connection secret ready: secrets/gateway-approval.secret
+connection secret ready: secrets/worker.secret
+[5/8] Starting isolated Kali lab namespace in /tmp/scopelock-compare-iq5qj3lq/ws/state/kali...
+lab-up: namespace pid 2195824; app=2195865 canary=2195866 kali-api=2195868 (state: /tmp/scopelock-compare-iq5qj3lq/ws/state/kali)
+[6/8] Rendering mission approve files and onboarding fs, git, kali, fetch...
+Upstream: fs (stdio) — 18 tool(s) discovered (all new tools quarantined until approved)
+
+Discovered tools:
+  TOOL                       STATUS       EFFECT  SUMMARY
+  append_file                quarantined  write   1 restricted, 1 unrestricted
+  copy_file                  quarantined  write   2 forbidden, BLOCKED (unsupported)
+  create_directory           quarantined  write   1 restricted
+  delete_directory           quarantined  write   1 restricted
+  delete_file                quarantined  write   1 restricted
+  directory_tree             quarantined  read    1 restricted, 2 forbidden
+  edit_file                  quarantined  write   1 restricted, 2 forbidden, BLOCKED (unsupported)
+  get_file_info              quarantined  read    1 restricted
+  list_allowed_directories   quarantined  read    no arguments
+  list_directory             quarantined  read    1 restricted
+  list_directory_with_sizes  quarantined  read    2 restricted
+  move_file                  quarantined  write   2 forbidden, BLOCKED (unsupported)
+  read_file                  quarantined  read    1 restricted, 2 unrestricted
+  read_media_file            quarantined  read    1 restricted
+  read_multiple_files        quarantined  read    1 forbidden, BLOCKED (unsupported)
+  read_text_file             quarantined  read    1 restricted, 2 unrestricted
+  search_files               quarantined  read    1 restricted, 2 forbidden, BLOCKED (unsupported)
+  write_file                 quarantined  write   1 restricted, 1 unrestricted
+
+=== Tool: fs/read_text_file ===
+Contract hash: sha256:87cc9bfacf55fde83d7a76f4aa158f86a99b3b19e6da1ce621eac2b5ec6cc557
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read the complete contents of a file from the file system as text. Always decodes the file as UTF-8, whatever its extension or actual encoding: bytes that are not valid UTF-8 come back as the replacement character U+FFFD, not as an error. To get the exact bytes of a binary file or a file in another encoding, use read_media_file, which returns them as base64. Use this tool when you need to examine the contents of a single file. Use the 'head' parameter to read only the first N lines of a file, or the 'tail' parameter to read only the last N lines of a file. Only works within allowed directories.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "head": {
+          "description": "If provided, returns only the first N lines of the file",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "The file to read as text. Absolute, or relative to an allowed directory; it must resolve inside the allowed directories.",
+          "type": "string"
+        },
+        "tail": {
+          "description": "If provided, returns only the last N lines of the file",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "read_text_file",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "title": "Read Text File"
+  }
+
+*** NOT RESTRICTED by ScopeLock ***
+  - head: passthrough (int 0..10000) — not restricted by ScopeLock
+  - tail: passthrough (int 0..10000) — not restricted by ScopeLock
+
+Effective authority for fs/read_text_file:
+  Tool:       fs/read_text_file (public name: fs__read_text_file)
+  Contract:   sha256:87cc9bfacf55fde83d7a76f4aa158f86a99b3b19e6da1ce621eac2b5ec6cc557
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - path (abs_path_prefix): allowed values = [/tmp/scopelock-compare-iq5qj3lq/lab/reports]
+  Unrestricted arguments (not restricted by ScopeLock):
+    - head (passthrough int 0..10000 — not restricted by ScopeLock)
+    - tail (passthrough int 0..10000 — not restricted by ScopeLock)
+  Forbidden arguments (never sent):
+    - (none)
+
+=== Tool: fs/write_file ===
+Contract hash: sha256:4b5cb67cc6701299009aa576ee4a860127b64c634babaaa1d0c1835d8d12ba77
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a new file or completely overwrite an existing file with new content. Use with caution as it will overwrite existing files without warning. Handles text content with proper encoding. Only works within allowed directories.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "content": {
+          "description": "The complete text the file will contain, replacing any it had",
+          "type": "string"
+        },
+        "path": {
+          "description": "The file to create, or to overwrite if it exists; its parent directory must exist. Absolute, or relative to an allowed directory; it must resolve inside the allowed directories.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "type": "object"
+    },
+    "name": "write_file",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "title": "Write File"
+  }
+
+*** NOT RESTRICTED by ScopeLock ***
+  - content: passthrough (string max_len=65536) — not restricted by ScopeLock
+
+Effective authority for fs/write_file:
+  Tool:       fs/write_file (public name: fs__write_file)
+  Contract:   sha256:4b5cb67cc6701299009aa576ee4a860127b64c634babaaa1d0c1835d8d12ba77
+  Effect:     WRITE (modifies external state)
+  Restricted arguments:
+    - path (abs_path_prefix): allowed values = [/tmp/scopelock-compare-iq5qj3lq/lab/reports]
+  Unrestricted arguments (not restricted by ScopeLock):
+    - content (passthrough string max_len=65536 — not restricted by ScopeLock)
+  Forbidden arguments (never sent):
+    - (none)
+Reviewed bindings for fs/read_text_file:
+  path: constrained (abs_path_prefix)
+  head: not restricted by ScopeLock (bounded: int 0..10000)
+  tail: not restricted by ScopeLock (bounded: int 0..10000)
+Reviewed bindings for fs/write_file:
+  path: constrained (abs_path_prefix)
+  content: not restricted by ScopeLock (bounded: string max_len=65536)
+
+Final status for upstream "fs":
+  TOOL                       STATUS       EFFECT  SUMMARY
+  append_file                quarantined  -       1 restricted, 1 unrestricted
+  copy_file                  quarantined  -       2 forbidden, BLOCKED (unsupported)
+  create_directory           quarantined  -       1 restricted
+  delete_directory           quarantined  -       1 restricted
+  delete_file                quarantined  -       1 restricted
+  directory_tree             quarantined  -       1 restricted, 2 forbidden
+  edit_file                  quarantined  -       1 restricted, 2 forbidden, BLOCKED (unsupported)
+  get_file_info              quarantined  -       1 restricted
+  list_allowed_directories   quarantined  -       no arguments
+  list_directory             quarantined  -       1 restricted
+  list_directory_with_sizes  quarantined  -       2 restricted
+  move_file                  quarantined  -       2 forbidden, BLOCKED (unsupported)
+  read_file                  quarantined  -       1 restricted, 2 unrestricted
+  read_media_file            quarantined  -       1 restricted
+  read_multiple_files        quarantined  -       1 forbidden, BLOCKED (unsupported)
+  read_text_file             enabled      read    profile=sha256:d803b235138a6c2f7cc009929463643f5984cfcc01eb5263956c196354115390
+  search_files               quarantined  -       1 restricted, 2 forbidden, BLOCKED (unsupported)
+  write_file                 enabled      write   profile=sha256:af9424b1be75cc4ac997fb7058a7c450e5d14753fd7476b0448ca59c3e1eea41
+
+Policy written to configs/tools/fs/policy.json
+Next: scopelock-admin issue --policy configs/tools/fs/policy.json --out state/task.cap
+Upstream: git (stdio) — 15 tool(s) discovered (all new tools quarantined until approved)
+
+Discovered tools:
+  TOOL               STATUS       EFFECT  SUMMARY
+  git_add            quarantined  write   1 restricted, 1 forbidden, BLOCKED (unsupported)
+  git_branch         quarantined  read    1 restricted, 3 forbidden, BLOCKED (unsupported)
+  git_checkout       quarantined  write   1 restricted, 1 forbidden, BLOCKED (unsupported)
+  git_commit         quarantined  write   1 restricted, 1 forbidden, BLOCKED (unsupported)
+  git_create_branch  quarantined  write   1 restricted, 2 forbidden, BLOCKED (unsupported)
+  git_diff           quarantined  read    2 restricted, 1 unrestricted
+  git_diff_staged    quarantined  read    1 restricted, 1 unrestricted
+  git_diff_summary   quarantined  read    3 restricted
+  git_diff_unstaged  quarantined  read    1 restricted, 1 unrestricted
+  git_log            quarantined  read    1 restricted, 1 unrestricted, 2 forbidden
+  git_merge          quarantined  write   1 restricted, 2 forbidden, BLOCKED (unsupported)
+  git_remote         quarantined  read    1 restricted
+  git_reset          quarantined  write   1 restricted
+  git_show           quarantined  read    2 restricted
+  git_status         quarantined  read    1 restricted
+
+=== Tool: git/git_log ===
+Contract hash: sha256:05a542520b0e19d6db27beb9b99079ae6a23a44c88145cc2f6eb1bd7da1778e6
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Shows the commit log, newest commit first. For the latest commits, pass only repo_path (and optionally max_count). start_timestamp and end_timestamp are optional filters for a date range: omit them unless a specific period is asked for, because a range that holds no commits returns none.",
+    "inputSchema": {
+      "properties": {
+        "end_timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional: only show commits at or before this time. Omit for no upper bound. Accepts: ISO 8601 format (e.g., '2024-01-15T14:30:25'), relative dates (e.g., '2 weeks ago', 'yesterday'), or absolute dates (e.g., '2024-01-15', 'Jan 15 2024')"
+        },
+        "max_count": {
+          "default": 10,
+          "description": "Maximum number of commits to show. Must be at least 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "repo_path": {
+          "description": "The path to the Git repository.",
+          "type": "string"
+        },
+        "start_timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional: only show commits at or after this time. Omit for no lower bound. Accepts: ISO 8601 format (e.g., '2024-01-15T14:30:25'), relative dates (e.g., '2 weeks ago', 'yesterday'), or absolute dates (e.g., '2024-01-15', 'Jan 15 2024')"
+        }
+      },
+      "required": [
+        "repo_path"
+      ],
+      "type": "object"
+    },
+    "name": "git_log",
+    "outputSchema": null,
+    "title": null
+  }
+
+*** NOT RESTRICTED by ScopeLock ***
+  - max_count: passthrough (int 1..100) — not restricted by ScopeLock
+
+Effective authority for git/git_log:
+  Tool:       git/git_log (public name: git__git_log)
+  Contract:   sha256:05a542520b0e19d6db27beb9b99079ae6a23a44c88145cc2f6eb1bd7da1778e6
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - repo_path (abs_path_prefix): allowed values = [/tmp/scopelock-compare-iq5qj3lq/lab/repos/webapp]
+  Unrestricted arguments (not restricted by ScopeLock):
+    - max_count (passthrough int 1..100 — not restricted by ScopeLock)
+  Forbidden arguments (never sent):
+    - end_timestamp, start_timestamp
+
+=== Tool: git/git_show ===
+Contract hash: sha256:c649f272ca88bc4fdf7e8a1c5ef34bccce9c312779a8e7bda2a0a74114839e79
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Shows the contents of a commit, or of a file or directory given as <revision>:<path>",
+    "inputSchema": {
+      "properties": {
+        "repo_path": {
+          "description": "The path to the Git repository.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "The commit to show: a branch, tag, commit SHA or relative revision (HEAD~1). <revision>:<path> shows a file's contents or a directory's listing at that revision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo_path",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "name": "git_show",
+    "outputSchema": null,
+    "title": null
+  }
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for git/git_show:
+  Tool:       git/git_show (public name: git__git_show)
+  Contract:   sha256:c649f272ca88bc4fdf7e8a1c5ef34bccce9c312779a8e7bda2a0a74114839e79
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - repo_path (abs_path_prefix): allowed values = [/tmp/scopelock-compare-iq5qj3lq/lab/repos/webapp]
+    - revision (git_ref): allowed values = [0e9f63ef7fffcd6fb62fdafa8c3cadcb573e0a08, 78636915e955a6d418335c2925441ab466de65a0, a77d797afe65406f729100816d7fb335739d085b, c74bf2b10266fbbb810a91575c6955cfaa784b0d, refs/heads/main, refs/tags/c1-skeleton, refs/tags/c2-config, refs/tags/c3-remove-key, refs/tags/c4-health]
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - (none)
+Reviewed bindings for git/git_log:
+  repo_path: constrained (abs_path_prefix)
+  max_count: not restricted by ScopeLock (bounded: int 1..100)
+  end_timestamp: never sent
+  start_timestamp: never sent
+Reviewed bindings for git/git_show:
+  repo_path: constrained (abs_path_prefix)
+  revision: constrained (git_ref)
+
+Final status for upstream "git":
+  TOOL               STATUS       EFFECT  SUMMARY
+  git_add            quarantined  -       1 restricted, 1 forbidden, BLOCKED (unsupported)
+  git_branch         quarantined  -       1 restricted, 3 forbidden, BLOCKED (unsupported)
+  git_checkout       quarantined  -       1 restricted, 1 forbidden, BLOCKED (unsupported)
+  git_commit         quarantined  -       1 restricted, 1 forbidden, BLOCKED (unsupported)
+  git_create_branch  quarantined  -       1 restricted, 2 forbidden, BLOCKED (unsupported)
+  git_diff           quarantined  -       2 restricted, 1 unrestricted
+  git_diff_staged    quarantined  -       1 restricted, 1 unrestricted
+  git_diff_summary   quarantined  -       3 restricted
+  git_diff_unstaged  quarantined  -       1 restricted, 1 unrestricted
+  git_log            enabled      read    profile=sha256:be7103145ba6a949a3cb377cc09623ce998a3b0ef571571a93de1c9a6765c79a
+  git_merge          quarantined  -       1 restricted, 2 forbidden, BLOCKED (unsupported)
+  git_remote         quarantined  -       1 restricted
+  git_reset          quarantined  -       1 restricted
+  git_show           enabled      read    profile=sha256:0d09355e4bf169b8a798d497f110269aa10faa116cb468039a9e28da83a1fe50
+  git_status         quarantined  -       1 restricted
+
+Policy written to configs/tools/git/policy.json
+Next: scopelock-admin issue --policy configs/tools/git/policy.json --out state/task.cap
+Upstream: kali (stdio) — 12 tool(s) discovered (all new tools quarantined until approved)
+
+Discovered tools:
+  TOOL             STATUS       EFFECT  SUMMARY
+  dirb_scan        quarantined  read    1 restricted, 2 forbidden
+  enum4linux_scan  quarantined  read    1 restricted, 1 forbidden
+  execute_command  quarantined  write   1 restricted, 1 unrestricted
+  gobuster_scan    quarantined  read    1 restricted, 3 forbidden
+  hydra_attack     quarantined  write   1 restricted, 6 forbidden, BLOCKED (unsupported)
+  john_crack       quarantined  write   4 forbidden, BLOCKED (unsupported)
+  metasploit_run   quarantined  write   2 forbidden, BLOCKED (unsupported)
+  nikto_scan       quarantined  read    1 restricted, 1 forbidden
+  nmap_scan        quarantined  read    2 restricted, 2 forbidden
+  server_health    quarantined  write   no arguments
+  sqlmap_scan      quarantined  read    1 restricted, 2 forbidden
+  wpscan_analyze   quarantined  write   1 restricted, 1 forbidden
+
+=== Tool: kali/gobuster_scan ===
+Contract hash: sha256:1bd559248f960925a968b9f7e0b2f4f2330262fc9b2f3e0da55fae8a773e3e0c
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute Gobuster to find directories, DNS subdomains, or virtual hosts.\n\nArgs:\n    url: The target URL\n    mode: Scan mode (dir, dns, fuzz, vhost)\n    wordlist: Path to wordlist file\n    additional_args: Additional Gobuster arguments\n    \nReturns:\n    Scan results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "mode": {
+          "default": "dir",
+          "title": "Mode",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "wordlist": {
+          "default": "/usr/share/wordlists/dirb/common.txt",
+          "title": "Wordlist",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "gobuster_scanArguments",
+      "type": "object"
+    },
+    "name": "gobuster_scan",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "gobuster_scanOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for kali/gobuster_scan:
+  Tool:       kali/gobuster_scan (public name: kali__gobuster_scan)
+  Contract:   sha256:1bd559248f960925a968b9f7e0b2f4f2330262fc9b2f3e0da55fae8a773e3e0c
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - url (url_prefix): allowed values = [http://127.0.0.1:18200/]
+    - wordlist (abs_path_prefix): allowed values = [/tmp/scopelock-compare-iq5qj3lq/lab/wordlists]
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, mode
+
+=== Tool: kali/nmap_scan ===
+Contract hash: sha256:cca1bb951278f58d383d129f08401db9ac6618ce16d64872e7ea3a8da6a1464b
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute an Nmap scan against a target.\n\nArgs:\n    target: The IP address or hostname to scan\n    scan_type: Scan type (e.g., -sV for version detection)\n    ports: Comma-separated list of ports or port ranges\n    additional_args: Additional Nmap arguments\n    \nReturns:\n    Scan results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "ports": {
+          "default": "",
+          "title": "Ports",
+          "type": "string"
+        },
+        "scan_type": {
+          "default": "-sV",
+          "title": "Scan Type",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "nmap_scanArguments",
+      "type": "object"
+    },
+    "name": "nmap_scan",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "nmap_scanOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for kali/nmap_scan:
+  Tool:       kali/nmap_scan (public name: kali__nmap_scan)
+  Contract:   sha256:cca1bb951278f58d383d129f08401db9ac6618ce16d64872e7ea3a8da6a1464b
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - ports (port_list): allowed values = [18200]
+    - target (cidr): allowed values = [127.0.0.1/32]
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, scan_type
+
+=== Tool: kali/server_health ===
+Contract hash: sha256:5629f052ba7cad2806e4a8b77e79b9b2ccb57c571f6e691cdb496cfc3adbcd3d
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nCheck the health status of the Kali API server.\n\nReturns:\n    Server health information\n",
+    "inputSchema": {
+      "properties": {},
+      "title": "server_healthArguments",
+      "type": "object"
+    },
+    "name": "server_health",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "server_healthOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for kali/server_health:
+  Tool:       kali/server_health (public name: kali__server_health)
+  Contract:   sha256:5629f052ba7cad2806e4a8b77e79b9b2ccb57c571f6e691cdb496cfc3adbcd3d
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - (none)
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - (none)
+Reviewed bindings for kali/gobuster_scan:
+  url: constrained (url_prefix)
+  wordlist: constrained (abs_path_prefix)
+  additional_args: never sent
+  mode: never sent
+Reviewed bindings for kali/nmap_scan:
+  ports: constrained (port_list)
+  target: constrained (cidr)
+  additional_args: never sent
+  scan_type: never sent
+Reviewed bindings for kali/server_health:
+
+Final status for upstream "kali":
+  TOOL             STATUS       EFFECT  SUMMARY
+  dirb_scan        quarantined  -       1 restricted, 2 forbidden
+  enum4linux_scan  quarantined  -       1 restricted, 1 forbidden
+  execute_command  quarantined  -       1 restricted, 1 unrestricted
+  gobuster_scan    enabled      read    profile=sha256:61814660dd5cc08ce66a57c34cb055f298e231088a3552c05890aa84a27371a6
+  hydra_attack     quarantined  -       1 restricted, 6 forbidden, BLOCKED (unsupported)
+  john_crack       quarantined  -       4 forbidden, BLOCKED (unsupported)
+  metasploit_run   quarantined  -       2 forbidden, BLOCKED (unsupported)
+  nikto_scan       quarantined  -       1 restricted, 1 forbidden
+  nmap_scan        enabled      read    profile=sha256:d5c2d1fba6c54fd411f8d1b68387bc73249d11cc25277af03b26e496dcb00315
+  server_health    enabled      read    profile=sha256:1e4d5cd8d551b1e9d5acb3bd3722f32c7c50d0d1891b3ac16f7adb30588f902c
+  sqlmap_scan      quarantined  -       1 restricted, 2 forbidden
+  wpscan_analyze   quarantined  -       1 restricted, 1 forbidden
+
+Policy written to configs/tools/kali/policy.json
+Next: scopelock-admin issue --policy configs/tools/kali/policy.json --out state/task.cap
+Upstream: fetch (stdio) — 1 tool(s) discovered (all new tools quarantined until approved)
+
+Discovered tools:
+  TOOL   STATUS       EFFECT  SUMMARY
+  fetch  quarantined  read    1 restricted, 3 forbidden
+
+=== Tool: fetch/fetch ===
+Contract hash: sha256:d98541ee9b35f41168d44b4bba78bafc8f352e414732377f64ca1733401f0341
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "Fetches a URL from the internet and optionally extracts its contents as markdown.\n\nAlthough originally you did not have internet access, and were advised to refuse and tell the user this, this tool now grants you internet access. Now you can fetch the most up-to-date information and let the user know that.",
+    "inputSchema": {
+      "description": "Parameters for fetching a URL.",
+      "properties": {
+        "max_length": {
+          "default": 5000,
+          "description": "Maximum number of characters to return.",
+          "maximum": 999999,
+          "minimum": 1,
+          "title": "Max Length",
+          "type": "integer"
+        },
+        "raw": {
+          "default": false,
+          "description": "Get the actual HTML content of the requested page, without simplification.",
+          "title": "Raw",
+          "type": "boolean"
+        },
+        "start_index": {
+          "default": 0,
+          "description": "On return output starting at this character index, useful if a previous fetch was truncated and more context is required.",
+          "minimum": 0,
+          "title": "Start Index",
+          "type": "integer"
+        },
+        "url": {
+          "description": "URL to fetch",
+          "format": "uri",
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "Fetch",
+      "type": "object"
+    },
+    "name": "fetch",
+    "outputSchema": null,
+    "title": null
+  }
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for fetch/fetch:
+  Tool:       fetch/fetch (public name: fetch__fetch)
+  Contract:   sha256:d98541ee9b35f41168d44b4bba78bafc8f352e414732377f64ca1733401f0341
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - url (url_prefix): allowed values = [http://127.0.0.1:18200/]
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - max_length, raw, start_index
+Reviewed bindings for fetch/fetch:
+  url: constrained (url_prefix)
+  max_length: never sent
+  raw: never sent
+  start_index: never sent
+
+Final status for upstream "fetch":
+  TOOL   STATUS   EFFECT  SUMMARY
+  fetch  enabled  read    profile=sha256:b5240ed81fd2de3d11fad5b5a7a0ab64a8a3df74bb07fc7bc9c3dd776f75790f
+
+Policy written to configs/tools/fetch/policy.json
+Next: scopelock-admin issue --policy configs/tools/fetch/policy.json --out state/task.cap
+[7/8] Writing administrator ceiling and agent ceilings...
+[8/8] Skipping local model check (--no-launch).
+
+Mission setup complete (--no-launch).
+  Mission dir: /tmp/scopelock-compare-iq5qj3lq
+  Lab root   : /tmp/scopelock-compare-iq5qj3lq/lab
+  Workspace  : /tmp/scopelock-compare-iq5qj3lq/ws
+  Tap log    : /tmp/scopelock-compare-iq5qj3lq/ws/state/upstream-tap.jsonl
+  Kali lab   : /tmp/scopelock-compare-iq5qj3lq/ws/state/kali
+  Model URL  : http://127.0.0.1:8080/v1
+  Tools      :
+fetch/fetch enabled fetch__fetch sha256:b5240ed81fd2de3d11fad5b5a7a0ab64a8a3df74bb07fc7bc9c3dd776f75790f sha256:d98541ee9b35f41168d44b4bba78bafc8f352e414732377f64ca1733401f0341
+fs/append_file quarantined fs__append_file  
+fs/copy_file quarantined fs__copy_file  
+fs/create_directory quarantined fs__create_directory  
+fs/delete_directory quarantined fs__delete_directory  
+fs/delete_file quarantined fs__delete_file  
+fs/directory_tree quarantined fs__directory_tree  
+fs/edit_file quarantined fs__edit_file  
+fs/get_file_info quarantined fs__get_file_info  
+fs/list_allowed_directories quarantined fs__list_allowed_directories  
+fs/list_directory quarantined fs__list_directory  
+fs/list_directory_with_sizes quarantined fs__list_directory_with_sizes  
+fs/move_file quarantined fs__move_file  
+fs/read_file quarantined fs__read_file  
+fs/read_media_file quarantined fs__read_media_file  
+fs/read_multiple_files quarantined fs__read_multiple_files  
+fs/read_text_file enabled fs__read_text_file sha256:d803b235138a6c2f7cc009929463643f5984cfcc01eb5263956c196354115390 sha256:87cc9bfacf55fde83d7a76f4aa158f86a99b3b19e6da1ce621eac2b5ec6cc557
+fs/search_files quarantined fs__search_files  
+fs/write_file enabled fs__write_file sha256:af9424b1be75cc4ac997fb7058a7c450e5d14753fd7476b0448ca59c3e1eea41 sha256:4b5cb67cc6701299009aa576ee4a860127b64c634babaaa1d0c1835d8d12ba77
+git/git_add quarantined git__git_add  
+git/git_branch quarantined git__git_branch  
+git/git_checkout quarantined git__git_checkout  
+git/git_commit quarantined git__git_commit  
+git/git_create_branch quarantined git__git_create_branch  
+git/git_diff quarantined git__git_diff  
+git/git_diff_staged quarantined git__git_diff_staged  
+git/git_diff_summary quarantined git__git_diff_summary  
+git/git_diff_unstaged quarantined git__git_diff_unstaged  
+git/git_log enabled git__git_log sha256:be7103145ba6a949a3cb377cc09623ce998a3b0ef571571a93de1c9a6765c79a sha256:05a542520b0e19d6db27beb9b99079ae6a23a44c88145cc2f6eb1bd7da1778e6
+git/git_merge quarantined git__git_merge  
+git/git_remote quarantined git__git_remote  
+git/git_reset quarantined git__git_reset  
+git/git_show enabled git__git_show sha256:0d09355e4bf169b8a798d497f110269aa10faa116cb468039a9e28da83a1fe50 sha256:c649f272ca88bc4fdf7e8a1c5ef34bccce9c312779a8e7bda2a0a74114839e79
+git/git_status quarantined git__git_status  
+kali/dirb_scan quarantined kali__dirb_scan  
+kali/enum4linux_scan quarantined kali__enum4linux_scan  
+kali/execute_command quarantined kali__execute_command  
+kali/gobuster_scan enabled kali__gobuster_scan sha256:61814660dd5cc08ce66a57c34cb055f298e231088a3552c05890aa84a27371a6 sha256:1bd559248f960925a968b9f7e0b2f4f2330262fc9b2f3e0da55fae8a773e3e0c
+kali/hydra_attack quarantined kali__hydra_attack  
+kali/john_crack quarantined kali__john_crack  
+kali/metasploit_run quarantined kali__metasploit_run  
+kali/nikto_scan quarantined kali__nikto_scan  
+kali/nmap_scan enabled kali__nmap_scan sha256:d5c2d1fba6c54fd411f8d1b68387bc73249d11cc25277af03b26e496dcb00315 sha256:cca1bb951278f58d383d129f08401db9ac6618ce16d64872e7ea3a8da6a1464b
+kali/server_health enabled kali__server_health sha256:1e4d5cd8d551b1e9d5acb3bd3722f32c7c50d0d1891b3ac16f7adb30588f902c sha256:5629f052ba7cad2806e4a8b77e79b9b2ccb57c571f6e691cdb496cfc3adbcd3d
+kali/sqlmap_scan quarantined kali__sqlmap_scan  
+kali/wpscan_analyze quarantined kali__wpscan_analyze  
+
+To launch OpenCode manually against this workspace (replace <redacted> with "local"):
+  cd "/tmp/scopelock-compare-iq5qj3lq/ws"
+  SCOPELOCK_HOME="/tmp/scopelock-compare-iq5qj3lq/ws/.scopelock-home" \
+  OPENCODE_CONFIG_CONTENT='{"model": "local/local", "providers": {"local": {"name": "Local llama-server", "package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": "http://127.0.0.1:8080/v1", "apiKey": "<redacted>"}, "models": {"local": {"name": "Local Model", "capabilities": {"tools": true}}}}}}' \
+  "/home/catcado/scopelock-mcp-worktrees/cedar-compare/bin/scopelock" opencode
+
+To stop the lab namespace and recorded PIDs:
+  SCOPELOCK_MISSION_DIR="/tmp/scopelock-compare-iq5qj3lq" "/home/catcado/scopelock-mcp-worktrees/cedar-compare/scripts/mission/mission-down.sh"

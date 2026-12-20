@@ -1,0 +1,7 @@
+goos: linux
+goarch: amd64
+pkg: scopelock-mcp/tests/bench
+cpu: 13th Gen Intel(R) Core(TM) i9-13900H
+BenchmarkMissionAuthorization 	    1200	   6133870 ns/op	   6059433 median-ns/decision	   7554194 p95-ns/decision
+PASS
+ok  	scopelock-mcp/tests/bench	7.589s

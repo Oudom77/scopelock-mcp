@@ -1,0 +1,12 @@
+{
+  "runtime": "go1.27.4",
+  "samples": 1200,
+  "median_ns": 6059433,
+  "p95_ns": 7554194,
+  "root_raw_bytes": 6474,
+  "root_base64url_bytes": 8632,
+  "worker_raw_bytes": 7362,
+  "worker_base64url_bytes": 9816,
+  "issuer_or_broker_contacts": 0,
+  "attenuation_with_issuer_and_broker_absent": true
+}

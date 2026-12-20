@@ -27,7 +27,7 @@ The delegation measurements count contacts after parent approval. Cedar's gatewa
 
 ## Measured results
 
-The live run exited 0 and wrote its evidence to `eval/cedar/results/20261220T194841.000233Z/`. [Case-by-case results](../../eval/cedar/results/20261220T194841.000233Z/comparison.md) · [Measurements](../../eval/cedar/results/20261220T194841.000233Z/measurements.md) · [Measurements JSON](../../eval/cedar/results/20261220T194841.000233Z/measurements.json)
+The live run exited 0 and wrote its evidence to `eval/cedar/results/20261220T194841.000233Z/` (gitignored); a copy is kept in `docs/evidence/cedar-kali-2026-12-21/run-20261220T194841Z/`. [Case-by-case results](../evidence/cedar-kali-2026-12-21/run-20261220T194841Z/comparison.md) · [Measurements](../evidence/cedar-kali-2026-12-21/run-20261220T194841Z/measurements.md) · [Measurements JSON](../evidence/cedar-kali-2026-12-21/run-20261220T194841Z/measurements.json)
 
 | Enforcement check | Cedar | ScopeLock |
 | --- | --- | --- |

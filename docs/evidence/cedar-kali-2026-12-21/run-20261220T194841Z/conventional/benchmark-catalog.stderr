@@ -1,0 +1,11 @@
+Secure MCP Filesystem Server running on stdio
+Effective allowed directories (from the command line):
+  /tmp/scopelock-compare-iq5qj3lq/lab
+Client does not support MCP Roots, using allowed directories set from server args: [ '/tmp/scopelock-compare-iq5qj3lq/lab' ]
+Effective allowed directories (from the command line):
+  /tmp/scopelock-compare-iq5qj3lq/lab
+2026-12-21 02:48:45,769 [INFO] Initialized Kali Tools Client connecting to http://127.0.0.1:5000
+2026-12-21 02:48:45,778 [INFO] Successfully connected to Kali API server at http://127.0.0.1:5000
+2026-12-21 02:48:45,778 [INFO] Server health status: healthy
+2026-12-21 02:48:45,790 [INFO] Starting MCP Kali server
+2026-12-21 02:48:45,803 [INFO] Processing request of type ListToolsRequest

@@ -1,0 +1,12 @@
+{"ts":"2026-12-20T19:48:44.228346Z","upstream":"fs","method":"initialize","jsonrpc_id":1}
+{"ts":"2026-12-20T19:48:44.511862Z","upstream":"fs","method":"notifications/initialized"}
+{"ts":"2026-12-20T19:48:44.522282Z","upstream":"fs","method":"tools/list","jsonrpc_id":2}
+{"ts":"2026-12-20T19:48:44.668457Z","upstream":"git","method":"initialize","jsonrpc_id":1}
+{"ts":"2026-12-20T19:48:45.194298Z","upstream":"git","method":"notifications/initialized"}
+{"ts":"2026-12-20T19:48:45.195687Z","upstream":"git","method":"tools/list","jsonrpc_id":2}
+{"ts":"2026-12-20T19:48:45.434077Z","upstream":"kali","method":"initialize","jsonrpc_id":1}
+{"ts":"2026-12-20T19:48:45.800570Z","upstream":"kali","method":"notifications/initialized"}
+{"ts":"2026-12-20T19:48:45.801765Z","upstream":"kali","method":"tools/list","jsonrpc_id":2}
+{"ts":"2026-12-20T19:48:45.992266Z","upstream":"fetch","method":"initialize","jsonrpc_id":1}
+{"ts":"2026-12-20T19:48:46.355204Z","upstream":"fetch","method":"notifications/initialized"}
+{"ts":"2026-12-20T19:48:46.366044Z","upstream":"fetch","method":"tools/list","jsonrpc_id":2}

@@ -1,0 +1,146 @@
+[
+  {
+    "uid": {
+      "type": "Agent",
+      "id": "recon"
+    },
+    "attrs": {},
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Agent",
+      "id": "web"
+    },
+    "attrs": {},
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Agent",
+      "id": "lead"
+    },
+    "attrs": {},
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Tool",
+      "id": "fetch__fetch"
+    },
+    "attrs": {
+      "agent": {
+        "__entity": {
+          "type": "Agent",
+          "id": "web"
+        }
+      }
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Tool",
+      "id": "fs__read_text_file"
+    },
+    "attrs": {
+      "agent": {
+        "__entity": {
+          "type": "Agent",
+          "id": "lead"
+        }
+      }
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Tool",
+      "id": "fs__write_file"
+    },
+    "attrs": {
+      "agent": {
+        "__entity": {
+          "type": "Agent",
+          "id": "lead"
+        }
+      }
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Tool",
+      "id": "git__git_log"
+    },
+    "attrs": {
+      "agent": {
+        "__entity": {
+          "type": "Agent",
+          "id": "lead"
+        }
+      }
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Tool",
+      "id": "git__git_show"
+    },
+    "attrs": {
+      "agent": {
+        "__entity": {
+          "type": "Agent",
+          "id": "lead"
+        }
+      }
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Tool",
+      "id": "kali__gobuster_scan"
+    },
+    "attrs": {
+      "agent": {
+        "__entity": {
+          "type": "Agent",
+          "id": "web"
+        }
+      }
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Tool",
+      "id": "kali__nmap_scan"
+    },
+    "attrs": {
+      "agent": {
+        "__entity": {
+          "type": "Agent",
+          "id": "recon"
+        }
+      }
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Tool",
+      "id": "kali__server_health"
+    },
+    "attrs": {
+      "agent": {
+        "__entity": {
+          "type": "Agent",
+          "id": "recon"
+        }
+      }
+    },
+    "parents": []
+  }
+]

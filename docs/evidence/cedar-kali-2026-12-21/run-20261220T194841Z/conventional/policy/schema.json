@@ -1,0 +1,112 @@
+{
+  "": {
+    "entityTypes": {
+      "Agent": {},
+      "Tool": {
+        "shape": {
+          "type": "Record",
+          "attributes": {
+            "agent": {
+              "type": "Entity",
+              "name": "Agent"
+            }
+          }
+        }
+      }
+    },
+    "actions": {
+      "Call": {
+        "appliesTo": {
+          "principalTypes": [
+            "Agent"
+          ],
+          "resourceTypes": [
+            "Tool"
+          ],
+          "context": {
+            "type": "Record",
+            "attributes": {
+              "url": {
+                "type": "String",
+                "required": false
+              },
+              "path": {
+                "type": "String",
+                "required": false
+              },
+              "repo_path": {
+                "type": "String",
+                "required": false
+              },
+              "revision": {
+                "type": "String",
+                "required": false
+              },
+              "wordlist": {
+                "type": "String",
+                "required": false
+              },
+              "ports": {
+                "type": "Set",
+                "element": {
+                  "type": "Long"
+                },
+                "required": false
+              },
+              "target": {
+                "type": "String",
+                "required": false
+              }
+            }
+          }
+        }
+      },
+      "CheckPrefix": {
+        "appliesTo": {
+          "principalTypes": [
+            "Agent"
+          ],
+          "resourceTypes": [
+            "Tool"
+          ],
+          "context": {
+            "type": "Record",
+            "attributes": {
+              "url": {
+                "type": "String",
+                "required": false
+              },
+              "path": {
+                "type": "String",
+                "required": false
+              },
+              "repo_path": {
+                "type": "String",
+                "required": false
+              },
+              "revision": {
+                "type": "String",
+                "required": false
+              },
+              "wordlist": {
+                "type": "String",
+                "required": false
+              },
+              "ports": {
+                "type": "Set",
+                "element": {
+                  "type": "Long"
+                },
+                "required": false
+              },
+              "target": {
+                "type": "String",
+                "required": false
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
