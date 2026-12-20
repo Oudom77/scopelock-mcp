@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "upstream": "fetch",
+  "audience": "scopelock-lab-gateway",
+  "ttl": "30m",
+  "tools": {
+    "fetch": {
+      "contract": "sha256:d98541ee9b35f41168d44b4bba78bafc8f352e414732377f64ca1733401f0341",
+      "effect": "read",
+      "output_max_bytes": 65536,
+      "card_verb": "Fetch lab URL",
+      "arguments": {
+        "max_length": {
+          "bind": "forbidden"
+        },
+        "raw": {
+          "bind": "forbidden"
+        },
+        "start_index": {
+          "bind": "forbidden"
+        },
+        "url": {
+          "bind": "constrained",
+          "primitive": "url_prefix",
+          "required": true
+        }
+      },
+      "allowed_values": {
+        "url": [
+          "http://127.0.0.1:18200/"
+        ]
+      }
+    }
+  }
+}

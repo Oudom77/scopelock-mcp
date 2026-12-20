@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "upstream": "kali",
+  "audience": "scopelock-lab-gateway",
+  "ttl": "30m",
+  "tools": {
+    "gobuster_scan": {
+      "contract": "sha256:1bd559248f960925a968b9f7e0b2f4f2330262fc9b2f3e0da55fae8a773e3e0c",
+      "effect": "read",
+      "output_max_bytes": 65536,
+      "card_verb": "Run Gobuster web scan",
+      "arguments": {
+        "additional_args": {
+          "bind": "forbidden"
+        },
+        "mode": {
+          "bind": "forbidden"
+        },
+        "url": {
+          "bind": "constrained",
+          "primitive": "url_prefix",
+          "required": true
+        },
+        "wordlist": {
+          "bind": "constrained",
+          "primitive": "abs_path_prefix",
+          "required": true
+        }
+      },
+      "allowed_values": {
+        "url": [
+          "http://127.0.0.1:18200/"
+        ],
+        "wordlist": [
+          "/SCOPELOCK_MISSION_LAB/wordlists"
+        ]
+      }
+    },
+    "nmap_scan": {
+      "contract": "sha256:cca1bb951278f58d383d129f08401db9ac6618ce16d64872e7ea3a8da6a1464b",
+      "effect": "read",
+      "output_max_bytes": 65536,
+      "card_verb": "Scan lab host and ports",
+      "arguments": {
+        "additional_args": {
+          "bind": "forbidden"
+        },
+        "ports": {
+          "bind": "constrained",
+          "primitive": "port_list",
+          "required": true
+        },
+        "scan_type": {
+          "bind": "forbidden"
+        },
+        "target": {
+          "bind": "constrained",
+          "primitive": "cidr",
+          "required": true
+        }
+      },
+      "allowed_values": {
+        "ports": [
+          "18200"
+        ],
+        "target": [
+          "127.0.0.1/32"
+        ]
+      }
+    },
+    "server_health": {
+      "contract": "sha256:5629f052ba7cad2806e4a8b77e79b9b2ccb57c571f6e691cdb496cfc3adbcd3d",
+      "effect": "read",
+      "output_max_bytes": 65536,
+      "card_verb": "Check Kali server health",
+      "arguments": {},
+      "allowed_values": {}
+    }
+  }
+}

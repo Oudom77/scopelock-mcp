@@ -34,10 +34,11 @@ const (
 )
 
 type Source struct {
-	Command        []string `json:"command,omitempty"`
-	URL            string   `json:"url"`
-	Credential     string   `json:"credential_file"`
-	AllowAnonymous bool     `json:"allow_anonymous,omitempty"`
+	Command            []string `json:"command,omitempty"`
+	URL                string   `json:"url"`
+	Credential         string   `json:"credential_file"`
+	AllowAnonymous     bool     `json:"allow_anonymous,omitempty"`
+	CallTimeoutSeconds int      `json:"call_timeout_seconds,omitempty"`
 }
 type Entry struct {
 	Previewed     bool             `json:"previewed,omitempty"`
@@ -57,6 +58,9 @@ func New() *Manifest { return &Manifest{Upstreams: map[string]Source{}, Tools: m
 func (s Source) validate(id string) error {
 	if profile.ValidateOpPart(id) != nil || id == "." || id == ".." || strings.Contains(id, "__") || strings.HasSuffix(id, "_") {
 		return errors.New("registry: invalid upstream id")
+	}
+	if s.CallTimeoutSeconds < 0 || s.CallTimeoutSeconds > 300 {
+		return errors.New("registry: call_timeout_seconds must be 1 to 300 (0 uses the default)")
 	}
 	if s.Credential != "" && (profile.ValidateOpPart(s.Credential) != nil || !strings.HasSuffix(s.Credential, ".secret")) {
 		return errors.New("registry: credential must name a .secret file")

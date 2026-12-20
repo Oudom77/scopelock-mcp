@@ -20,6 +20,15 @@ import (
 	"scopelock-mcp/internal/toolcontract"
 )
 
+const defaultCallTimeout = 10 * time.Second
+
+func (s Source) callTimeout() time.Duration {
+	if s.CallTimeoutSeconds == 0 {
+		return defaultCallTimeout
+	}
+	return time.Duration(s.CallTimeoutSeconds) * time.Second
+}
+
 func (s Source) client(root string) (*backend.Client, error) {
 	if len(s.Command) == 0 && s.Credential == "" && !s.AllowAnonymous {
 		return nil, errors.New("registry: anonymous HTTP upstream is not allowed")
@@ -32,7 +41,7 @@ func (s Source) client(root string) (*backend.Client, error) {
 			return nil, err
 		}
 	}
-	c := backend.NewWithTransport(s.URL, secret, 10*time.Second, http.DefaultTransport.(*http.Transport))
+	c := backend.NewWithTransport(s.URL, secret, s.callTimeout(), http.DefaultTransport.(*http.Transport))
 	c.Command = s.Command
 	c.Anonymous = s.Credential == ""
 	return c, nil

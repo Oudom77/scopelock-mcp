@@ -113,6 +113,7 @@ func Command(root string, w io.Writer, args []string) error {
 		stdio := fs.String("stdio", "", "program and space-separated arguments, no shell")
 		credential := fs.String("credential", "", "name of backend .secret file")
 		allowAnonymous := fs.Bool("allow-anonymous", false, "explicitly allow an unauthenticated HTTP upstream (reviewed and signed in manifest)")
+		callTimeout := fs.Int("call-timeout", 0, "per-upstream call timeout in seconds (default 10, allowed 1..300)")
 		lab := fs.Bool("lab-profiles", false, "install the two pre-reviewed embedded lab definitions")
 		if err = fs.Parse(args[3:]); err != nil {
 			return err
@@ -120,7 +121,7 @@ func Command(root string, w io.Writer, args []string) error {
 		if fs.NArg() != 0 {
 			return errors.New("unexpected arguments")
 		}
-		src := Source{URL: *url, Command: strings.Fields(*stdio), Credential: *credential, AllowAnonymous: *allowAnonymous}
+		src := Source{URL: *url, Command: strings.Fields(*stdio), Credential: *credential, AllowAnonymous: *allowAnonymous, CallTimeoutSeconds: *callTimeout}
 		if err = m.AddSource(target, src); err != nil {
 			return err
 		}

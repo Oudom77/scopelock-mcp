@@ -40,23 +40,24 @@ var (
 
 // Options configures one invocation of the guided onboarding workflow.
 type Options struct {
-	Root             string
-	Upstream         string
-	URL              string
-	Stdio            string
-	Credential       string
-	AllowAnonymous   bool
-	AllowRoots       []string
-	Tools            []string
-	PolicyPath       string
-	Audience         string
-	TTL              string
-	ApproveFile      string
-	WriteApproveFile string
-	DryRun           bool
-	Interactive      bool
-	In               io.Reader
-	Out              io.Writer
+	Root               string
+	Upstream           string
+	URL                string
+	Stdio              string
+	Credential         string
+	AllowAnonymous     bool
+	CallTimeoutSeconds int
+	AllowRoots         []string
+	Tools              []string
+	PolicyPath         string
+	Audience           string
+	TTL                string
+	ApproveFile        string
+	WriteApproveFile   string
+	DryRun             bool
+	Interactive        bool
+	In                 io.Reader
+	Out                io.Writer
 }
 
 type policyFileDoc struct {
@@ -201,6 +202,9 @@ func run(ctx context.Context, opts Options) error {
 					return fmt.Errorf("onboard: upstream %q is already registered with a different transport or credential", upstream)
 				}
 			}
+			if opts.CallTimeoutSeconds != 0 && opts.CallTimeoutSeconds != existing.CallTimeoutSeconds {
+				return fmt.Errorf("onboard: upstream %q is already registered with call_timeout_seconds=%d", upstream, existing.CallTimeoutSeconds)
+			}
 		}
 	}
 
@@ -257,10 +261,11 @@ func run(ctx context.Context, opts Options) error {
 			}
 		}
 		src = registry.Source{
-			URL:            urlVal,
-			Command:        strings.Fields(stdioVal),
-			Credential:     credVal,
-			AllowAnonymous: allowAnon,
+			URL:                urlVal,
+			Command:            strings.Fields(stdioVal),
+			Credential:         credVal,
+			AllowAnonymous:     allowAnon,
+			CallTimeoutSeconds: opts.CallTimeoutSeconds,
 		}
 		opts.URL = urlVal
 		opts.Stdio = stdioVal
@@ -305,6 +310,9 @@ func run(ctx context.Context, opts Options) error {
 			}
 			if src.AllowAnonymous {
 				addArgs = append(addArgs, "--allow-anonymous")
+			}
+			if src.CallTimeoutSeconds != 0 {
+				addArgs = append(addArgs, "--call-timeout", fmt.Sprintf("%d", src.CallTimeoutSeconds))
 			}
 			if err := runRegistryCommand(opts.Root, io.Discard, addArgs); err != nil {
 				return err

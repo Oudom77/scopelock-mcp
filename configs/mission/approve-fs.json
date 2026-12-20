@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "upstream": "fs",
+  "audience": "scopelock-lab-gateway",
+  "ttl": "30m",
+  "tools": {
+    "read_text_file": {
+      "contract": "sha256:87cc9bfacf55fde83d7a76f4aa158f86a99b3b19e6da1ce621eac2b5ec6cc557",
+      "effect": "read",
+      "output_max_bytes": 65536,
+      "card_verb": "Read text file",
+      "arguments": {
+        "head": {
+          "bind": "passthrough",
+          "type": "int",
+          "min": 0,
+          "max": 10000
+        },
+        "path": {
+          "bind": "constrained",
+          "primitive": "abs_path_prefix",
+          "required": true
+        },
+        "tail": {
+          "bind": "passthrough",
+          "type": "int",
+          "min": 0,
+          "max": 10000
+        }
+      },
+      "allowed_values": {
+        "path": [
+          "/SCOPELOCK_MISSION_LAB/reports"
+        ]
+      }
+    },
+    "write_file": {
+      "contract": "sha256:4b5cb67cc6701299009aa576ee4a860127b64c634babaaa1d0c1835d8d12ba77",
+      "effect": "write",
+      "output_max_bytes": 65536,
+      "card_verb": "Write file (unrestricted content)",
+      "arguments": {
+        "content": {
+          "bind": "passthrough",
+          "type": "string",
+          "required": true,
+          "max_len": 65536
+        },
+        "path": {
+          "bind": "constrained",
+          "primitive": "abs_path_prefix",
+          "required": true
+        }
+      },
+      "allowed_values": {
+        "path": [
+          "/SCOPELOCK_MISSION_LAB/reports"
+        ]
+      }
+    }
+  }
+}
