@@ -206,7 +206,10 @@ func CanonicalizeValues(cf ConstrainedField, vals []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(vals))
 	out := make([]string, 0, len(vals))
 	for _, raw := range vals {
-		v := strings.TrimSpace(raw)
+		v := raw
+		if cf.Primitive != "url_prefix" {
+			v = strings.TrimSpace(v)
+		}
 		canon, err := prim.Canonical(v)
 		if err != nil {
 			return nil, fmt.Errorf("invalid value %q: %w", raw, err)

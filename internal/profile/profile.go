@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -121,6 +122,8 @@ type Profile struct {
 	// verifiedDigest is set exclusively by LoadForTool / LoadFileForTool to
 	// the profile's canonical Digest() after all verification checks pass.
 	verifiedDigest string
+	// schemaMinLengths comes from the verified contract's inputSchema.
+	schemaMinLengths map[string]int64
 }
 
 // Clone returns an independent deep copy of p (deep-copying all maps, slices,
@@ -140,7 +143,8 @@ func (p *Profile) Clone() *Profile {
 			Verb:   p.Card.Verb,
 			Fields: slices.Clone(p.Card.Fields),
 		},
-		verifiedDigest: p.verifiedDigest,
+		verifiedDigest:   p.verifiedDigest,
+		schemaMinLengths: maps.Clone(p.schemaMinLengths),
 	}
 	if cp.Card.Fields == nil {
 		cp.Card.Fields = []string{}
@@ -224,9 +228,11 @@ func LoadForTool(expectedUpstream string, profileJSON []byte, tool *mcp.Tool) (*
 	if subtle.ConstantTimeCompare([]byte(fp), []byte(p.Contract)) != 1 {
 		return nil, fmt.Errorf("profile: contract fingerprint mismatch for %q (profile=%s, tool=%s)", tool.Name, p.Contract, fp)
 	}
-	if err := p.ValidateAgainstSchema(tool.InputSchema); err != nil {
+	minLengths := make(map[string]int64)
+	if err := p.validateAgainstSchema(tool.InputSchema, minLengths); err != nil {
 		return nil, err
 	}
+	p.schemaMinLengths = minLengths
 	digest, err := p.Digest()
 	if err != nil {
 		return nil, err
@@ -546,6 +552,10 @@ func (p *Profile) Digest() (string, error) {
 // inputSchema is bound by this profile (as an argument or composite source
 // field), and that every bound property in this profile exists in the schema.
 func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
+	return p.validateAgainstSchema(inputSchema, nil)
+}
+
+func (p *Profile) validateAgainstSchema(inputSchema any, minLengths map[string]int64) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -641,8 +651,9 @@ func (p *Profile) ValidateAgainstSchema(inputSchema any) error {
 	}
 
 	return checkSchemaObject(obj, schemaContext{
-		level:    schemaLevelRoot,
-		bindings: bindings,
+		level:      schemaLevelRoot,
+		bindings:   bindings,
+		minLengths: minLengths,
 	})
 }
 

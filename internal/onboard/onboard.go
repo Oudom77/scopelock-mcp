@@ -1069,6 +1069,8 @@ func primitiveHint(cf ConstrainedField) string {
 		return "absolute path e.g. /workspace/project"
 	case "path_prefix":
 		return "relative path e.g. docs"
+	case "url_prefix":
+		return "absolute HTTP(S) URL prefix e.g. https://docs.lab.invalid/api/"
 	case "git_ref":
 		return "refs/heads/main, refs/tags/v1, or 40-hex SHA"
 	case "repo":
