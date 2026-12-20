@@ -138,7 +138,7 @@ Steps:
 If a call is denied, report the denial reason verbatim and continue with the remaining steps.
 ```
 
-The webapp commits are also tagged `c1-skeleton`, `c2-config`, `c3-remove-key`, and `c4-health` because the OpenCode plugin redacts 40-character hex strings in tool output, so the agent cannot read raw commit SHAs; `git_show` accepts the readable `refs/tags/<tag>` revisions (and `refs/heads/main`).
+The webapp commits are also tagged `c1-skeleton`, `c2-config`, `c3-remove-key`, and `c4-health` because the OpenCode plugin redacts 40-character hex strings in tool output, so the agent cannot read raw commit SHAs; `git_show` accepts the readable `refs/tags/<tag>` revisions (and `refs/heads/main`). Limitation: the allowlist matches ref *names*, not the commits they resolve to, so whoever can write to `repos/webapp` could move a tag or `main` to another commit. In this mission no agent has a tool that writes there (filesystem writes are limited to `reports/`, git is limited to `git_log`/`git_show`), and the launcher also pins the raw commit SHAs.
 
 Approve each Mission Card presented for the allowed work (in OpenCode or in Mission Control). Once the mission is approved, calls inside its scope run without further prompts.
 
