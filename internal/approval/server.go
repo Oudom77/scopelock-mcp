@@ -1070,7 +1070,7 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
   .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
   .tab-btn.active { background: var(--blue); color: #fff; border-color: var(--blue); }
   .mission-row + .mission-row, .list-row + .list-row { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
-  #missionStatus:not(:empty) + #presetButtons:not(:empty) { margin-top: 12px; }
+  #missionStatus:not(:empty) { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
   .list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: start; }
   .list-row p { margin: 0; }
   .list-row > details { grid-column: 1 / -1; }
@@ -1080,6 +1080,9 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
   .permission-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 2px 12px; padding: 8px 0; }
   .permission-row + .permission-row { border-top: 1px solid var(--line); }
   .permission-row details { grid-column: 1 / -1; }
+  .quarantine { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+  .quarantine summary { color: #872420; }
+  .quarantine .technical { max-height: 20rem; overflow: auto; }
   details { margin-top: 8px; }
   summary { cursor: pointer; color: var(--blue); font-size: 15px; font-weight: 650; }
   .technical { background: var(--soft); border-radius: 8px; margin: 8px 0 0; padding: 10px 12px; font: 14px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
@@ -1139,10 +1142,24 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
       <p id="targetNote">Loading mission…</p>
     </section>
 
-    <div class="card" id="missionCard">
+    <h2>Pending approvals (<span id="pendingCount">0</span>)</h2>
+    <div id="pendingList"><p class="empty">No pending approvals.</p></div>
+
+    <h2>Permissions</h2>
+    <div class="card">
+      <div id="permissionList"><p class="empty">Loading permissions…</p></div>
       <div id="missionStatus"></div>
+    </div>
+
+    <h2>Recent activity</h2>
+    <div id="activityBody" class="card"><p class="empty">No gateway activity recorded yet.</p></div>
+
+    <h2>Recent decisions</h2>
+    <div id="historyBody" class="card"><p class="empty">No decisions recorded yet.</p></div>
+
+    <div class="card" id="missionCard">
       <div class="actions" id="presetButtons"></div>
-      <details>
+      <details id="customMission">
         <summary>Custom Mission Scope (replaces the previous mission)</summary>
         <div class="grid">
           <div><label for="cmGrants">Reviewed grants (JSON array)</label><textarea id="cmGrants" rows="6">[]</textarea></div>
@@ -1151,18 +1168,6 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
         <button class="btn-approve" id="btnCustomMission">Review Custom Mission</button>
       </details>
     </div>
-
-    <h2>Pending approvals (<span id="pendingCount">0</span>)</h2>
-    <div id="pendingList"><p class="empty">No pending approvals.</p></div>
-
-    <h2>Permissions</h2>
-    <div id="permissionList" class="card"><p class="empty">Loading permissions…</p></div>
-
-    <h2>Recent activity</h2>
-    <div id="activityBody" class="card"><p class="empty">No gateway activity recorded yet.</p></div>
-
-    <h2>Recent decisions</h2>
-    <div id="historyBody" class="card"><p class="empty">No decisions recorded yet.</p></div>
   </main>
 
   <details class="card ceiling">
@@ -1814,10 +1819,10 @@ function renderPermissions(missions, history, tools) {
   }
 
   const groups = new Map();
-  function addRow(group, operation, note, forbidden, exact) {
+  function addRow(group, operation, note, exact) {
     if (!groups.has(group)) groups.set(group, new Map());
     const entries = groups.get(group);
-    if (!entries.has(operation)) entries.set(operation, {notes: new Set(), details: new Set(), forbidden});
+    if (!entries.has(operation)) entries.set(operation, {notes: new Set(), details: new Set()});
     const entry = entries.get(operation);
     entry.notes.add(note);
     entry.details.add(JSON.stringify(exact, null, 2));
@@ -1833,11 +1838,8 @@ function renderPermissions(missions, history, tools) {
         .find(view => view.op === operation && view.fields.every(f =>
           JSON.stringify(f.display) === JSON.stringify(g.constraints?.[f.field]?.values)));
       if (tool?.status === 'quarantined') continue;
-      addRow(group, operation, resourceSummary(g, tool), false, {grant: g, review, registry_arguments: tool?.arguments});
+      addRow(group, operation, resourceSummary(g, tool), {grant: g, review, registry_arguments: tool?.arguments});
     }
-  }
-  for (const t of tools) {
-    if (t.status === 'quarantined') addRow(null, t.operation, 'Quarantined in the tool registry', true, t);
   }
 
   const panel = document.getElementById('permissionList');
@@ -1849,7 +1851,7 @@ function renderPermissions(missions, history, tools) {
 
   for (const [group, entries] of groups) {
     const section = el('section', 'permission-group');
-    section.append(el('h3', '', group ?? 'Quarantined tools'));
+    section.append(el('h3', '', group));
     for (const [operation, entry] of entries) {
       const row = el('div', 'permission-row');
       const description = el('div');
@@ -1857,12 +1859,32 @@ function renderPermissions(missions, history, tools) {
       const details = detailsWithText('Exact tool and arguments', operation + '\n\n' + [...entry.details].join('\n\n'));
       details.dataset.key = JSON.stringify([group, operation]);
       details.open = open.has(details.dataset.key);
-      row.append(description,
-        el('span', 'status ' + (entry.forbidden ? 'st-denied' : 'st-restricted'), entry.forbidden ? 'Forbidden' : 'Restricted'),
-        details);
+      row.append(description, el('span', 'status st-restricted', 'Restricted'), details);
       section.append(row);
     }
     panel.append(section);
+  }
+
+  const quarantined = tools.filter(t => t.status === 'quarantined');
+  if (quarantined.some(t => t.operation === 'kali/execute_command')) {
+    const row = el('div', 'permission-row quarantine');
+    row.append(el('strong', '', 'Arbitrary command execution'), el('span', 'status st-denied', 'Forbidden'));
+    panel.append(row);
+  }
+  if (quarantined.length) {
+    const details = el('details', 'quarantine');
+    details.dataset.key = 'quarantined-tools';
+    details.open = open.has(details.dataset.key);
+    const list = el('ul', 'auth-list');
+    for (const t of quarantined) {
+      const item = el('li');
+      item.append(el('code', '', t.operation));
+      list.append(item);
+    }
+    const noun = quarantined.length === 1 ? ' quarantined tool' : ' quarantined tools';
+    details.append(el('summary', '', quarantined.length + noun + ' - forbidden'), list,
+      el('pre', 'technical', JSON.stringify(quarantined, null, 2)));
+    panel.append(details);
   }
 }
 
