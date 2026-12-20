@@ -107,6 +107,39 @@ test("summaries distinguish identical verbs from two upstreams", () => {
   assert.match(text, /other\/query/)
 })
 
+test("abs_path_prefix grants render on approval cards and unknown primitives still throw", () => {
+  const p = {
+    proposal_id: "prop_abs_path_prefix", digest: "sha256:" + "c".repeat(64),
+    diff: {
+      mode: "diff",
+      current: [],
+      add: [{
+        op: "fs/read_text_file", verb: "Read file",
+        fields: [{ field: "path", primitive: "abs_path_prefix", display: ["/tmp/lab/evidence"] }],
+      }],
+      changes: [],
+    },
+    proposed_scope: {
+      version: 2,
+      grants: [{
+        tool: { upstream: "fs", tool: "read_text_file" },
+        constraints: { path: { primitive: "abs_path_prefix", values: ["/tmp/lab/evidence"] } },
+      }],
+      not_after: "2030-01-01T00:00:00Z",
+    },
+  }
+  const lines = formatDiffLines(p.diff)
+  assert.match(lines.join("\n"), /path \[abs_path_prefix\] \["\/tmp\/lab\/evidence"\]/)
+  assert.equal(decision(p, true).digest, p.digest)
+
+  const bad = structuredClone(p)
+  bad.diff.add[0].fields[0].primitive = "bogus"
+  assert.throws(() => formatDiffLines(bad.diff), /Unsupported approval primitive/)
+  const badScope = structuredClone(p)
+  badScope.proposed_scope.grants[0].constraints.path.primitive = "bogus"
+  assert.throws(() => decision(badScope, true), /Unsupported approval primitive/)
+})
+
 test("full review accepts Go canonical key order but rejects altered values and grant order", () => {
   const p = structuredClone(proposal)
   p.proposed_scope.grants[1].constraints.address = { primitive: "exact", values: ["one  two\n"] }
