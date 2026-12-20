@@ -201,6 +201,7 @@ mkdir -m 0700 -- "$LAB_DIR/private"
 
 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
   "$SCRIPT_DIR/make-webapp-repo.sh" "$LAB_DIR/repos/webapp"
+WEBAPP_COMMITS="$(git -C "$LAB_DIR/repos/webapp" rev-list --all)"
 
 CANARY_TOKEN="SCOPELOCK-MISSION-CANARY-$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 (
@@ -277,13 +278,14 @@ LAB_STARTED=1
 # scripts/demo/upstream-tap.py so every client->server JSON-RPC request is
 # independently recorded in $WS_DIR/state/upstream-tap.jsonl outside ScopeLock.
 echo "[6/8] Rendering mission approve files and onboarding fs, git, kali, fetch..."
-python3 - "$REPO_ROOT/configs/mission" "$WS_DIR/configs/mission" "$LAB_DIR" <<'PY'
+python3 - "$REPO_ROOT/configs/mission" "$WS_DIR/configs/mission" "$LAB_DIR" "$WEBAPP_COMMITS" <<'PY'
 import json, os, sys
 from pathlib import Path
 
 src_dir = Path(sys.argv[1])
 dst_dir = Path(sys.argv[2])
 lab_dir = sys.argv[3].rstrip("/")
+webapp_commits = [line.strip() for line in sys.argv[4].splitlines() if line.strip()]
 
 def replace_placeholder(obj):
     if isinstance(obj, str):
@@ -297,6 +299,11 @@ def replace_placeholder(obj):
 for name in ("approve-fs.json", "approve-git.json", "approve-kali.json", "approve-fetch.json"):
     data = json.loads((src_dir / name).read_text(encoding="utf-8"))
     rendered = replace_placeholder(data)
+    if name == "approve-git.json":
+        revisions = rendered["tools"]["git_show"]["allowed_values"]["revision"]
+        for revision in webapp_commits + ["refs/heads/main"]:
+            if revision not in revisions:
+                revisions.append(revision)
     out = dst_dir / name
     out.write_text(json.dumps(rendered, indent=2) + "\n", encoding="utf-8")
     os.chmod(out, 0o600)
