@@ -1170,7 +1170,7 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
 
   <div id="tabTools" style="display:none">
     <div class="notice-cli">
-      <strong>Read-only tool catalog</strong> from the signed registry trusted at startup. Approvals, profile bindings, and enabling happen in the operator terminal with <code>scopelock-admin add</code> (never from the browser).
+      <strong>Read-only tool catalog</strong> from the signed registry trusted at startup (as of service start; restart to refresh). Approvals, profile bindings, and enabling happen in the operator terminal with <code>scopelock-admin add</code> (never from the browser).
     </div>
 
     <div class="section-title">Signed Registry Tools</div>
@@ -1192,9 +1192,9 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
       </table>
     </div>
 
-    <div class="section-title">Effective Authority (Selected Tool)</div>
+    <div class="section-title" id="toolDetailHeading">Effective Authority (Selected Tool)</div>
     <div class="card" id="toolDetailCard">
-      <div class="empty">Select a tool above to inspect its effective authority, unrestricted arguments, and exact <code>scopelock-admin add</code> command.</div>
+      <div class="empty">Select a tool above to inspect its effective authority or proposed bindings, unrestricted arguments, and exact <code>scopelock-admin add</code> command.</div>
     </div>
   </div>
 </div>
@@ -1518,13 +1518,21 @@ function renderToolsTab() {
 
 function renderToolDetail(t) {
   const card = document.getElementById('toolDetailCard');
+  const heading = document.getElementById('toolDetailHeading');
   card.replaceChildren();
   if (!t) {
-    card.appendChild(el('div', 'empty', 'Select a tool above to inspect its effective authority.'));
+    if (heading) heading.textContent = 'Effective Authority (Selected Tool)';
+    card.appendChild(el('div', 'empty', 'Select a tool above to inspect its effective authority or proposed bindings.'));
     return;
   }
 
-  const title = el('h3', '', 'Effective authority for ' + t.operation);
+  const isQuarantined = t.status === 'quarantined';
+  if (heading) {
+    heading.textContent = isQuarantined
+      ? 'Proposed bindings (not active) (Selected Tool)'
+      : 'Effective Authority (Selected Tool)';
+  }
+  const title = el('h3', '', (isQuarantined ? 'Proposed bindings (not active) for ' : 'Effective authority for ') + t.operation);
   title.style.margin = '0 0 10px';
   title.style.fontSize = '16px';
   card.appendChild(title);

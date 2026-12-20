@@ -28,11 +28,12 @@ const ApproveFileVersion = 1
 // against live discovered tool definitions and contract hashes; it is never
 // trusted blindly.
 type ApproveFile struct {
-	Version  int                     `json:"version"`
-	Upstream string                  `json:"upstream"`
-	Audience string                  `json:"audience,omitempty"`
-	TTL      string                  `json:"ttl,omitempty"`
-	Tools    map[string]ApprovedTool `json:"tools"`
+	Version        int                     `json:"version"`
+	Upstream       string                  `json:"upstream"`
+	AllowAnonymous bool                    `json:"allow_anonymous,omitempty"`
+	Audience       string                  `json:"audience,omitempty"`
+	TTL            string                  `json:"ttl,omitempty"`
+	Tools          map[string]ApprovedTool `json:"tools"`
 }
 
 // ApprovedTool specifies the operator-reviewed contract pin, bindings, and

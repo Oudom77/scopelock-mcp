@@ -9,7 +9,7 @@ GATEWAY  := $(BIN)/scopelock-gateway
 MOCK     := $(BIN)/mock-tool-server
 DEMO     := $(BIN)/scopelock-demo
 
-.PHONY: help setup build test test-race fuzz vet eval up opencode run run-dynamic issue demo demo-live docker-setup docker-up docker-down clean
+.PHONY: help setup build test test-race fuzz vet eval up opencode run run-dynamic issue demo demo-live demo-real docker-setup docker-up docker-down clean
 
 help:
 	@echo "up           launch after setup: backend + approval UI (:8095) + gateway (:8090)"
@@ -26,6 +26,7 @@ help:
 	@echo "issue        re-issue the 30-minute task capability"
 	@echo "demo         deterministic demo against an in-process lab (no setup needed)"
 	@echo "demo-live    the same demo against the services started by 'make run' or Docker"
+	@echo "demo-real    one-command real-tools demo (filesystem + git MCP servers, isolated workspace)"
 	@echo "docker-setup keys + secrets + pins + capability for Docker Compose deployment"
 	@echo "docker-up    start backend and gateway containers"
 	@echo "clean        remove bin/, task.cap and audit.log (keeps registry and trusted state)"
@@ -89,6 +90,9 @@ demo:
 
 demo-live: build
 	$(DEMO) --gateway http://127.0.0.1:8090 --control http://127.0.0.1:9001
+
+demo-real:
+	scripts/demo/demo-up.sh
 
 docker-setup: build secrets/issuer.key secrets/backend.secret
 	mkdir -p state/disabled

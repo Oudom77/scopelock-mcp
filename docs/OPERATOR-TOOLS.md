@@ -58,10 +58,10 @@ The lab option uses only the embedded definitions and reviewed profiles. Additio
 
 ## Tools page
 
-Mission Control includes a read-only **Tools** tab backed by `GET /operator/tools` (behind the same operator and host-UI authentication as `/operator/activity`). It renders directly from the signed registry manifest the approval service already trusts at startup—never reading unsigned files—and checks runtime drift markers in `state/disabled/` when configured.
+Mission Control includes a read-only **Tools** tab backed by `GET /operator/tools` (behind the same operator and host-UI authentication as `/operator/activity`). It renders directly from the signed registry manifest the approval service already trusts at startup (as of service start; restart to refresh)—never reading unsigned files—and checks runtime drift markers in `state/disabled/` when configured.
 
 - **Status table:** shows each upstream tool's operation (`upstream/tool`), public name, status (`quarantined`, `enabled`, `disabled`, `drifted`, or `reviewed`), effect (`read`/`write`), argument counts, contract hash, and profile digest.
-- **Effective-authority panel:** selecting a tool displays its authority in the same plain words as `scopelock-admin add`, including restricted arguments (with allowed values from the active mission or root policy when available), a prominent **Not restricted by ScopeLock** list for pass-through bounds and free-text `exact` literals, forbidden arguments (`never sent`), and any blocking/unsupported schema reasons.
+- **Authority / proposed-bindings panel:** selecting a tool displays its authority in the same plain words as `scopelock-admin add`—labelled **Effective authority** for active/reviewed tools and **Proposed bindings (not active)** for quarantined tools—including restricted arguments (with allowed values from the active mission or root policy when available), a prominent **Not restricted by ScopeLock** list for pass-through bounds and free-text `exact` literals, forbidden arguments (`never sent`), and any blocking/unsupported schema reasons.
 - **Read-only by design:** no write operations are available from the browser. Approving, binding, or enabling tools always happens from the operator terminal with `scopelock-admin add <upstream> --tools <tool>` (and `scopelock-admin tools disable <upstream/tool>` first for a drifted tool). Upstream-derived text is sanitized against control and bidi characters and rendered as plain text (`textContent`), never raw HTML.
 
 ## Connect a server
