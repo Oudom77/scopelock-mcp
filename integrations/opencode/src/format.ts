@@ -59,7 +59,7 @@ export function remainingSecondsFromIso(expiresAt?: string, fallback?: number): 
   return Math.max(0, Math.floor(fallback ?? 0))
 }
 
-const primitives = new Set(["cidr", "int_set", "id_set", "repo", "path_prefix", "git_ref", "hostname", "enum", "exact"])
+const primitives = new Set(["cidr", "int_set", "id_set", "repo", "path_prefix", "abs_path_prefix", "git_ref", "hostname", "enum", "exact"])
 
 function checkPrimitive(name: string, full: boolean) {
   if (name === "exact" && !full) throw new Error("This primitive requires full review")
