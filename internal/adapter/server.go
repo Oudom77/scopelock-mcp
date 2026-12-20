@@ -23,11 +23,12 @@ import (
 const sessionTTL = 24 * time.Hour
 
 type server struct {
-	ctx     context.Context
-	gateway *firewall.Gateway
-	broker  *broker.Broker
-	client  *approval.Client
-	events  timeline
+	ctx           context.Context
+	gateway       *firewall.Gateway
+	broker        *broker.Broker
+	client        *approval.Client
+	events        timeline
+	agentCeilings *approval.AgentCeilings
 
 	// mu guards registration, mission transitions and proposal indexes.
 	// Never hold it over a network call or while waiting for a decision.
@@ -40,8 +41,8 @@ type server struct {
 }
 
 type member struct {
-	id, hostID, parentID, title, role string
-	mission                           *mission
+	id, hostID, parentID, title, role, agent string
+	mission                                  *mission
 }
 
 type mission struct {
@@ -78,6 +79,11 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 // New creates an authenticated handler. ctx bounds service-side waits, which
 // must survive individual HTTP long-polls but stop at gateway shutdown.
 func New(ctx context.Context, g *firewall.Gateway, secret string) (http.Handler, error) {
+	return NewWithAgentCeilings(ctx, g, secret, nil)
+}
+
+// NewWithAgentCeilings applies administrator grant limits to child sessions.
+func NewWithAgentCeilings(ctx context.Context, g *firewall.Gateway, secret string, ceilings *approval.AgentCeilings) (http.Handler, error) {
 	secret = strings.TrimSpace(secret)
 	if secret == "" || g == nil || ctx == nil {
 		return nil, errors.New("adapter requires a gateway, lifecycle context and bearer secret")
@@ -86,7 +92,7 @@ func New(ctx context.Context, g *firewall.Gateway, secret string) (http.Handler,
 	if b == nil {
 		return nil, errors.New("adapter requires a session broker")
 	}
-	s := &server{ctx: ctx, gateway: g, broker: b, client: client,
+	s := &server{ctx: ctx, gateway: g, broker: b, client: client, agentCeilings: ceilings,
 		hosts: map[string]*member{}, members: map[string]*member{}, contexts: map[string]*mission{},
 		proposals: map[string]*proposal{}, open: map[proposalKey]*proposal{}}
 	mux := http.NewServeMux()
@@ -132,7 +138,10 @@ type registration struct {
 	ID     string `json:"host_session_id"`
 	Parent string `json:"parent_host_session_id,omitempty"`
 	Title  string `json:"title,omitempty"`
+	Agent  string `json:"agent,omitempty"`
 }
+
+var errAgentChanged = errors.New("child session agent changed")
 
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	var in registration
@@ -147,7 +156,11 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	m, token, err := s.registerLocked(in)
 	if err != nil {
 		s.mu.Unlock()
-		fail(w, 409, "registration_failed", "The session or its parent is unavailable or the parent changed.")
+		if errors.Is(err, errAgentChanged) {
+			fail(w, 409, "unknown_agent", "The agent identity does not match this child session.")
+		} else {
+			fail(w, 409, "registration_failed", "The session or its parent is unavailable or the parent changed.")
+		}
 		return
 	}
 	out := object{"session_id": m.id, "session_token": token, "context_id": m.mission.id, "role": m.role}
@@ -176,9 +189,15 @@ func (s *server) registerLocked(in registration) (*member, string, error) {
 		if current.parentID != parentID {
 			return nil, "", session.ErrUnknownSession
 		}
+		if s.agentCeilings != nil && parentID != "" && current.agent != "" && in.Agent != current.agent {
+			return nil, "", errAgentChanged
+		}
 		token, err := reg.RotateToken(current.id)
-		if err == nil && in.Title != "" {
-			current.title = in.Title
+		if err == nil {
+			current.agent = in.Agent
+			if in.Title != "" {
+				current.title = in.Title
+			}
 		}
 		return current, token, err
 	}
@@ -198,7 +217,7 @@ func (s *server) registerLocked(in registration) (*member, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	m := &member{id: sess.ID, hostID: in.ID, parentID: parentID, role: sess.Role, title: in.Title, mission: tree}
+	m := &member{id: sess.ID, hostID: in.ID, parentID: parentID, role: sess.Role, title: in.Title, agent: in.Agent, mission: tree}
 	tree.sessions = append(tree.sessions, m)
 	s.hosts[in.ID], s.members[m.id] = m, m
 	s.events.add(tree.id, m.id, "session", "Session registered.", object{"role": m.role})
