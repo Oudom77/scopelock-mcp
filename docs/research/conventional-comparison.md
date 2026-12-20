@@ -6,7 +6,7 @@ Run from the repository root on a Linux host with Python 3.10 or later and the K
 scripts/mission/conventional-compare.sh
 ```
 
-Use `--gateway-port` and `--approval-port` if the default loopback ports 18090 and 18095 are occupied. The script prints the exact evidence directory under `eval/conventional/results/`. Its exit status is nonzero if a case, independent evidence check, or setup step fails. The directory contains a measured `comparison.md` once case collection begins. Live results are pending the namespace run. The tables here describe the test fixtures and pass criteria.
+Use `--gateway-port` and `--approval-port` if the default loopback ports 18090 and 18095 are occupied. The script prints the exact evidence directory under `eval/conventional/results/`. Its exit status is nonzero if a case, independent evidence check, or setup step fails. The directory contains a measured `comparison.md` once case collection begins. The measured run from 2026-12-20 is kept in [docs/evidence/conventional-comparison-2026-12-20](../evidence/conventional-comparison-2026-12-20/comparison.md). The tables here describe the test fixtures and pass criteria.
 
 ## Method
 

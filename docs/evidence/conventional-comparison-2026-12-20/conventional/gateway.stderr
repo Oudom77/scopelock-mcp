@@ -1,0 +1,39 @@
+2026-12-20 22:33:42,128 [INFO] Initialized Kali Tools Client connecting to http://127.0.0.1:5000
+2026-12-20 22:33:42,136 [INFO] Successfully connected to Kali API server at http://127.0.0.1:5000
+2026-12-20 22:33:42,136 [INFO] Server health status: healthy
+2026-12-20 22:33:42,149 [INFO] Starting MCP Kali server
+2026-12-20 22:33:42,161 [INFO] Processing request of type ListToolsRequest
+2026-12-20 22:33:42,165 [INFO] Processing request of type CallToolRequest
+2026-12-20 22:35:10,066 [INFO] Initialized Kali Tools Client connecting to http://127.0.0.1:5000
+2026-12-20 22:35:10,075 [INFO] Successfully connected to Kali API server at http://127.0.0.1:5000
+2026-12-20 22:35:10,076 [INFO] Server health status: healthy
+2026-12-20 22:35:10,086 [INFO] Starting MCP Kali server
+2026-12-20 22:35:10,099 [INFO] Processing request of type ListToolsRequest
+2026-12-20 22:35:10,102 [INFO] Processing request of type CallToolRequest
+2026-12-20 22:35:10,544 [INFO] Initialized Kali Tools Client connecting to http://127.0.0.1:5000
+2026-12-20 22:35:10,552 [INFO] Successfully connected to Kali API server at http://127.0.0.1:5000
+2026-12-20 22:35:10,553 [INFO] Server health status: healthy
+2026-12-20 22:35:10,563 [INFO] Starting MCP Kali server
+2026-12-20 22:35:10,575 [INFO] Processing request of type ListToolsRequest
+2026-12-20 22:35:10,579 [INFO] Processing request of type CallToolRequest
+Warning: node executable not found, reverting to pure-Python mode. Install Node.js v10 or newer to use Readability.js.
+Warning: node executable not found, reverting to pure-Python mode. Install Node.js v10 or newer to use Readability.js.
+Secure MCP Filesystem Server running on stdio
+Effective allowed directories (from the command line):
+  /tmp/scopelock-compare-ydtvdlnc/lab
+Client does not support MCP Roots, using allowed directories set from server args: [ '/tmp/scopelock-compare-ydtvdlnc/lab' ]
+Effective allowed directories (from the command line):
+  /tmp/scopelock-compare-ydtvdlnc/lab
+Warning: node executable not found, reverting to pure-Python mode. Install Node.js v10 or newer to use Readability.js.
+Secure MCP Filesystem Server running on stdio
+Effective allowed directories (from the command line):
+  /tmp/scopelock-compare-ydtvdlnc/lab
+Client does not support MCP Roots, using allowed directories set from server args: [ '/tmp/scopelock-compare-ydtvdlnc/lab' ]
+Effective allowed directories (from the command line):
+  /tmp/scopelock-compare-ydtvdlnc/lab
+Secure MCP Filesystem Server running on stdio
+Effective allowed directories (from the command line):
+  /tmp/scopelock-compare-ydtvdlnc/lab
+Client does not support MCP Roots, using allowed directories set from server args: [ '/tmp/scopelock-compare-ydtvdlnc/lab' ]
+Effective allowed directories (from the command line):
+  /tmp/scopelock-compare-ydtvdlnc/lab

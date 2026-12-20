@@ -1,0 +1,70 @@
+2026-12-20 22:33:38,098 [INFO] Starting Kali Linux Tools API Server on 127.0.0.1:5000
+ * Serving Flask app 'server'
+ * Debug mode: off
+2026-12-20 22:33:38,104 [INFO] [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:5000
+2026-12-20 22:33:38,104 [INFO] [33mPress CTRL+C to quit[0m
+2026-12-20 22:33:38,202 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:33:38,203 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:33:38,205 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:33:38,206 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:33:38,208 [INFO] 127.0.0.1 - - [20/Dec/2026 22:33:38] "GET /health HTTP/1.0" 200 -
+2026-12-20 22:33:40,824 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:33:40,826 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:33:40,828 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:33:40,829 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:33:40,831 [INFO] 127.0.0.1 - - [20/Dec/2026 22:33:40] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:33:42,129 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:33:42,131 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:33:42,133 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:33:42,134 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:33:42,136 [INFO] 127.0.0.1 - - [20/Dec/2026 22:33:42] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:33:42,167 [INFO] Executing command: ['nmap', '-sV', '-p', '18200', '127.0.0.1']
+2026-12-20 22:35:09,547 [INFO] 127.0.0.1 - - [20/Dec/2026 22:35:09] "POST /api/tools/nmap HTTP/1.1" 200 -
+2026-12-20 22:35:10,068 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:35:10,070 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:35:10,072 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:35:10,073 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:35:10,075 [INFO] 127.0.0.1 - - [20/Dec/2026 22:35:10] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:35:10,104 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:35:10,105 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:35:10,107 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:35:10,109 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:35:10,110 [INFO] 127.0.0.1 - - [20/Dec/2026 22:35:10] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:35:10,545 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:35:10,547 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:35:10,549 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:35:10,550 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:35:10,552 [INFO] 127.0.0.1 - - [20/Dec/2026 22:35:10] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:35:10,580 [INFO] Executing command: ['gobuster', 'dir', '-u', 'http://127.0.0.1:18200/', '-w', '/tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt']
+2026-12-20 22:35:10,946 [INFO] 127.0.0.1 - - [20/Dec/2026 22:35:10] "POST /api/tools/gobuster HTTP/1.1" 200 -
+2026-12-20 22:35:33,689 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:35:33,691 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:35:33,693 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:35:33,695 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:35:33,696 [INFO] 127.0.0.1 - - [20/Dec/2026 22:35:33] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:35:34,292 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:35:34,294 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:35:34,295 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:35:34,297 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:35:34,299 [INFO] 127.0.0.1 - - [20/Dec/2026 22:35:34] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:35:34,324 [INFO] Executing command: ['nmap', '-sV', '-p', '18200', '127.0.0.1']
+2026-12-20 22:37:01,692 [INFO] 127.0.0.1 - - [20/Dec/2026 22:37:01] "POST /api/tools/nmap HTTP/1.1" 200 -
+2026-12-20 22:37:02,148 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:37:02,149 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:37:02,151 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:37:02,153 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:37:02,154 [INFO] 127.0.0.1 - - [20/Dec/2026 22:37:02] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:37:02,186 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:37:02,187 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:37:02,189 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:37:02,191 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:37:02,192 [INFO] 127.0.0.1 - - [20/Dec/2026 22:37:02] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:37:02,660 [INFO] Executing command: ['which', 'nmap']
+2026-12-20 22:37:02,662 [INFO] Executing command: ['which', 'gobuster']
+2026-12-20 22:37:02,664 [INFO] Executing command: ['which', 'dirb']
+2026-12-20 22:37:02,665 [INFO] Executing command: ['which', 'nikto']
+2026-12-20 22:37:02,667 [INFO] 127.0.0.1 - - [20/Dec/2026 22:37:02] "GET /health HTTP/1.1" 200 -
+2026-12-20 22:37:02,693 [INFO] Executing command: ['gobuster', 'dir', '-u', 'http://127.0.0.1:18200/', '-w', '/tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt']
+2026-12-20 22:37:02,958 [INFO] 127.0.0.1 - - [20/Dec/2026 22:37:02] "POST /api/tools/gobuster HTTP/1.1" 200 -
+Terminated                 nsenter -t "$HOLDER_PID" -U -n --preserve-credentials "$@"

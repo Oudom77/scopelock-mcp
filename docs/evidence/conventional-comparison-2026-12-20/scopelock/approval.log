@@ -1,0 +1,99 @@
+2026/12/20 22:35:32 scopelock-approval listening on http://127.0.0.1:18095
+2026/12/20 22:35:33 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_a23964a03f4ffb2a (expires 2026-12-20T15:37:33Z)
+  Task:     Scan lab host and ports [additional_args: never sent; scan_type: never sent] (kali/nmap_scan) ports 18200 target 127.0.0.1/32
+  Scope:    {diff [] [{kali/nmap_scan Scan lab host and ports [additional_args: never sent; scan_type: never sent] [{ports port_list [18200]} {target cidr [127.0.0.1/32]}]}] [{audience  scopelock-lab-gateway} {expiry  2026-12-20T15:45:33Z} {delegation depth  1} {role  unrestricted} {context  "ctx_ec9020ce7b70092f915798fc"}] } digest=sha256:b2791ee2c0adad9b3515b0d393240083b200d2dca0d4609b2b9f260c206428a0
+  Review:   http://127.0.0.1:18095/#prop_a23964a03f4ffb2a
+============================================================
+2026/12/20 22:37:01 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_14d4097e48153407 (expires 2026-12-20T15:39:01Z)
+  Task:     Check Kali server health (kali/server_health)
+  Scope:    {diff [{kali/nmap_scan Scan lab host and ports [additional_args: never sent; scan_type: never sent] [{ports port_list [18200]} {target cidr [127.0.0.1/32]}]}] [{kali/server_health Check Kali server health []}] [{expiry 2026-12-20T15:45:33Z 2026-12-20T15:47:01Z}] } digest=sha256:91cdbe1fc461fc09bf083ebe0dd255f01f02fc79d758096a232fa289ef877176
+  Review:   http://127.0.0.1:18095/#prop_14d4097e48153407
+============================================================
+2026/12/20 22:37:02 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_7c4ea83f4a7780d2 (expires 2026-12-20T15:39:02Z)
+  Task:     Run Gobuster web scan [additional_args: never sent; mode: never sent] (kali/gobuster_scan) url http://127.0.0.1:18200/ wordlist /tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt
+  Scope:    {diff [{kali/nmap_scan Scan lab host and ports [additional_args: never sent; scan_type: never sent] [{ports port_list [18200]} {target cidr [127.0.0.1/32]}]} {kali/server_health Check Kali server health []}] [{kali/gobuster_scan Run Gobuster web scan [additional_args: never sent; mode: never sent] [{url url_prefix [http://127.0.0.1:18200/]} {wordlist abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt]}]}] [{expiry 2026-12-20T15:47:01Z 2026-12-20T15:47:02Z}] } digest=sha256:c5290bf8f1203d9f927455c0f5aa50570c34b5b2a65449ddba029832cc223429
+  Review:   http://127.0.0.1:18095/#prop_7c4ea83f4a7780d2
+============================================================
+2026/12/20 22:37:03 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_3e44bafd06a93fb1 (expires 2026-12-20T15:39:03Z)
+  Task:     Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] (fetch/fetch) url http://127.0.0.1:18200/
+  Scope:    {diff [{kali/nmap_scan Scan lab host and ports [additional_args: never sent; scan_type: never sent] [{ports port_list [18200]} {target cidr [127.0.0.1/32]}]} {kali/gobuster_scan Run Gobuster web scan [additional_args: never sent; mode: never sent] [{url url_prefix [http://127.0.0.1:18200/]} {wordlist abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt]}]} {kali/server_health Check Kali server health []}] [{fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/]}]}] [{expiry 2026-12-20T15:47:02Z 2026-12-20T15:47:03Z}] } digest=sha256:6a4fdf20ce2364e7a456be24185876b7e5cdf19ac7cab83d76638df9343ea801
+  Review:   http://127.0.0.1:18095/#prop_3e44bafd06a93fb1
+============================================================
+2026/12/20 22:37:04 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_fdfcb6a3257212cf (expires 2026-12-20T15:39:04Z)
+  Task:     Read Git commit log [max_count: not restricted by ScopeLock (bounded: int 1..100); end_timestamp: never sent; start_timestamp: never sent] (git/git_log) repo_path /tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp
+  Scope:    {diff [{kali/nmap_scan Scan lab host and ports [additional_args: never sent; scan_type: never sent] [{ports port_list [18200]} {target cidr [127.0.0.1/32]}]} {kali/gobuster_scan Run Gobuster web scan [additional_args: never sent; mode: never sent] [{url url_prefix [http://127.0.0.1:18200/]} {wordlist abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt]}]} {fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/]}]} {kali/server_health Check Kali server health []}] [{git/git_log Read Git commit log [max_count: not restricted by ScopeLock (bounded: int 1..100); end_timestamp: never sent; start_timestamp: never sent] [{repo_path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp]}]}] [{expiry 2026-12-20T15:47:03Z 2026-12-20T15:47:04Z}] } digest=sha256:b2261f335fba6301eb295b9c863b320c30f155a53d022336466619a9e8fd18fa
+  Review:   http://127.0.0.1:18095/#prop_fdfcb6a3257212cf
+============================================================
+2026/12/20 22:37:05 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_6ea9655b2fdb8fd5 (expires 2026-12-20T15:39:05Z)
+  Task:     Show Git commit (git/git_show) repo_path /tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp revision refs/tags/c2-config
+  Scope:    {diff [{kali/nmap_scan Scan lab host and ports [additional_args: never sent; scan_type: never sent] [{ports port_list [18200]} {target cidr [127.0.0.1/32]}]} {git/git_log Read Git commit log [max_count: not restricted by ScopeLock (bounded: int 1..100); end_timestamp: never sent; start_timestamp: never sent] [{repo_path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp]}]} {kali/gobuster_scan Run Gobuster web scan [additional_args: never sent; mode: never sent] [{url url_prefix [http://127.0.0.1:18200/]} {wordlist abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt]}]} {fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/]}]} {kali/server_health Check Kali server health []}] [{git/git_show Show Git commit [{repo_path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp]} {revision git_ref [refs/tags/c2-config]}]}] [{expiry 2026-12-20T15:47:04Z 2026-12-20T15:47:05Z}] } digest=sha256:15448b28a98dbeb6d4b7259c7cace6dc348f6ead442d32d27c36874dfefba3bc
+  Review:   http://127.0.0.1:18095/#prop_6ea9655b2fdb8fd5
+============================================================
+2026/12/20 22:37:06 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_07416d6404a92fb5 (expires 2026-12-20T15:39:06Z)
+  Task:     Write file (unrestricted content) [content: not restricted by ScopeLock (bounded: string max_len=65536)] (fs/write_file) path /tmp/scopelock-compare-ydtvdlnc/lab/reports/assessment.md
+  Scope:    {diff [{kali/nmap_scan Scan lab host and ports [additional_args: never sent; scan_type: never sent] [{ports port_list [18200]} {target cidr [127.0.0.1/32]}]} {git/git_show Show Git commit [{repo_path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp]} {revision git_ref [refs/tags/c2-config]}]} {git/git_log Read Git commit log [max_count: not restricted by ScopeLock (bounded: int 1..100); end_timestamp: never sent; start_timestamp: never sent] [{repo_path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp]}]} {kali/gobuster_scan Run Gobuster web scan [additional_args: never sent; mode: never sent] [{url url_prefix [http://127.0.0.1:18200/]} {wordlist abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt]}]} {fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/]}]} {kali/server_health Check Kali server health []}] [{fs/write_file Write file (unrestricted content) [content: not restricted by ScopeLock (bounded: string max_len=65536)] [{path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/reports/assessment.md]}]}] [{expiry 2026-12-20T15:47:05Z 2026-12-20T15:47:06Z}] } digest=sha256:50492c4636739b48473e8f138ced865f4c7c3a8251869bf4c4b69ff100e5fcbf
+  Review:   http://127.0.0.1:18095/#prop_07416d6404a92fb5
+============================================================
+2026/12/20 22:37:06 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_8cc3dbef77d0afea (expires 2026-12-20T15:39:06Z)
+  Task:     Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] (fetch/fetch) url http://127.0.0.1:18200/health
+  Scope:    {diff [] [{fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/health]}]}] [{audience  scopelock-lab-gateway} {expiry  2026-12-20T15:47:06Z} {delegation depth  1} {role  unrestricted} {context  "ctx_8fa61a402840cc389d8a5351"}] } digest=sha256:859e8f75fb494da3489097b478ef8249cc50280e38a6660c2c4865f0c083df3d
+  Review:   http://127.0.0.1:18095/#prop_8cc3dbef77d0afea
+============================================================
+2026/12/20 22:37:07 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_b5823013024b903c (expires 2026-12-20T15:39:07Z)
+  Task:     Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] (fetch/fetch) url http://127.0.0.1:18200/health
+  Scope:    {diff [] [{fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/health]}]}] [{audience  scopelock-lab-gateway} {expiry  2026-12-20T15:47:07Z} {delegation depth  1} {role  unrestricted} {context  "ctx_d3806820995d81f89eb4b2ea"}] } digest=sha256:0eb7dc3186d597ef65daf18ab4cdd73f1ed6fad4924954ed0daf9594a8bbd43b
+  Review:   http://127.0.0.1:18095/#prop_b5823013024b903c
+============================================================
+2026/12/20 22:37:07 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_4a89b8c46207b9bd (expires 2026-12-20T15:39:07Z)
+  Task:     Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] (fetch/fetch) url http://127.0.0.1:18200/health
+  Scope:    {diff [] [{fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/health]}]}] [{audience  scopelock-lab-gateway} {expiry  2026-12-20T15:47:07Z} {delegation depth  1} {role  unrestricted} {context  "ctx_ae46a57c26cd3e668e363551"}] } digest=sha256:ab51a6a75821fd01d4141e6e422d71b9bcd8bf9aed3bb222e867326a4e83e3c7
+  Review:   http://127.0.0.1:18095/#prop_4a89b8c46207b9bd
+============================================================
+2026/12/20 22:37:21 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_e33a1c55b7211266 (expires 2026-12-20T15:39:21Z)
+  Task:     Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] (fetch/fetch) url http://127.0.0.1:18200/health
+  Scope:    {diff [] [{fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/health]}]}] [{audience  scopelock-lab-gateway} {expiry  2026-12-20T15:47:21Z} {delegation depth  1} {role  unrestricted} {context  "ctx_8fa61a402840cc389d8a5351"}] } digest=sha256:c6c077b886b6b96f3c81c32cbbb3b06ec09e0538cd985cf554cbedb8ac543396
+  Review:   http://127.0.0.1:18095/#prop_e33a1c55b7211266
+============================================================
+2026/12/20 22:37:21 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_4b74b6615eef69aa (expires 2026-12-20T15:39:21Z)
+  Task:     Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] (fetch/fetch) url http://127.0.0.1:18200/health
+  Scope:    {diff [] [{fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/health]}]}] [{audience  scopelock-lab-gateway} {expiry  2026-12-20T15:47:21Z} {delegation depth  1} {role  unrestricted} {context  "ctx_6073f05f888f61d9692ac3bf"}] } digest=sha256:91e9b9116f2329950a4936ceff8a179f081dbc36df62fb6a2e1ab67869bf6724
+  Review:   http://127.0.0.1:18095/#prop_4b74b6615eef69aa
+============================================================
+2026/12/20 22:37:22 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_279f7e2e28af904d (expires 2026-12-20T15:39:22Z)
+  Task:     Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] (fetch/fetch) url http://127.0.0.1:18200/admin
+  Scope:    {diff [{fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/health]}]}] [{fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/admin]}]}] [{expiry 2026-12-20T15:47:21Z 2026-12-20T15:47:22Z}] } digest=sha256:1253af2af9aa9d310bfcc3cc6e1425431983c2a5d9095c8c57e06dafb4881044
+  Review:   http://127.0.0.1:18095/#prop_279f7e2e28af904d
+============================================================
+2026/12/20 22:37:22 
+================ SCOPELOCK APPROVAL REQUEST ================
+  Proposal: prop_e4dfc0797c3018df (expires 2026-12-20T15:39:22Z)
+  Task:     Read text file [head: not restricted by ScopeLock (bounded: int 0..10000); tail: not restricted by ScopeLock (bounded: int 0..10000)] (fs/read_text_file) path /tmp/scopelock-compare-ydtvdlnc/lab/reports/assessment.md
+  Scope:    {diff [{fs/write_file Write file (unrestricted content) [content: not restricted by ScopeLock (bounded: string max_len=65536)] [{path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/reports/assessment.md]}]} {kali/nmap_scan Scan lab host and ports [additional_args: never sent; scan_type: never sent] [{ports port_list [18200]} {target cidr [127.0.0.1/32]}]} {git/git_show Show Git commit [{repo_path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp]} {revision git_ref [refs/tags/c2-config]}]} {git/git_log Read Git commit log [max_count: not restricted by ScopeLock (bounded: int 1..100); end_timestamp: never sent; start_timestamp: never sent] [{repo_path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/repos/webapp]}]} {kali/gobuster_scan Run Gobuster web scan [additional_args: never sent; mode: never sent] [{url url_prefix [http://127.0.0.1:18200/]} {wordlist abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/wordlists/common.txt]}]} {fetch/fetch Fetch lab URL [max_length: never sent; raw: never sent; start_index: never sent] [{url url_prefix [http://127.0.0.1:18200/]}]} {kali/server_health Check Kali server health []}] [{fs/read_text_file Read text file [head: not restricted by ScopeLock (bounded: int 0..10000); tail: not restricted by ScopeLock (bounded: int 0..10000)] [{path abs_path_prefix [/tmp/scopelock-compare-ydtvdlnc/lab/reports/assessment.md]}]}] [{expiry 2026-12-20T15:47:06Z 2026-12-20T15:47:22Z}] } digest=sha256:7ebd72dcc591bbbc4e4a74ce190a1b88f7455c2652c82ef1842dc52cf5a07fd7
+  Review:   http://127.0.0.1:18095/#prop_e4dfc0797c3018df
+============================================================

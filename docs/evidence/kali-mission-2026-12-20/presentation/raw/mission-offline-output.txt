@@ -1,0 +1,33 @@
+=== RUN   TestMissionOfflineAttenuationKali
+=== RUN   TestMissionOfflineAttenuationKali/01_start_lab
+    mission_offline_test.go:125: Loopback lab ready. Reviewed Kali and fetch tools registered behind upstream-tap.py.
+=== RUN   TestMissionOfflineAttenuationKali/02_issue_root
+2026/12/21 02:10:09 {"principal":"operator","time":"2026-12-20T19:10:09.652961926Z","request_id":"dec_56012094f512b614","endpoint":"/operator/decide","tool":"operator_decide","category":"APPROVAL_GRANTED","outcome":"allow","params":{"approve":true,"edited":false,"proposal_id":"prop_8bd8230a80c74971","status":"approved","via":"operator"},"capability_id":"f5cf4ea549fd690f","session_id":"sess_orch_4b2643a47c26db65148d6b91","context_id":"ctx_77ca4f224d269e364a01a146","tool_contract":{"status":"not_checked"},"backend_attempted":false}
+    mission_offline_test.go:226: Issuer online. Approved a 15m0s web mission for fetch, gobuster_scan and nmap_scan on the lab app.
+=== RUN   TestMissionOfflineAttenuationKali/03_stop_issuer
+    mission_offline_test.go:247: Issuer stopped. Health check returned connection refused and the temporary signing key was removed.
+=== RUN   TestMissionOfflineAttenuationKali/04_attenuate_child
+    mission_offline_test.go:276: web-prober received a 2m0s worker grant for fetch http://127.0.0.1:18200/admin with 0 upstream calls.
+=== RUN   TestMissionOfflineAttenuationKali/05_worker_calls
+    mission_offline_test.go:335: GET /admin logged (+1 upstream call). Fetch /, nmap_scan and gobuster_scan denied (+0 each).
+=== RUN   TestMissionOfflineAttenuationKali/06_reject_widening
+    mission_offline_test.go:366: App root URL, longer TTL, nmap_scan and canary origin all rejected offline (+0 upstream calls).
+=== RUN   TestMissionOfflineAttenuationKali/07_check_evidence
+    mission_offline_test.go:374: Canary log stayed empty. No component attempted to contact the stopped issuer (0 connection attempts).
+--- PASS: TestMissionOfflineAttenuationKali (9.37s)
+    --- PASS: TestMissionOfflineAttenuationKali/01_start_lab (2.54s)
+    --- PASS: TestMissionOfflineAttenuationKali/02_issue_root (0.06s)
+    --- PASS: TestMissionOfflineAttenuationKali/03_stop_issuer (0.00s)
+    --- PASS: TestMissionOfflineAttenuationKali/04_attenuate_child (0.01s)
+    --- PASS: TestMissionOfflineAttenuationKali/05_worker_calls (1.43s)
+    --- PASS: TestMissionOfflineAttenuationKali/06_reject_widening (0.05s)
+    --- PASS: TestMissionOfflineAttenuationKali/07_check_evidence (0.00s)
+PASS
+ok  	scopelock-mcp/tests/realtools	9.380s
+PASS 01_start_lab
+PASS 02_issue_root
+PASS 03_stop_issuer
+PASS 04_attenuate_child
+PASS 05_worker_calls
+PASS 06_reject_widening
+PASS 07_check_evidence
