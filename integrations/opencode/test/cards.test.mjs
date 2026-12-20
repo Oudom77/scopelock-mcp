@@ -158,8 +158,8 @@ test("friendly mission card shows folders, hides technical scalars and keeps ful
     ],
   }
   const lines = formatFriendlyLines(diff, "/home/u")
-  assert.equal(lines[0], "Allow the agent to:")
-  assert.equal(lines[1], "• List directory")
+  assert.equal(lines[0], "The agent is asking permission to:")
+  assert.equal(lines[1], "• List directory  (fs/list_directory)")
   assert.equal(lines[2], "    Folder: ~/lab/evidence")
   const text = lines.join("\n")
   assert.match(text, /^Mission ends: \d\d:\d\d \(in [^)]+\)$/m)
@@ -171,6 +171,32 @@ test("friendly mission card shows folders, hides technical scalars and keeps ful
   assert.throws(() => formatFriendlyLines(bad, "/home/u"), /Unsupported approval primitive/)
   const full = { mode: "full", full: JSON.stringify(proposal.proposed_scope) }
   assert.deepEqual(formatFriendlyLines(full, "/home/u"), formatDiffLines(full))
+})
+
+test("friendly mission card shows expiry extension as old → new and expand wording", () => {
+  const before = new Date(Date.now() + 5 * 60000).toISOString()
+  const after = new Date(Date.now() + 65 * 60000).toISOString()
+  const hhmm = (iso) => {
+    const d = new Date(iso)
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")
+  }
+  const diff = {
+    mode: "diff",
+    current: [{
+      op: "fs/list_directory", verb: "List directory",
+      fields: [{ field: "path", primitive: "abs_path_prefix", display: ["/home/u/lab"] }],
+    }],
+    add: [{
+      op: "fs/write_file", verb: "Write file",
+      fields: [{ field: "path", primitive: "abs_path_prefix", display: ["/home/u/lab/new.txt"] }],
+    }],
+    changes: [{ field: "expiry", before, after }],
+  }
+  const text = formatFriendlyLines(diff, "/home/u").join("\n")
+  assert.match(text, /^The agent is asking for more access:$/m)
+  assert.match(text, /^• Write file  \(fs\/write_file\)$/m)
+  assert.match(text, /^    Folder: ~\/lab\/new\.txt$/m)
+  assert.match(text, new RegExp(`^Mission ends: ${hhmm(before)} → ${hhmm(after)} \\(in [^)]+\\)$`, "m"))
 })
 
 test("friendly mission card shows real scope modifications but hides new-mission baseline", () => {

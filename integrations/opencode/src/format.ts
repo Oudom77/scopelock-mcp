@@ -128,14 +128,21 @@ function shortenHome(value: string, home?: string): string {
   return quoted ? '"' + out + '"' : out
 }
 
-function formatExpiryLine(value: string): string {
+function localHHMM(value: string): string | null {
   const ms = Date.parse(value)
-  if (!Number.isFinite(ms)) return "Mission ends: " + value
+  if (!Number.isFinite(ms)) return null
   const d = new Date(ms)
-  const hh = String(d.getHours()).padStart(2, "0")
-  const mm = String(d.getMinutes()).padStart(2, "0")
-  const seconds = Math.max(0, Math.floor((ms - Date.now()) / 1000))
-  return `Mission ends: ${hh}:${mm} (in ${formatDurationLabel(seconds)})`
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")
+}
+
+function formatExpiryLine(before: string, after: string): string {
+  const end = Date.parse(after)
+  const start = before ? localHHMM(before) : null
+  const newTime = localHHMM(after)
+  if (!Number.isFinite(end) || !newTime) return "Mission ends: " + after
+  const seconds = Math.max(0, Math.floor((end - Date.now()) / 1000))
+  const when = start ? `${start} → ${newTime}` : newTime
+  return `Mission ends: ${when} (in ${formatDurationLabel(seconds)})`
 }
 
 export function formatFriendlyLines(diff: ScopeDiff, home?: string): string[] {
@@ -143,16 +150,20 @@ export function formatFriendlyLines(diff: ScopeDiff, home?: string): string[] {
   if (diff.mode === "full") return raw
   const homeDir = home ?? process.env.HOME
   const lines: string[] = []
-  if (diff.add.length > 0) lines.push("Allow the agent to:")
+  if (diff.add.length > 0 || diff.current.length > 0) {
+    lines.push(diff.current.length > 0
+      ? "The agent is asking for more access:"
+      : "The agent is asking permission to:")
+  }
   for (const grant of diff.add) {
-    lines.push("• " + grant.verb)
+    lines.push("• " + grant.verb + "  (" + grant.op + ")")
     for (const f of grant.fields) {
       const values = f.display.map((v) => shortenHome(v, homeDir)).join(", ")
       lines.push("    " + friendlyLabel(f.field, f.primitive, f.display.length) + ": " + values)
     }
   }
   const expiry = diff.changes.find((c) => c.field === "expiry")
-  if (expiry) lines.push(formatExpiryLine(expiry.after))
+  if (expiry) lines.push(formatExpiryLine(expiry.before, expiry.after))
   for (const c of diff.changes) {
     if (c.field === "expiry" || !c.before) continue
     lines.push("Changes " + c.field + ": " + shortenHome(c.before, homeDir) + " → " + shortenHome(c.after, homeDir))
