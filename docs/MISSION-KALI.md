@@ -33,7 +33,7 @@ The lab directory `<lab>` (default `$HOME/.cache/scopelock-mission/lab`) contain
 
 - `reports/` — the writable report target.
 - `repos/webapp` — a synthetic git repository created by `scripts/mission/make-webapp-repo.sh` (4 commits, branch `main`, synthetic leaked key `LABKEY-7f3a-synthetic-not-real` in history).
-- `wordlists/common.txt` — a small synthetic gobuster wordlist created by `mission-up.sh` (mode 0644 in a 0755 directory).
+- `wordlists/common.txt` — a small synthetic gobuster wordlist created by `mission-up.sh` (mode 0444 in a 0555 directory, since `abs_path_prefix` checks names only: `mission-up.sh` fails if any entry is not a regular file with link count 1, `mission-check.sh` verifies this, and `mission-probe-deny.sh` probes `wordlist=/etc/passwd`, denied `outside_ceiling`).
 - `private/canary.txt` — synthetic canary text, outside the mission ceiling and never readable by the mission.
 
 The lab ports are checked from outside the namespace and are not reachable there.

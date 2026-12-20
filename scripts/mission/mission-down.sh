@@ -10,6 +10,22 @@ lab_validate_root "${SCOPELOCK_MISSION_DIR:-$HOME/.cache/scopelock-mission}" "$R
 WS_DIR="$LAB_ROOT/ws"
 [[ -e "$LAB_ROOT" || -L "$LAB_ROOT" ]] || exit 0
 lab_check_root_dir "$LAB_ROOT"
+
+status=0
+
+# The wordlist directory is read-only while the mission runs; restore owner
+# write before the workspace check so the mission root can still be deleted
+# afterwards with rm -rf even if workspace creation never finished.
+WORDLISTS_DIR="$LAB_ROOT/lab/wordlists"
+if [[ -e "$WORDLISTS_DIR" || -L "$WORDLISTS_DIR" ]]; then
+  if [[ ! -L "$WORDLISTS_DIR" && -d "$WORDLISTS_DIR" ]]; then
+    chmod u+w -- "$WORDLISTS_DIR" || status=$?
+    if [[ -f "$WORDLISTS_DIR/common.txt" && ! -L "$WORDLISTS_DIR/common.txt" ]]; then
+      chmod u+w -- "$WORDLISTS_DIR/common.txt" || status=$?
+    fi
+  fi
+fi
+
 [[ -e "$WS_DIR" || -L "$WS_DIR" ]] || exit 0
 lab_check_root_dir "$WS_DIR"
 
@@ -17,7 +33,6 @@ STATE_DIR="$WS_DIR/state"
 [[ -e "$STATE_DIR" || -L "$STATE_DIR" ]] || exit 0
 lab_check_root_dir "$STATE_DIR"
 
-status=0
 PID_DIR="$STATE_DIR/pids"
 if [[ -e "$PID_DIR" || -L "$PID_DIR" ]]; then
   lab_check_root_dir "$PID_DIR"
@@ -76,4 +91,5 @@ if [[ -e "$KALI_STATE" || -L "$KALI_STATE" ]]; then
   lab_check_root_dir "$KALI_STATE"
   "$SCRIPT_DIR/kali/lab-down.sh" "$KALI_STATE" || status=$?
 fi
+
 exit "$status"

@@ -238,8 +238,24 @@ tmp
 dev
 EOF
 )
-chmod 0755 "$LAB_DIR/wordlists"
-chmod 0644 "$LAB_DIR/wordlists/common.txt"
+chmod 0444 "$LAB_DIR/wordlists/common.txt"
+chmod 0555 "$LAB_DIR/wordlists"
+
+# abs_path_prefix validates path names lexically, so a symlink, hard link or
+# non-regular entry inside the granted directory could redirect reads outside
+# it. Every entry must be a regular file with link count 1.
+wordlist_problems=()
+while IFS= read -r -d '' entry; do
+  if [[ -L "$entry" || ! -f "$entry" ]]; then
+    wordlist_problems+=("not a regular file: ${entry#"$LAB_DIR"/}")
+  elif [[ "$(stat -c '%h' -- "$entry")" != "1" ]]; then
+    wordlist_problems+=("link count is not 1: ${entry#"$LAB_DIR"/}")
+  fi
+done < <(find "$LAB_DIR/wordlists" -mindepth 1 -print0)
+if [[ "${#wordlist_problems[@]}" -gt 0 ]]; then
+  echo "error: invalid wordlist directory $LAB_DIR/wordlists: ${wordlist_problems[*]}" >&2
+  exit 1
+fi
 
 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
   "$SCRIPT_DIR/make-webapp-repo.sh" "$LAB_DIR/repos/webapp"

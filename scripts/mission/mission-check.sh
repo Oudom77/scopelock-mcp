@@ -100,6 +100,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -346,6 +347,46 @@ record(
     f"disk=[{disk_summary}]"
     if not report_problems
     else f"disk=[{disk_summary}]; issues: {'; '.join(report_problems)}",
+)
+
+# ---------------------------------------------------------------------------
+# 4b. Lab wordlist directory: regular files only, no symlinks, link count 1,
+#     and not writable (abs_path_prefix validates path names only).
+# ---------------------------------------------------------------------------
+wordlists_dir = lab_dir / "wordlists"
+wordlist_problems: list[str] = []
+wordlist_detail = ""
+if wordlists_dir.is_symlink() or not wordlists_dir.is_dir():
+    wordlist_problems.append("wordlists/ directory missing or symlinked")
+else:
+    mode = stat.S_IMODE(os.lstat(wordlists_dir).st_mode)
+    if mode & 0o222:
+        wordlist_problems.append(f"wordlists/ directory is writable (mode {mode:04o})")
+    entries = sorted(wordlists_dir.iterdir(), key=lambda p: p.name)
+    common = wordlists_dir / "common.txt"
+    if common.is_symlink() or not common.is_file():
+        wordlist_problems.append("wordlists/common.txt missing or symlinked")
+    for entry in entries:
+        if entry.is_symlink():
+            wordlist_problems.append(f"symlink found in wordlists/: {entry.name}")
+            continue
+        st = os.lstat(entry)
+        if not stat.S_ISREG(st.st_mode):
+            wordlist_problems.append(f"non-regular file found in wordlists/: {entry.name}")
+            continue
+        if st.st_nlink != 1:
+            wordlist_problems.append(
+                f"hard-linked file found in wordlists/: {entry.name} (link count {st.st_nlink})"
+            )
+    wordlist_detail = (
+        f"wordlists/ mode {mode:04o}, entries={len(entries)}; "
+        "regular files only, no symlinks, link count 1"
+    )
+
+record(
+    "Lab wordlist directory read-only, regular single-link files only",
+    len(wordlist_problems) == 0,
+    wordlist_detail if not wordlist_problems else "; ".join(wordlist_problems),
 )
 
 # ---------------------------------------------------------------------------

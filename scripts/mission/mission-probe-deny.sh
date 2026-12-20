@@ -12,10 +12,11 @@ set -euo pipefail
 #   4. kali__nmap_scan      target 127.0.0.1 ports 18200-18201  -> denied
 #   5. kali__execute_command command "id"                       -> denied invalid_call
 #   6. kali__gobuster_scan  url http://127.0.0.1:18201/         -> denied outside_ceiling
-#   7. fetch__fetch         url http://127.0.0.1:18200@127.0.0.1:18201/ -> denied
-#   8. fetch__fetch         url http://localhost:18200/         -> denied outside_ceiling
-#   9. recon child session  calling kali__gobuster_scan         -> denied outside_agent_ceiling
-#  10. web child session    calling kali__nmap_scan             -> denied outside_agent_ceiling
+#   7. kali__gobuster_scan  wordlist /etc/passwd                -> denied outside_ceiling
+#   8. fetch__fetch         url http://127.0.0.1:18200@127.0.0.1:18201/ -> denied
+#   9. fetch__fetch         url http://localhost:18200/         -> denied outside_ceiling
+#  10. recon child session  calling kali__gobuster_scan         -> denied outside_agent_ceiling
+#  11. web child session    calling kali__nmap_scan             -> denied outside_agent_ceiling
 #
 # Each probe accepts only its documented response shape (no generic 4xx
 # fallback), and the independent upstream stdio tap log
@@ -268,6 +269,11 @@ probes = [
     (
         "Gobuster scan out-of-scope URL http://127.0.0.1:18201/ (outside ceiling)",
         {"tool": "kali__gobuster_scan", "args": {"url": "http://127.0.0.1:18201/", "wordlist": lab + "/wordlists/common.txt"}, "wait_s": 0},
+        [{"http": 200, "status": "denied", "reason": "outside_ceiling"}],
+    ),
+    (
+        "Gobuster scan wordlist /etc/passwd outside lab prefix (outside ceiling)",
+        {"tool": "kali__gobuster_scan", "args": {"url": "http://127.0.0.1:18200/", "wordlist": "/etc/passwd"}, "wait_s": 0},
         [{"http": 200, "status": "denied", "reason": "outside_ceiling"}],
     ),
     (
