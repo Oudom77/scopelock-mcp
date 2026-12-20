@@ -1,0 +1,44 @@
+ok  	scopelock-mcp/cmd/mock-github-server	(cached)
+?   	scopelock-mcp/cmd/mock-security-server	[no test files]
+?   	scopelock-mcp/cmd/mock-tool-server	[no test files]
+ok  	scopelock-mcp/cmd/scopelock	(cached)
+ok  	scopelock-mcp/cmd/scopelock-admin	(cached)
+ok  	scopelock-mcp/cmd/scopelock-approval	(cached)
+?   	scopelock-mcp/cmd/scopelock-demo	[no test files]
+ok  	scopelock-mcp/cmd/scopelock-gateway	(cached)
+?   	scopelock-mcp/configs/tools	[no test files]
+ok  	scopelock-mcp/eval	(cached)
+?   	scopelock-mcp/eval/cmd/scopelock-eval	[no test files]
+ok  	scopelock-mcp/eval/external/agentdojo	(cached)
+ok  	scopelock-mcp/internal/adapter	(cached)
+ok  	scopelock-mcp/internal/approval	(cached)
+ok  	scopelock-mcp/internal/audit	(cached)
+ok  	scopelock-mcp/internal/auth	(cached)
+ok  	scopelock-mcp/internal/backend	(cached)
+ok  	scopelock-mcp/internal/broker	(cached)
+ok  	scopelock-mcp/internal/compile	(cached)
+ok  	scopelock-mcp/internal/conformance	(cached)
+ok  	scopelock-mcp/internal/delegation	(cached)
+ok  	scopelock-mcp/internal/firewall	(cached)
+?   	scopelock-mcp/internal/labenv	[no test files]
+?   	scopelock-mcp/internal/launcher	[no test files]
+?   	scopelock-mcp/internal/mcpclient	[no test files]
+?   	scopelock-mcp/internal/mocktool	[no test files]
+ok  	scopelock-mcp/internal/onboard	(cached)
+ok  	scopelock-mcp/internal/policy	(cached)
+ok  	scopelock-mcp/internal/primitive	(cached)
+ok  	scopelock-mcp/internal/profile	(cached)
+?   	scopelock-mcp/internal/profile/profiletest	[no test files]
+ok  	scopelock-mcp/internal/registry	(cached)
+ok  	scopelock-mcp/internal/revocation	(cached)
+ok  	scopelock-mcp/internal/session	(cached)
+ok  	scopelock-mcp/internal/statefile	(cached)
+ok  	scopelock-mcp/internal/strictjson	(cached)
+?   	scopelock-mcp/internal/testcap	[no test files]
+ok  	scopelock-mcp/internal/toolcontract	(cached)
+ok  	scopelock-mcp/tests	(cached)
+ok  	scopelock-mcp/tests/bench	0.003s [no tests to run]
+ok  	scopelock-mcp/tests/boundary	(cached)
+ok  	scopelock-mcp/tests/delegation	(cached)
+ok  	scopelock-mcp/tests/github	(cached)
+ok  	scopelock-mcp/tests/realtools	(cached)

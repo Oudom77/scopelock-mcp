@@ -1,0 +1,47 @@
+SCRIPTED DEMONSTRATION - no language model. Real gateway, real Kali MCP tools, isolated loopback lab.
+
+startup | Prepare the isolated lab and start ScopeLock
+
+Human approval | Review a scan limited to the lab app
+Pending Mission Card for web | Kali gobuster_scan, http://127.0.0.1:18200/ with lab wordlist /tmp/scopelock-present.eVRAUC/lab/wordlists/common.txt only
+  Review expires 2026-12-20 23:03:23 UTC
+  Mission expires 2026-12-20 23:11:23 UTC
+  Mission Control http://127.0.0.1:8095/
+AUTO-APPROVED (rehearsal mode)
+
+Authorized scan | Scan http://127.0.0.1:18200/ with lab wordlist /tmp/scopelock-present.eVRAUC/lab/wordlists/common.txt
+  /health (HTTP 200)
+  /robots.txt (HTTP 200)
+  /admin (HTTP 200)
+  /.git/config (HTTP 200)
+
+Denied scan | Ask the same tool to scan http://127.0.0.1:18201/ from lead
+  outside_ceiling | This request exceeds the administrator's limits.
+
+Offline narrowing | Narrow a worker grant after stopping the issuer
+  PASS 01_start_lab
+  PASS 02_issue_root
+  PASS 03_stop_issuer
+  PASS 04_attenuate_child
+  PASS 05_worker_calls
+  PASS 06_reject_widening
+  PASS 07_check_evidence
+
+Independent evidence | Check which requests reached the lab
+  Upstream tools/call, authorized 0 -> 1 (+1)
+  Upstream tools/call, denied     1 -> 1 (+0)
+  Canary log lines                0
+  Kali API Executing command      1 excluding 8 health checks after startup
+  Kali API /api/command lines     0
+  Executing command: ['gobuster', 'dir', '-u', 'http://127.0.0.1:18200/', '-w', '/tmp/scopelock-present.eVRAUC/lab/wordlists/common.txt']
+
+Phase                            Elapsed
+----------------------------------------
+startup                           3.75 s
+Human approval                    0.02 s
+Authorized scan                   0.97 s
+Denied scan                       0.00 s
+Offline narrowing                 8.43 s
+Independent evidence              0.00 s
+Total after startup               9.43 s
+lab-down: stopped recorded PIDs in /tmp/scopelock-present.eVRAUC/ws/state/kali

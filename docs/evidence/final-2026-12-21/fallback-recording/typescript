@@ -1,0 +1,43 @@
+Script started on 2026-12-21 06:02:55+07:00 [COMMAND="exec "$SCOPELOCK_PRESENT_ENTRY" --auto-approve" <not executed on terminal>]
+SCRIPTED DEMONSTRATION - no language model. Real gateway, real Kali MCP tools, isolated loopback lab.
+
+startup | Prepare the isolated lab and start ScopeLock
+
+Human approval | Review a scan limited to the lab app
+Pending Mission Card for web | Kali gobuster_scan, http://127.0.0.1:18200/ with lab wordlist /tmp/scopelock-present.yvOxhs/lab/wordlists/common.txt only
+  Review expires 2026-12-20 23:04:58 UTC
+  Mission expires 2026-12-20 23:12:58 UTC
+  Mission Control http://127.0.0.1:8095/
+AUTO-APPROVED (rehearsal mode)
+
+Authorized scan | Scan http://127.0.0.1:18200/ with lab wordlist /tmp/scopelock-present.yvOxhs/lab/wordlists/common.txt
+  /robots.txt (HTTP 200)
+  /health (HTTP 200)
+  /admin (HTTP 200)
+  /.git/config (HTTP 200)
+
+Denied scan | Ask the same tool to scan http://127.0.0.1:18201/ from lead
+  outside_ceiling | This request exceeds the administrator's limits.
+
+Offline narrowing skipped. Time not measured. Use --offline to include it.
+
+Independent evidence | Check which requests reached the lab
+  Upstream tools/call, authorized 0 -> 1 (+1)
+  Upstream tools/call, denied     1 -> 1 (+0)
+  Canary log lines                0
+  Kali API Executing command      1 excluding 8 health checks after startup
+  Kali API /api/command lines     0
+  Executing command: ['gobuster', 'dir', '-u', 'http://127.0.0.1:18200/', '-w', '/tmp/scopelock-present.yvOxhs/lab/wordlists/common.txt']
+
+Phase                            Elapsed
+----------------------------------------
+startup                           3.13 s
+Human approval                    0.04 s
+Authorized scan                   0.92 s
+Denied scan                       0.00 s
+Offline narrowing           not measured
+Independent evidence              0.00 s
+Total after startup               0.97 s
+lab-down: stopped recorded PIDs in /tmp/scopelock-present.yvOxhs/ws/state/kali
+
+Script done on 2026-12-21 06:03:05+07:00 [COMMAND_EXIT_CODE="0"]
