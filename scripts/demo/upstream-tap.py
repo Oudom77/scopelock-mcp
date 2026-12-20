@@ -20,10 +20,29 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 PATH_KEYS = frozenset({"path", "repo_path", "source", "destination", "paths", "directory", "dir"})
 CONTENT_KEYS = frozenset({"content"})
+
+
+def write_all(stream: BinaryIO, data: bytes, what: str) -> None:
+    """Write every byte of data, raising if the stream cannot accept it all."""
+    view = memoryview(data)
+    while view:
+        written = stream.write(view)
+        if written is None or written <= 0:
+            raise OSError(f"short write to {what} (write returned {written!r})")
+        view = view[written:]
+    stream.flush()
+
+
+def stderr_line(text: str) -> None:
+    """Best-effort diagnostic write to stderr; never raises."""
+    try:
+        write_all(sys.stderr.buffer, text.encode("utf-8"), "stderr")
+    except Exception:
+        pass
 
 
 def extract_paths(obj: Any, key: str = "") -> list[str]:
@@ -133,7 +152,7 @@ def parse_args(argv: list[str]) -> tuple[str, str, list[str]]:
             upstream = argv[i + 1]
             i += 2
             continue
-        sys.stderr.write(f"upstream-tap.py: unknown argument {arg!r}\n")
+        stderr_line(f"upstream-tap.py: unknown argument {arg!r}\n")
         sys.exit(2)
     return log_path, upstream, []
 
@@ -141,7 +160,7 @@ def parse_args(argv: list[str]) -> tuple[str, str, list[str]]:
 def main() -> int:
     log_path, upstream, cmd = parse_args(sys.argv[1:])
     if not cmd:
-        sys.stderr.write("Usage: upstream-tap.py --log <path> --upstream <name> -- <cmd> [args...]\n")
+        stderr_line("Usage: upstream-tap.py --log <path> --upstream <name> -- <cmd> [args...]\n")
         return 2
 
     proc = subprocess.Popen(
@@ -155,7 +174,12 @@ def main() -> int:
 
     stop_event = threading.Event()
     stdin_done = threading.Event()
+    forward_failed = threading.Event()
     log_warning_shown = False
+
+    def note_forward_failure(exc: BaseException) -> None:
+        forward_failed.set()
+        stderr_line(f"upstream-tap.py: forwarding failed: {exc}\n")
 
     def pump_stdout() -> None:
         out_buf = sys.stdout.buffer
@@ -164,8 +188,7 @@ def main() -> int:
                 chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(4096)
                 if not chunk:
                     break
-                out_buf.write(chunk)
-                out_buf.flush()
+                write_all(out_buf, chunk, "stdout")
         except (BrokenPipeError, OSError):
             pass
 
@@ -186,15 +209,14 @@ def main() -> int:
                 except Exception as exc:
                     if not log_warning_shown:
                         log_warning_shown = True
-                        try:
-                            sys.stderr.write(f"upstream-tap.py: tap log write failed: {exc}\n")
-                            sys.stderr.flush()
-                        except Exception:
-                            pass
+                        stderr_line(f"upstream-tap.py: tap log write failed: {exc}\n")
                 try:
-                    proc.stdin.write(line)
-                    proc.stdin.flush()
-                except (BrokenPipeError, OSError):
+                    # Unbuffered stdin may accept only part of the request;
+                    # forward every byte or fail rather than log a full request
+                    # that was only partially delivered.
+                    write_all(proc.stdin, line, "upstream stdin")
+                except (BrokenPipeError, OSError, ValueError) as exc:
+                    note_forward_failure(exc)
                     break
         finally:
             try:
@@ -252,6 +274,9 @@ def main() -> int:
         terminate_child(0.0)
         rc = proc.poll() if proc.poll() is not None else 1
     out_thread.join(timeout=1.0)
+    in_thread.join(timeout=1.0)
+    if forward_failed.is_set():
+        return 1
     return rc if rc >= 0 else 128 + (-rc)
 
 
