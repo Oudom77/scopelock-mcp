@@ -102,6 +102,7 @@ var registry = map[string]Primitive{
 	"exact":           stringPrimitive("exact"),
 	"cidr":            CIDR{},
 	"int_set":         IntSet{},
+	"port_list":       PortList{},
 	"id_set":          IDSet{},
 	"repo":            Repo{},
 	"path_prefix":     PathPrefix{},

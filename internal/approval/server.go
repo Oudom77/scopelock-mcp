@@ -1346,7 +1346,7 @@ function buildPendingCard(p) {
       '<button class="btn-deny" data-action="deny" data-id="' + esc(p.proposal_id) + '">Deny Request</button>' +
     '</div>';
 
-  const known = new Set(['cidr','int_set','id_set','repo','path_prefix','abs_path_prefix','url_prefix','git_ref','enum','hostname','exact']);
+  const known = new Set(['cidr','int_set','port_list','id_set','repo','path_prefix','abs_path_prefix','url_prefix','git_ref','enum','hostname','exact']);
   const valid = ['full','diff'].includes(p.diff.mode) &&
     [...(p.diff.current||[]),...(p.diff.add||[])].every(g=>g.fields.every(f=>known.has(f.primitive))) &&
     s.grants?.every(g=>Object.values(g.constraints).every(c=>known.has(c.primitive) && (c.primitive!=='exact'||p.diff.mode==='full')));

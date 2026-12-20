@@ -685,7 +685,21 @@ func proposeProperty(toolName, name string, pp parsedProp, schemaReq, hasRepoCom
 		}
 	}
 
-	// 8. Port(s) -> constrained int_set.
+	// 8. String port lists and integer ports.
+	if (lower == "port" || lower == "ports") && pp.Type == "string" && !pp.HasMaxLen {
+		return profile.ArgSpec{
+			Bind:      "constrained",
+			Primitive: "port_list",
+			Required:  true,
+		}, ArgProposal{
+			Name:           name,
+			Bind:           "constrained",
+			Primitive:      "port_list",
+			Required:       true,
+			SchemaRequired: schemaReq,
+			Reason:         "string ports -> port_list",
+		}
+	}
 	if (lower == "port" || lower == "ports") && (pp.Type == "integer" || (pp.IsArray && pp.ItemType == "integer")) {
 		if pp.Type == "integer" && !pp.HasMin && !pp.HasMax {
 			return profile.ArgSpec{

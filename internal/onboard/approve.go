@@ -203,6 +203,9 @@ func CanonicalizeValues(cf ConstrainedField, vals []string) ([]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown primitive %q", cf.Primitive)
 	}
+	if ports, ok := prim.(primitive.PortList); ok {
+		return ports.CanonicalValues(vals)
+	}
 	seen := make(map[string]struct{}, len(vals))
 	out := make([]string, 0, len(vals))
 	for _, raw := range vals {

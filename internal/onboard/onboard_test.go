@@ -190,6 +190,33 @@ func TestProposeURLPrefixAndMinLength(t *testing.T) {
 	}
 }
 
+func TestProposePortList(t *testing.T) {
+	for _, name := range []string{"port", "ports"} {
+		t.Run(name, func(t *testing.T) {
+			tool := &mcp.Tool{
+				Name:        "nmap_scan",
+				InputSchema: objSchema(map[string]any{name: map[string]any{"type": "string"}}, name),
+			}
+			p, err := onboard.Propose("kali", tool, nil)
+			must(t, err)
+			if len(p.BlockingReasons) != 0 || p.Args[0].Bind != "constrained" || p.Args[0].Primitive != "port_list" {
+				t.Fatalf("unexpected proposal: %+v, blocking reasons %v", p.Args, p.BlockingReasons)
+			}
+			cf := p.ConstrainedFields()[0]
+			values, err := onboard.CanonicalizeValues(cf, []string{"18200", "18202"})
+			must(t, err)
+			if len(values) != 1 || values[0] != "18200, 18202" {
+				t.Fatalf("canonical allowed values = %q", values)
+			}
+			for _, bad := range []string{" 18200 ", "18200,,18202", "1-65535"} {
+				if _, err := onboard.CanonicalizeValues(cf, []string{bad}); err == nil {
+					t.Errorf("CanonicalizeValues accepted %q", bad)
+				}
+			}
+		})
+	}
+}
+
 func TestRuleTableDemoToolsAndUnknownDefaultsToForbidden(t *testing.T) {
 	byName := map[string]*mcp.Tool{}
 	for _, tl := range demoTools() {

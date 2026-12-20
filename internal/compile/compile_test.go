@@ -1435,6 +1435,78 @@ func TestRegistryPrimitiveAttenuation(t *testing.T) {
 	}
 }
 
+func TestPortListProfileAttenuationAndCard(t *testing.T) {
+	pub, priv := testKeys(t)
+	p, _ := profiletest.MustVerify(t, profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "kali", Name: "nmap_scan"},
+		Effect:         "read",
+		Arguments:      map[string]profile.ArgSpec{"ports": {Bind: "constrained", Primitive: "port_list", Required: true}},
+		Card:           profile.CardSpec{Verb: "Scan", Fields: []string{"ports"}},
+		Output:         profile.OutputSpec{MaxBytes: 1024},
+	}, json.RawMessage(`{"type":"object","properties":{"ports":{"type":"string"}},"required":["ports"]}`))
+	pm, err := policy.NewProfileMap(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := func(values ...string) policy.ScopeV2 {
+		return policy.ScopeV2{
+			Version:  2,
+			Audience: testAudience,
+			NotAfter: fixedExp,
+			Grants: []policy.Grant{grantFor(t, p, map[string]policy.Constraint{
+				"ports": {Primitive: "port_list", Values: values},
+			})},
+		}
+	}
+	parent, err := scope("18200", "18202").Normalize(pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scope("1-1024", "1025").Normalize(pm); err == nil {
+		t.Fatal("scope should enforce the expansion limit across allowed values")
+	}
+	child := scope("18202")
+	wider := scope("18200-18202")
+	if !child.SubsetOf(parent) || wider.SubsetOf(parent) {
+		t.Fatal("delegation must narrow the expanded set of ports")
+	}
+	rootToken := issueToken(t, priv, parent, pm)
+	childToken := attenuateToken(t, rootToken, child, pm)
+	for _, tc := range []struct {
+		token *biscuit.Biscuit
+		args  string
+		allow bool
+	}{
+		{rootToken, `{"ports":"18202 , 18200"}`, true},
+		{rootToken, `{"ports":"18200-18202"}`, false},
+		{childToken, `{"ports":"18202"}`, true},
+		{childToken, `{"ports":"18200"}`, false},
+	} {
+		if err := authorizeCall(t, pub, tc.token, p, tc.args); (err == nil) != tc.allow {
+			t.Errorf("authorize(%s) = %v, want allow=%v", tc.args, err, tc.allow)
+		}
+	}
+	req, err := policy.Extract(pm, parent.Grants[0].Tool, json.RawMessage(`{"ports":"18202 , 18200"}`), fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(req.Args.CanonicalJSON); got != `{"ports":"18200,18202"}` {
+		t.Fatalf("forwarded arguments = %s", got)
+	}
+	if !req.Grant().SubsetOf(parent.Grants[0]) {
+		t.Fatal("the inferred grant must cover exactly the requested ports")
+	}
+	card := approval.RenderCard(policy.ScopeV2{}, parent, pm)
+	if card.Mode != "diff" || len(card.Add) != 1 || len(card.Add[0].Fields) != 1 {
+		t.Fatalf("expected diff card with one field, got %+v", card)
+	}
+	field := card.Add[0].Fields[0]
+	if field.Primitive != "port_list" || len(field.Display) != 1 || field.Display[0] != "18200, 18202" {
+		t.Fatalf("unexpected port list field view: %+v", field)
+	}
+}
+
 func TestAbsPathPrefixProfileAttenuationAndCard(t *testing.T) {
 	pub, priv := testKeys(t)
 	p, _ := profiletest.MustVerify(t, profile.Profile{

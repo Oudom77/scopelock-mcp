@@ -1041,14 +1041,20 @@ func collectAllowedValues(r *bufio.Reader, w io.Writer, prop *Proposal, allowRoo
 		for {
 			prompt := fmt.Sprintf("Allowed values for %s (%s; %s, comma-separated, or \"skip\"): ",
 				safe(cf.Name), safe(cf.Primitive), safe(primitiveHint(cf)))
-			line, err := promptLineAllowEOF(r, w, prompt)
+			line, err := promptRawLineAllowEOF(r, w, prompt)
 			if err != nil {
 				return nil, false, err
 			}
-			if line == "" || strings.EqualFold(line, "skip") {
+			if command := strings.TrimSpace(line); command == "" || strings.EqualFold(command, "skip") {
 				return nil, true, nil
 			}
-			canon, err := CanonicalizeValues(cf, splitCSV(line))
+			var values []string
+			if cf.Primitive == "port_list" {
+				values = []string{line}
+			} else {
+				values = splitCSV(line)
+			}
+			canon, err := CanonicalizeValues(cf, values)
 			if err != nil {
 				fmt.Fprintf(w, "  Invalid value: %s\n", safe(err.Error()))
 				continue
@@ -1079,6 +1085,8 @@ func primitiveHint(cf ConstrainedField) string {
 		return "IP or CIDR e.g. 192.168.56.110/32"
 	case "int_set":
 		return "ports 1..65535 e.g. 80,443"
+	case "port_list":
+		return "ports or inclusive ranges e.g. 80-90,443"
 	case "id_set":
 		return "identifier e.g. auth-log-01"
 	case "hostname":
@@ -1113,12 +1121,20 @@ func promptLine(r *bufio.Reader, w io.Writer, prompt string) (string, error) {
 }
 
 func promptLineAllowEOF(r *bufio.Reader, w io.Writer, prompt string) (string, error) {
+	line, err := promptRawLineAllowEOF(r, w, prompt)
+	return strings.TrimSpace(line), err
+}
+
+func promptRawLineAllowEOF(r *bufio.Reader, w io.Writer, prompt string) (string, error) {
 	fmt.Fprint(w, prompt)
 	line, err := r.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
-	return strings.TrimSpace(line), nil
+	if content, newline := strings.CutSuffix(line, "\n"); newline {
+		line = strings.TrimSuffix(content, "\r")
+	}
+	return line, nil
 }
 
 func splitCSV(s string) []string {

@@ -124,6 +124,7 @@ Integer bounds above `2^53-1` (`9007199254740991`) or below `-(2^53-1)` (`-90071
 | --- | --- |
 | IP address, target or host | Use `cidr` for IP literals. Approve addresses or scoped networks. |
 | Integer ports | Use `int_set` for arrays. Keep `"type":"int"` on a scalar port. Values are 1–65535. |
+| Port list string | Use `port_list` for comma-separated decimal ports or inclusive ranges such as `80-90,443`. Spaces are allowed beside commas. Each request and allowed set is limited to 64 items and 1024 ports before deduplication. Every requested port must be approved. |
 | Path (relative) | Use `path_prefix` only for compatible relative paths. |
 | Path (absolute POSIX) | Use `abs_path_prefix` for canonical absolute POSIX paths (single leading `/`, no trailing `/`, no `//`, no `.` or `..` segments, printable ASCII only, no `\`, `%`, or `~`, no leading/trailing spaces in segments, ≤1024 bytes, ≤32 segments; `/` itself is forbidden). Containment is case-sensitive and segment-aligned (`/lab/ev` does not cover `/lab/evidence`). |
 | HTTP(S) URL | Use `url_prefix` to approve sites such as `http://127.0.0.1:18200/` or paths such as `https://docs.lab.invalid/api/`. Onboarding suggests this binding for string fields named `url` or `uri` or with either format. The operator chooses the binding and allowed prefixes. |
