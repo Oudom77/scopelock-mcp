@@ -140,6 +140,24 @@ test("abs_path_prefix grants render on approval cards and unknown primitives sti
   assert.throws(() => decision(badScope, true), /Unsupported approval primitive/)
 })
 
+test("URL prefixes render as plain Site values and can be approved", () => {
+  const values = ["http://127.0.0.1:18200/", "https://docs.lab.invalid/api/"]
+  const fetch = {
+    op: "web/fetch", verb: "Fetch",
+    fields: [{ field: "url", primitive: "url_prefix", display: values }],
+  }
+  const p = {
+    ...proposal,
+    diff: { mode: "diff", current: [], add: [fetch], changes: [] },
+    proposed_scope: { ...proposal.proposed_scope, grants: [grant(fetch)] },
+  }
+  const lines = formatFriendlyLines(p.diff)
+  for (const value of values) {
+    assert.ok(lines.some(line => line.includes("Site") && line.includes(value)), lines.join("\n"))
+  }
+  assert.equal(decision(p, true).digest, p.digest)
+})
+
 test("friendly mission card shows folders, hides technical scalars and keeps full mode raw", () => {
   const expiry = new Date(Date.now() + 15 * 60000).toISOString()
   const diff = {

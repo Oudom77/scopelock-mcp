@@ -43,6 +43,7 @@ func TestClassifySchemaKeyword(t *testing.T) {
 		"maximum":              profile.KeywordValidating,
 		"exclusiveMinimum":     profile.KeywordValidating,
 		"exclusiveMaximum":     profile.KeywordValidating,
+		"minLength":            profile.KeywordValidating,
 		"maxLength":            profile.KeywordValidating,
 		"minItems":             profile.KeywordValidating,
 		"maxItems":             profile.KeywordValidating,
@@ -55,7 +56,6 @@ func TestClassifySchemaKeyword(t *testing.T) {
 		"$ref":           profile.KeywordUnsupported,
 		"pattern":        profile.KeywordUnsupported,
 		"const":          profile.KeywordUnsupported,
-		"minLength":      profile.KeywordUnsupported,
 		"multipleOf":     profile.KeywordUnsupported,
 		"completelyNewK": profile.KeywordUnsupported,
 	}
@@ -583,6 +583,38 @@ func TestSchemaDefaultKeyword(t *testing.T) {
 	}
 }
 
+func TestSchemaMinLengthOnConstrainedStrings(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"s":{"type":"string","minLength":2}},"required":["s"]}`)
+	p := profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "lab", Name: "length"},
+		Effect:         "read",
+		Arguments:      map[string]profile.ArgSpec{"s": {Bind: "constrained", Primitive: "exact", Required: true}},
+		Output:         profile.OutputSpec{MaxBytes: 1024},
+		Card:           profile.CardSpec{Verb: "Read", Fields: []string{"s"}},
+	}
+	verified, _ := profiletest.MustVerify(t, p, schema)
+	cloned := verified.Clone()
+	if _, err := cloned.Extract(json.RawMessage(`{"s":"éa"}`)); err != nil {
+		t.Fatalf("two characters should be accepted: %v", err)
+	}
+	if _, err := cloned.Extract(json.RawMessage(`{"s":"é"}`)); err == nil || !strings.Contains(err.Error(), "minLength") {
+		t.Fatalf("one character should violate minLength: %v", err)
+	}
+	for _, invalid := range []string{"-1", "1.5", `"2"`} {
+		bad := strings.Replace(string(schema), `"minLength":2`, `"minLength":`+invalid, 1)
+		if err := verified.ValidateAgainstSchema(json.RawMessage(bad)); err == nil || !strings.Contains(err.Error(), "minLength") {
+			t.Errorf("invalid minLength %s should be rejected: %v", invalid, err)
+		}
+	}
+	p.Contract = verified.Contract
+	p.Arguments["s"] = profile.ArgSpec{Bind: "passthrough", Type: "string", MaxLen: intPtr(10), Required: true}
+	p.Card.Fields = []string{}
+	if err := p.ValidateAgainstSchema(schema); err == nil || !strings.Contains(err.Error(), "minLength") {
+		t.Fatalf("minLength on passthrough should be rejected: %v", err)
+	}
+}
+
 func TestSchemaUnsupportedKeywordsAndForbiddenException(t *testing.T) {
 	p := &profile.Profile{
 		ProfileVersion: 1,
@@ -711,10 +743,10 @@ func TestSchemaUnsupportedKeywordsAndForbiddenException(t *testing.T) {
 }
 
 type targetFixture struct {
-	name            string
-	fixtureFile     string
-	profile         profile.Profile
-	defaultBearers  []string // top-level properties whose schema declares "default"
+	name           string
+	fixtureFile    string
+	profile        profile.Profile
+	defaultBearers []string // top-level properties whose schema declares "default"
 }
 
 func targetToolFixtures() []targetFixture {

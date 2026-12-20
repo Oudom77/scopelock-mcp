@@ -491,8 +491,7 @@ func TestBiscuitRepoDisjunctionStaysIsolatedPerGrant(t *testing.T) {
 	}
 }
 
-// TestAttenuationNarrowingEveryPrimitive verifies monotonic attenuation for all
-// 6 primitives (cidr, int_set, id_set, repo, path_prefix, git_ref):
+// TestAttenuationNarrowingEveryPrimitive verifies monotonic attenuation:
 //   - child grants allow requests inside child;
 //   - child grants deny requests inside parent but outside child;
 //   - a bogus wider attenuation block STILL cannot authorize anything outside parent.
@@ -500,7 +499,15 @@ func TestAttenuationNarrowingEveryPrimitive(t *testing.T) {
 	pub, priv := testKeys(t)
 	_, scanP, artP := loadLabProfiles(t)
 	ghP := makeGitHubProfile(t)
-	pm, err := policy.NewProfileMap(scanP, artP, ghP)
+	fetchP, _ := profiletest.MustVerify(t, profile.Profile{
+		ProfileVersion: 1,
+		Tool:           profile.ToolRef{Upstream: "web", Name: "fetch"},
+		Effect:         "read",
+		Arguments:      map[string]profile.ArgSpec{"url": {Bind: "constrained", Primitive: "url_prefix", Required: true}},
+		Output:         profile.OutputSpec{MaxBytes: 1024},
+		Card:           profile.CardSpec{Verb: "Fetch", Fields: []string{"url"}},
+	}, json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","format":"uri","minLength":1}},"required":["url"]}`))
+	pm, err := policy.NewProfileMap(scanP, artP, ghP, fetchP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,6 +633,22 @@ func TestAttenuationNarrowingEveryPrimitive(t *testing.T) {
 				`{"owner":"acme","repo":"site","path":"src/main.go"}`,
 			},
 			denyParentOutside: []string{},
+		},
+		{
+			name: "url_prefix",
+			prof: fetchP,
+			parentConstraints: map[string]policy.Constraint{
+				"url": {Primitive: "url_prefix", Values: []string{"https://docs.lab.invalid/api"}},
+			},
+			childConstraints: map[string]policy.Constraint{
+				"url": {Primitive: "url_prefix", Values: []string{"https://docs.lab.invalid/api/v1/"}},
+			},
+			wideConstraints: map[string]policy.Constraint{
+				"url": {Primitive: "url_prefix", Values: []string{"https://docs.lab.invalid/"}},
+			},
+			allowChild:        []string{`{"url":"https://docs.lab.invalid:443/api/v1/page?q=a%2Fb"}`},
+			denyChildInParent: []string{`{"url":"https://docs.lab.invalid/api/v1"}`, `{"url":"https://docs.lab.invalid/api/v2/"}`},
+			denyParentOutside: []string{`{"url":"https://docs.lab.invalid/apiX"}`, `{"url":"https://docs.lab.invalid:444/api/v1/"}`},
 		},
 		{
 			name: "git_ref",
