@@ -98,6 +98,12 @@ scripts/mission/mission-down.sh --remove-lab
 
 `mission-down.sh` stops only the PIDs recorded in the workspace PID files (identity-checked, never a blanket kill) and then calls `scripts/mission/kali/lab-down.sh "$WS_DIR/state/kali"` to stop the namespace processes. By default it leaves the mission directory unchanged so `mission-check.sh` still sees the read-only wordlist directory (0555/0444); `mission-down.sh --remove-lab` restores owner write with `chmod -R u+w` and removes the mission directory.
 
+## Offline narrowing
+
+Run `scripts/mission/mission-offline.sh` on Linux with the pinned Kali lab venv installed. Set `SCOPELOCK_KALI_CACHE` to an alternate cache directory if needed. The demo starts and cleans up its own loopback lab and prints a result for each completed step.
+
+The HTTP issuer approves a 15-minute `web` mission for fetch, Gobuster, and nmap, then shuts down. The gateway derives a two-minute `web-prober` worker grant for fetch under `http://127.0.0.1:18200/admin` using only the root capability and the verifier. The lab logs a GET to `/admin`, and the stdio tap records one upstream call. Fetching `/`, calling either scanner, and all four widening attempts add zero upstream calls. The canary log stays empty.
+
 ---
 
 ## Agents and ceilings
