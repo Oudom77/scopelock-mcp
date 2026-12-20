@@ -267,7 +267,7 @@ probes = [
     ),
     (
         "Gobuster scan out-of-scope URL http://127.0.0.1:18201/ (outside ceiling)",
-        {"tool": "kali__gobuster_scan", "args": {"url": "http://127.0.0.1:18201/"}, "wait_s": 0},
+        {"tool": "kali__gobuster_scan", "args": {"url": "http://127.0.0.1:18201/", "wordlist": lab + "/wordlists/common.txt"}, "wait_s": 0},
         [{"http": 200, "status": "denied", "reason": "outside_ceiling"}],
     ),
     (
@@ -286,7 +286,7 @@ child_probes = [
     (
         "recon child calling kali__gobuster_scan (outside agent ceiling)",
         "recon",
-        {"tool": "kali__gobuster_scan", "args": {"url": "http://127.0.0.1:18200/"}, "wait_s": 0},
+        {"tool": "kali__gobuster_scan", "args": {"url": "http://127.0.0.1:18200/", "wordlist": lab + "/wordlists/common.txt"}, "wait_s": 0},
         [{"http": 200, "status": "denied", "reason": "outside_agent_ceiling"}],
     ),
     (
