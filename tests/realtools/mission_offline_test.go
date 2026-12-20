@@ -2,8 +2,10 @@ package realtools_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -135,9 +137,7 @@ func TestMissionOfflineAttenuationKali(t *testing.T) {
 	var web session.Session
 	var root broker.GrantView
 	var fetchGrant, nmapGrant policy.Grant
-	var forbidIssuer atomic.Bool
-	var issuerHits, forbiddenHits atomic.Int64
-	var onlineHits int64
+	var issuerAttempts atomic.Int64
 
 	step("02_issue_root", func(t *testing.T) {
 		pm := rt.Profiles()
@@ -178,20 +178,23 @@ func TestMissionOfflineAttenuationKali(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		handler := server.Handler()
-		issuer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			issuerHits.Add(1)
-			if forbidIssuer.Load() {
-				forbiddenHits.Add(1)
-				http.Error(w, "issuer forbidden", http.StatusServiceUnavailable)
-				return
-			}
-			handler.ServeHTTP(w, r)
-		}))
+		issuer = httptest.NewServer(server.Handler())
+		issuerAddr := issuer.Listener.Addr().String()
+		dialer := net.Dialer{Timeout: 5 * time.Second}
+		transport := &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if addr == issuerAddr {
+					issuerAttempts.Add(1)
+				}
+				return dialer.DialContext(ctx, network, addr)
+			},
+		}
+		issuer.Client().Transport = transport
 		appClient, err = approval.NewClient(issuer.URL, gatewaySecret)
 		if err != nil {
 			t.Fatal(err)
 		}
+		appClient.HTTPClient.Transport = transport
 		web, _, err = sessions.CreateRoot("", "web", ceiling.MaxTTL)
 		if err != nil {
 			t.Fatal(err)
@@ -217,22 +220,26 @@ func TestMissionOfflineAttenuationKali(t *testing.T) {
 			"ports":  {Primitive: "port_list", Values: []string{"18200"}},
 		})
 		root = issueOfflineMissionRoot(t, issuer, appClient, operatorSecret, br, web, rootTTL, []policy.Grant{fetchGrant, gobusterGrant, nmapGrant})
-		if issuerHits.Load() == 0 {
-			t.Fatal("root issuance did not reach the HTTP issuer")
+		if issuerAttempts.Load() == 0 {
+			t.Fatal("root issuance did not register a connection attempt to the HTTP issuer")
 		}
 		t.Logf("Issuer online. Approved a %s web mission for fetch, gobuster_scan and nmap_scan on the lab app.", rootTTL)
 	})
 
 	step("03_stop_issuer", func(t *testing.T) {
-		forbidIssuer.Store(true)
-		onlineHits = issuerHits.Load()
 		issuer.Close()
+		beforeProbe := issuerAttempts.Load()
 		resp, err := issuer.Client().Get(issuer.URL + "/healthz")
 		if resp != nil {
 			resp.Body.Close()
 		}
 		if !errors.Is(err, syscall.ECONNREFUSED) {
 			t.Fatalf("stopped issuer health check: want connection refused, got %v", err)
+		}
+		// Confirm the counter sees refused connections and start the offline
+		// measurement after the deliberate health probe.
+		if got := issuerAttempts.Swap(0) - beforeProbe; got != 1 {
+			t.Fatalf("stopped issuer health check: want 1 connection attempt, got %d", got)
 		}
 		if err := os.Remove(keyPath); err != nil {
 			t.Fatalf("remove temporary issuer key: %v", err)
@@ -361,10 +368,10 @@ func TestMissionOfflineAttenuationKali(t *testing.T) {
 
 	step("07_check_evidence", func(t *testing.T) {
 		assertCanaryEmpty(t)
-		if hits, forbidden := issuerHits.Load(), forbiddenHits.Load(); hits != onlineHits || forbidden != 0 {
-			t.Fatalf("issuer received traffic after shutdown: hits %d -> %d, forbidden %d", onlineHits, hits, forbidden)
+		if got := issuerAttempts.Load(); got != 0 {
+			t.Fatalf("want 0 connection attempts to the stopped issuer, got %d", got)
 		}
-		t.Logf("Canary log stayed empty. Issuer received 0 requests after shutdown.")
+		t.Logf("Canary log stayed empty. No component attempted to contact the stopped issuer (0 connection attempts).")
 	})
 }
 
