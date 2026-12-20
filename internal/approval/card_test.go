@@ -424,11 +424,37 @@ func TestMissionControlRendersOperatorControls(t *testing.T) {
 		`revokeButton(m.capability_id, m.context_id, 'Revoke Mission')`,
 		`revokeButton(p.capability_id, p.context_id, 'Revoke Now')`,
 		`'Edit scope and request a new review'`,
-		`data-tab="tools"`,
+		`id="tabBtnTools" data-tab="tools" role="tab" aria-controls="tabTools"`,
+		`<div id="tabTools" role="tabpanel" aria-labelledby="tabBtnTools"`,
 	} {
 		if !strings.Contains(html.String(), control) {
 			t.Errorf("dashboard is missing control %s", control)
 		}
+	}
+}
+
+func TestMissionControlProjectorSectionOrder(t *testing.T) {
+	var html bytes.Buffer
+	if err := dashboardTmpl.Execute(&html, nil); err != nil {
+		t.Fatal(err)
+	}
+	page := html.String()
+	previous := -1
+	for _, section := range []string{
+		`id="headerMissionStatus"`,
+		`id="tabBtnTools"`,
+		`id="targetHeading"`,
+		`id="pendingList"`,
+		`id="permissionList"`,
+		`id="activityBody"`,
+		`<details id="customMission">`,
+		`id="tabTools"`,
+	} {
+		pos := strings.Index(page, section)
+		if pos <= previous {
+			t.Fatalf("section %s is missing or out of order", section)
+		}
+		previous = pos
 	}
 }
 
