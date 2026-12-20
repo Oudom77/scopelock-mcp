@@ -1,6 +1,6 @@
 import { useKeyboard } from "@opentui/solid"
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
-import { decision, formatCountdown, formatDiffLines, narrowingOptions, remainingSecondsFromIso, shortDigest } from "../format.ts"
+import { decision, formatCountdown, formatDiffLines, formatFriendlyLines, narrowingOptions, remainingSecondsFromIso, shortDigest } from "../format.ts"
 import type { DecisionPayload, ProposalView } from "../types.ts"
 
 export interface MissionCardProps {
@@ -20,6 +20,7 @@ export function MissionCard(props: MissionCardProps) {
   const [revised, setRevised] = createSignal(false)
   const [deny, setDeny] = createSignal(false)
   const [page, setPage] = createSignal(0)
+  const [details, setDetails] = createSignal(false)
   const [edit, setEdit] = createSignal(-1)
   const [remaining, setRemaining] = createSignal(0)
   const options = createMemo(() => card() ? narrowingOptions(card()!) : [])
@@ -27,8 +28,11 @@ export function MissionCard(props: MissionCardProps) {
   const expand = () => !!card()?.base_scope
   const full = () => card()?.diff.mode === "full"
   const pageSize = 9
-  const lines = createMemo(() => card() ? formatDiffLines(card()!.diff).flatMap((line) =>
-    line.match(/[\s\S]{1,62}/gu) ?? [""]) : [])
+  const wrapped = (line: string) => line.match(/[\s\S]{1,62}/gu) ?? [""]
+  const lines = createMemo(() => card() ? (details()
+    ? [...formatDiffLines(card()!.diff), "▾ Technical details [d]"]
+    : [...formatFriendlyLines(card()!.diff), "▸ Technical details [d]"]
+  ).flatMap(wrapped) : [])
   const pages = () => Math.max(1, Math.ceil(lines().length / pageSize))
 
   function show(next: ProposalView) {
@@ -88,6 +92,7 @@ export function MissionCard(props: MissionCardProps) {
       case "escape": case "n": return void submit(false)
       case "return": case "enter": return void submit(!deny())
       case "left": case "right": setDeny(!deny()); break
+      case "d": setDetails(!details()); break
       case "down": case "pagedown": setPage(Math.min(pages() - 1, page() + 1)); break
       case "up": case "pageup": setPage(Math.max(0, page() - 1)); break
       case "tab":
@@ -124,7 +129,7 @@ export function MissionCard(props: MissionCardProps) {
           <text fg={colors().info} attributes={1}>
             {expand() ? "Expand ScopeLock Mission" : "Approve ScopeLock Mission"}
           </text>
-          <text fg={colors().muted}>{shortDigest(current().digest)} · Review expires in {formatCountdown(remaining())}</text>
+          <text fg={colors().muted}>{(details() ? shortDigest(current().digest) + " · " : "") + "Review expires in " + formatCountdown(remaining())}</text>
           <text fg={colors().warning} attributes={1}>
             {full() ? "FULL SCOPE · Approve as a whole" : expand() ? "NEW AUTHORITY ONLY" : "PROPOSED AUTHORITY"}
           </text>
@@ -144,7 +149,7 @@ export function MissionCard(props: MissionCardProps) {
             </text>
             <text attributes={1} fg={deny() ? colors().error : colors().muted}>{deny() ? "› Deny" : "  Deny"}</text>
           </box>
-          <text fg={colors().muted}>← → Select · Enter Confirm · Esc Deny · Ctrl+C Cancel</text>
+          <text fg={colors().muted}>← → Select · Enter Confirm · d Details · Esc Deny</text>
         </>}
       </Show>
       <Show when={busy()}><text fg={colors().muted}>Checking proposal…</text></Show>

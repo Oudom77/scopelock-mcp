@@ -101,6 +101,58 @@ export function formatDiffLines(diff: ScopeDiff): string[] {
   ]
 }
 
+const FRIENDLY_LABELS: Record<string, string> = {
+  abs_path_prefix: "Folder",
+  path_prefix: "Folder",
+  cidr: "Targets",
+  hostname: "Targets",
+  int_set: "Ports",
+  repo: "Repository",
+  git_ref: "Branch",
+}
+
+function friendlyLabel(field: string, primitiveName: string, count: number): string {
+  const base = FRIENDLY_LABELS[primitiveName]
+  if (base) return base === "Folder" && count > 1 ? "Folders" : base
+  return field.charAt(0).toUpperCase() + field.slice(1)
+}
+
+function shortenHome(value: string, home?: string): string {
+  if (!home) return value
+  const prefix = home.length > 1 ? home.replace(/\/+$/, "") : home
+  if (value === prefix) return "~"
+  if (value.startsWith(prefix + "/")) return "~" + value.slice(prefix.length)
+  return value
+}
+
+function formatExpiryLine(value: string): string {
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return "Mission ends: " + value
+  const d = new Date(ms)
+  const hh = String(d.getHours()).padStart(2, "0")
+  const mm = String(d.getMinutes()).padStart(2, "0")
+  const seconds = Math.max(0, Math.floor((ms - Date.now()) / 1000))
+  return `Mission ends: ${hh}:${mm} (in ${formatDurationLabel(seconds)})`
+}
+
+export function formatFriendlyLines(diff: ScopeDiff, home?: string): string[] {
+  const raw = formatDiffLines(diff)
+  if (diff.mode === "full") return raw
+  const homeDir = home ?? process.env.HOME
+  const lines: string[] = []
+  if (diff.add.length > 0) lines.push("Allow the agent to:")
+  for (const grant of diff.add) {
+    lines.push("• " + grant.verb)
+    for (const f of grant.fields) {
+      const values = f.display.map((v) => shortenHome(v, homeDir)).join(", ")
+      lines.push("    " + friendlyLabel(f.field, f.primitive, f.display.length) + ": " + values)
+    }
+  }
+  const expiry = diff.changes.find((c) => c.field === "expiry")
+  if (expiry) lines.push(formatExpiryLine(expiry.after))
+  return lines
+}
+
 export function shortDigest(digest: string): string {
   if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error("Missing or invalid scope digest")
   return digest.slice(0, 19)

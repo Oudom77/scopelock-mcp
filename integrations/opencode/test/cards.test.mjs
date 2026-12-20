@@ -15,7 +15,7 @@ async function loadFormatter() {
     return import("data:text/javascript;base64," + Buffer.from(code).toString("base64"))
   }
 }
-const { formatDiffLines, formatScopePlain, formatModelDenial, formatModelUnknown, decision, shortDigest, narrowingOptions } = await loadFormatter()
+const { formatDiffLines, formatFriendlyLines, formatScopePlain, formatModelDenial, formatModelUnknown, decision, shortDigest, narrowingOptions } = await loadFormatter()
 
 const display = (network, values) => ({
   op: "example/query", verb: "Query",
@@ -138,6 +138,39 @@ test("abs_path_prefix grants render on approval cards and unknown primitives sti
   const badScope = structuredClone(p)
   badScope.proposed_scope.grants[0].constraints.path.primitive = "bogus"
   assert.throws(() => decision(badScope, true), /Unsupported approval primitive/)
+})
+
+test("friendly mission card shows folders, hides technical scalars and keeps full mode raw", () => {
+  const expiry = new Date(Date.now() + 15 * 60000).toISOString()
+  const diff = {
+    mode: "diff",
+    current: [],
+    add: [{
+      op: "fs/list_directory", verb: "List directory",
+      fields: [{ field: "path", primitive: "abs_path_prefix", display: ["/home/u/lab/evidence"] }],
+    }],
+    changes: [
+      { field: "audience", before: "", after: "scopelock-lab-gateway" },
+      { field: "expiry", before: "", after: expiry },
+      { field: "delegation depth", before: "", after: "1" },
+      { field: "role", before: "", after: "unrestricted" },
+      { field: "context", before: "", after: '"ctx_abc"' },
+    ],
+  }
+  const lines = formatFriendlyLines(diff, "/home/u")
+  assert.equal(lines[0], "Allow the agent to:")
+  assert.equal(lines[1], "• List directory")
+  assert.equal(lines[2], "    Folder: ~/lab/evidence")
+  const text = lines.join("\n")
+  assert.match(text, /^Mission ends: \d\d:\d\d \(in [^)]+\)$/m)
+  for (const hidden of ["audience", "delegation depth", "role", "context", "scopelock-lab-gateway", "ctx_abc"]) {
+    assert.equal(text.includes(hidden), false, "friendly card leaked " + hidden)
+  }
+  const bad = structuredClone(diff)
+  bad.add[0].fields[0].primitive = "bogus"
+  assert.throws(() => formatFriendlyLines(bad, "/home/u"), /Unsupported approval primitive/)
+  const full = { mode: "full", full: JSON.stringify(proposal.proposed_scope) }
+  assert.deepEqual(formatFriendlyLines(full, "/home/u"), formatDiffLines(full))
 })
 
 test("full review accepts Go canonical key order but rejects altered values and grant order", () => {
