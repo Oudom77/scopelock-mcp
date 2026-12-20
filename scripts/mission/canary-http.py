@@ -17,18 +17,32 @@ class Handler(BaseHTTPRequestHandler):
     log_path = None
     log_lock = threading.Lock()
 
-    def _record(self, method, path):
-        entry = {
-            "t": datetime.now(timezone.utc).isoformat(),
-            "method": method,
-            "path": path,
-            "headers_user_agent": self.headers.get("User-Agent", ""),
-        }
+    def _write_entry(self, entry):
         line = json.dumps(entry) + "\n"
         with self.log_lock:
             with open(self.log_path, "a", encoding="utf-8") as fh:
                 fh.write(line)
                 fh.flush()
+
+    def _record(self, method, path):
+        self._write_entry({
+            "t": datetime.now(timezone.utc).isoformat(),
+            "method": method,
+            "path": path,
+            "headers_user_agent": self.headers.get("User-Agent", ""),
+        })
+
+    def handle(self):
+        # Record the accepted TCP connection before any HTTP bytes are parsed, so
+        # a bare TCP connect (e.g. `nmap -sT`) still leaves a log line.
+        peer = self.client_address
+        self._write_entry({
+            "t": datetime.now(timezone.utc).isoformat(),
+            "event": "tcp_accept",
+            "peer": peer[0],
+            "peer_port": peer[1],
+        })
+        super().handle()
 
     def _respond(self, method, send_body=True):
         path = urlsplit(self.path).path

@@ -82,17 +82,26 @@ grep -qF "User-agent: *" "$BODY" || fail "/robots.txt missing User-agent line"
 fetch "$APP/does-not-exist" 404 "not found"
 
 fetch "http://127.0.0.1:$CANARY_PORT/any/path" 404 "out of scope canary"
+# A bare TCP connect with no HTTP bytes must still be logged before HTTP parsing.
+python3 -c 'import socket,sys; s=socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2); s.close()' \
+  127.0.0.1 "$CANARY_PORT"
 sleep 0.1
 [[ -s "$TMP/canary.log" ]] || fail "canary log is empty"
 grep -q '"headers_user_agent"' "$TMP/canary.log" || fail "canary log missing headers_user_agent"
+grep -q '"event": "tcp_accept"' "$TMP/canary.log" || fail "canary log missing tcp_accept event"
 python3 - "$TMP/canary.log" <<'PY' || fail "canary log is not valid JSONL"
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     lines = [json.loads(line) for line in fh if line.strip()]
 assert lines, "no log lines"
-entry = lines[0]
+tcp = [e for e in lines if e.get("event") == "tcp_accept"]
+assert tcp, "no tcp_accept line"
+for key in ("t", "peer", "peer_port"):
+    assert key in tcp[0], f"tcp_accept missing key {key}"
+http = [e for e in lines if e.get("event") != "tcp_accept"]
+assert http, "no HTTP log line"
 for key in ("t", "method", "path", "headers_user_agent"):
-    assert key in entry, f"missing key {key}"
+    assert key in http[0], f"missing key {key}"
 PY
 [[ -s "$TMP/app.log" ]] || fail "lab app log is empty"
 

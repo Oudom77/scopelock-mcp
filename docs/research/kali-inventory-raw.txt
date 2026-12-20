@@ -1,0 +1,849 @@
+Upstream: kali (stdio) — 12 tool(s) discovered (DRY RUN — no files or registry entries will be modified)
+
+Discovered tools:
+  TOOL             STATUS       EFFECT  SUMMARY
+  dirb_scan        quarantined  read    3 forbidden, BLOCKED (unsupported)
+  enum4linux_scan  quarantined  read    1 restricted, 1 forbidden
+  execute_command  quarantined  write   1 restricted, 1 unrestricted
+  gobuster_scan    quarantined  read    4 forbidden, BLOCKED (unsupported)
+  hydra_attack     quarantined  write   1 restricted, 6 forbidden, BLOCKED (unsupported)
+  john_crack       quarantined  write   4 forbidden, BLOCKED (unsupported)
+  metasploit_run   quarantined  write   2 forbidden, BLOCKED (unsupported)
+  nikto_scan       quarantined  read    1 restricted, 1 forbidden
+  nmap_scan        quarantined  read    1 restricted, 3 forbidden
+  server_health    quarantined  write   no arguments
+  sqlmap_scan      quarantined  read    3 forbidden, BLOCKED (unsupported)
+  wpscan_analyze   quarantined  write   2 forbidden, BLOCKED (unsupported)
+
+=== Tool: kali/dirb_scan ===
+Contract hash: sha256:c1596855c40df94319de97d75b9a1b75cb832563bfbaf4b247b33aebb4df26a3
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute Dirb web content scanner.\n\nArgs:\n    url: The target URL\n    wordlist: Path to wordlist file\n    additional_args: Additional Dirb arguments\n    \nReturns:\n    Scan results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "wordlist": {
+          "default": "/usr/share/wordlists/dirb/common.txt",
+          "title": "Wordlist",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "dirb_scanArguments",
+      "type": "object"
+    },
+    "name": "dirb_scan",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "dirb_scanOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: read (tool name "dirb_scan" indicates read-only query) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  url: forbidden (never sent) — no confident rule -> forbidden by default [BLOCKING: required by schema] [suggestion, not a decision]
+  wordlist: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+*** UNSUPPORTED ARGUMENTS / SCHEMA (blocking) ***
+  - url: required by schema and defaults to forbidden; cannot be bound without an explicit supported rule
+
+Effective authority for kali/dirb_scan:
+  Tool:       kali/dirb_scan (public name: kali__dirb_scan)
+  Contract:   sha256:c1596855c40df94319de97d75b9a1b75cb832563bfbaf4b247b33aebb4df26a3
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - (none)
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, url, wordlist
+
+[dry-run] No changes made for kali/dirb_scan.
+
+=== Tool: kali/enum4linux_scan ===
+Contract hash: sha256:1bba1bdaab9837af28813648fad22e5268231cf45e99b2d382130c1d7edbdd78
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute Enum4linux Windows/Samba enumeration tool.\n\nArgs:\n    target: The target IP or hostname\n    additional_args: Additional enum4linux arguments\n    \nReturns:\n    Enumeration results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "-a",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "enum4linux_scanArguments",
+      "type": "object"
+    },
+    "name": "enum4linux_scan",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "enum4linux_scanOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: read (tool name "enum4linux_scan" indicates read-only query) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  target: constrained (cidr, required) — IP/CIDR target -> cidr [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for kali/enum4linux_scan:
+  Tool:       kali/enum4linux_scan (public name: kali__enum4linux_scan)
+  Contract:   sha256:1bba1bdaab9837af28813648fad22e5268231cf45e99b2d382130c1d7edbdd78
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - target (cidr): allowed values = <required: supply via --allow-root, prompt, or --approve-file>
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args
+
+[dry-run] No changes made for kali/enum4linux_scan.
+
+=== Tool: kali/execute_command ===
+Contract hash: sha256:0b8ba434ad7f7669143111d6078b60843f1998d149fd1c5c2e95414c5d97acff
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute an arbitrary command on the Kali server.\n\nArgs:\n    command: The command to execute\n    \nReturns:\n    Command execution results\n",
+    "inputSchema": {
+      "properties": {
+        "command": {
+          "title": "Command",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "title": "execute_commandArguments",
+      "type": "object"
+    },
+    "name": "execute_command",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "execute_commandOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: write (no read-only hint or read verb; defaulting conservatively to write) [suggestion, not a decision]
+  command: constrained (exact, required) — command/shell field -> exact literal (ScopeLock cannot interpret shell semantics) [suggestion, not a decision]
+
+*** NOT RESTRICTED by ScopeLock ***
+  - command: exact free-text literal — not restricted by ScopeLock semantically (review full literal)
+
+Effective authority for kali/execute_command:
+  Tool:       kali/execute_command (public name: kali__execute_command)
+  Contract:   sha256:0b8ba434ad7f7669143111d6078b60843f1998d149fd1c5c2e95414c5d97acff
+  Effect:     WRITE (modifies external state)
+  Restricted arguments:
+    - command (exact): allowed values = <required: supply via --allow-root, prompt, or --approve-file>
+  Unrestricted arguments (not restricted by ScopeLock):
+    - command (exact free-text literal — not restricted by ScopeLock semantically)
+  Forbidden arguments (never sent):
+    - (none)
+
+[dry-run] No changes made for kali/execute_command.
+
+=== Tool: kali/gobuster_scan ===
+Contract hash: sha256:1bd559248f960925a968b9f7e0b2f4f2330262fc9b2f3e0da55fae8a773e3e0c
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute Gobuster to find directories, DNS subdomains, or virtual hosts.\n\nArgs:\n    url: The target URL\n    mode: Scan mode (dir, dns, fuzz, vhost)\n    wordlist: Path to wordlist file\n    additional_args: Additional Gobuster arguments\n    \nReturns:\n    Scan results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "mode": {
+          "default": "dir",
+          "title": "Mode",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "wordlist": {
+          "default": "/usr/share/wordlists/dirb/common.txt",
+          "title": "Wordlist",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "gobuster_scanArguments",
+      "type": "object"
+    },
+    "name": "gobuster_scan",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "gobuster_scanOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: read (tool name "gobuster_scan" indicates read-only query) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  mode: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  url: forbidden (never sent) — no confident rule -> forbidden by default [BLOCKING: required by schema] [suggestion, not a decision]
+  wordlist: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+*** UNSUPPORTED ARGUMENTS / SCHEMA (blocking) ***
+  - url: required by schema and defaults to forbidden; cannot be bound without an explicit supported rule
+
+Effective authority for kali/gobuster_scan:
+  Tool:       kali/gobuster_scan (public name: kali__gobuster_scan)
+  Contract:   sha256:1bd559248f960925a968b9f7e0b2f4f2330262fc9b2f3e0da55fae8a773e3e0c
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - (none)
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, mode, url, wordlist
+
+[dry-run] No changes made for kali/gobuster_scan.
+
+=== Tool: kali/hydra_attack ===
+Contract hash: sha256:43501fc1770d22c6880b9c0bc227aab0c3d1162b7d57ba899da321834923e824
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute Hydra password cracking tool.\n\nArgs:\n    target: Target IP or hostname\n    service: Service to attack (ssh, ftp, http-post-form, etc.)\n    username: Single username to try\n    username_file: Path to username file\n    password: Single password to try\n    password_file: Path to password file\n    additional_args: Additional Hydra arguments\n    \nReturns:\n    Attack results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "password": {
+          "default": "",
+          "title": "Password",
+          "type": "string"
+        },
+        "password_file": {
+          "default": "",
+          "title": "Password File",
+          "type": "string"
+        },
+        "service": {
+          "title": "Service",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "username": {
+          "default": "",
+          "title": "Username",
+          "type": "string"
+        },
+        "username_file": {
+          "default": "",
+          "title": "Username File",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "service"
+      ],
+      "title": "hydra_attackArguments",
+      "type": "object"
+    },
+    "name": "hydra_attack",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "hydra_attackOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: write (no read-only hint or read verb; defaulting conservatively to write) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  password: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  password_file: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  service: forbidden (never sent) — no confident rule -> forbidden by default [BLOCKING: required by schema] [suggestion, not a decision]
+  target: constrained (cidr, required) — IP/CIDR target -> cidr [suggestion, not a decision]
+  username: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  username_file: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+*** UNSUPPORTED ARGUMENTS / SCHEMA (blocking) ***
+  - service: required by schema and defaults to forbidden; cannot be bound without an explicit supported rule
+
+Effective authority for kali/hydra_attack:
+  Tool:       kali/hydra_attack (public name: kali__hydra_attack)
+  Contract:   sha256:43501fc1770d22c6880b9c0bc227aab0c3d1162b7d57ba899da321834923e824
+  Effect:     WRITE (modifies external state)
+  Restricted arguments:
+    - target (cidr): allowed values = <required: supply via --allow-root, prompt, or --approve-file>
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, password, password_file, service, username, username_file
+
+[dry-run] No changes made for kali/hydra_attack.
+
+=== Tool: kali/john_crack ===
+Contract hash: sha256:8d3899ce0ae6e7045045d45fc240904d67e5ab0c3024eaf9a8addc6533170979
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute John the Ripper password cracker.\n\nArgs:\n    hash_file: Path to file containing hashes\n    wordlist: Path to wordlist file\n    format_type: Hash format type\n    additional_args: Additional John arguments\n    \nReturns:\n    Cracking results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "format_type": {
+          "default": "",
+          "title": "Format Type",
+          "type": "string"
+        },
+        "hash_file": {
+          "title": "Hash File",
+          "type": "string"
+        },
+        "wordlist": {
+          "default": "/usr/share/wordlists/rockyou.txt",
+          "title": "Wordlist",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash_file"
+      ],
+      "title": "john_crackArguments",
+      "type": "object"
+    },
+    "name": "john_crack",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "john_crackOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: write (no read-only hint or read verb; defaulting conservatively to write) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  format_type: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  hash_file: forbidden (never sent) — no confident rule -> forbidden by default [BLOCKING: required by schema] [suggestion, not a decision]
+  wordlist: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+*** UNSUPPORTED ARGUMENTS / SCHEMA (blocking) ***
+  - hash_file: required by schema and defaults to forbidden; cannot be bound without an explicit supported rule
+
+Effective authority for kali/john_crack:
+  Tool:       kali/john_crack (public name: kali__john_crack)
+  Contract:   sha256:8d3899ce0ae6e7045045d45fc240904d67e5ab0c3024eaf9a8addc6533170979
+  Effect:     WRITE (modifies external state)
+  Restricted arguments:
+    - (none)
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, format_type, hash_file, wordlist
+
+[dry-run] No changes made for kali/john_crack.
+
+=== Tool: kali/metasploit_run ===
+Contract hash: sha256:0f59d5ac0a7f496bfd1c0309653b3fcab0338d7d63a4fba508dab3be4b8fff61
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute a Metasploit module.\n\nArgs:\n    module: The Metasploit module path\n    options: Dictionary of module options\n    \nReturns:\n    Module execution results\n",
+    "inputSchema": {
+      "properties": {
+        "module": {
+          "title": "Module",
+          "type": "string"
+        },
+        "options": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Options",
+          "type": "object"
+        }
+      },
+      "required": [
+        "module"
+      ],
+      "title": "metasploit_runArguments",
+      "type": "object"
+    },
+    "name": "metasploit_run",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "metasploit_runOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: write (tool name "metasploit_run" indicates state mutation) [suggestion, not a decision]
+  module: forbidden (never sent) — no confident rule -> forbidden by default [BLOCKING: required by schema] [suggestion, not a decision]
+  options: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+*** UNSUPPORTED ARGUMENTS / SCHEMA (blocking) ***
+  - module: required by schema and defaults to forbidden; cannot be bound without an explicit supported rule
+
+Effective authority for kali/metasploit_run:
+  Tool:       kali/metasploit_run (public name: kali__metasploit_run)
+  Contract:   sha256:0f59d5ac0a7f496bfd1c0309653b3fcab0338d7d63a4fba508dab3be4b8fff61
+  Effect:     WRITE (modifies external state)
+  Restricted arguments:
+    - (none)
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - module, options
+
+[dry-run] No changes made for kali/metasploit_run.
+
+=== Tool: kali/nikto_scan ===
+Contract hash: sha256:b6c1be7b9c551bf4d1a35fed8000c990f8e17ea8084db74a7fc2650e3a336e82
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute Nikto web server scanner.\n\nArgs:\n    target: The target URL or IP\n    additional_args: Additional Nikto arguments\n    \nReturns:\n    Scan results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "nikto_scanArguments",
+      "type": "object"
+    },
+    "name": "nikto_scan",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "nikto_scanOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: read (tool name "nikto_scan" indicates read-only query) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  target: constrained (cidr, required) — IP/CIDR target -> cidr [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for kali/nikto_scan:
+  Tool:       kali/nikto_scan (public name: kali__nikto_scan)
+  Contract:   sha256:b6c1be7b9c551bf4d1a35fed8000c990f8e17ea8084db74a7fc2650e3a336e82
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - target (cidr): allowed values = <required: supply via --allow-root, prompt, or --approve-file>
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args
+
+[dry-run] No changes made for kali/nikto_scan.
+
+=== Tool: kali/nmap_scan ===
+Contract hash: sha256:cca1bb951278f58d383d129f08401db9ac6618ce16d64872e7ea3a8da6a1464b
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute an Nmap scan against a target.\n\nArgs:\n    target: The IP address or hostname to scan\n    scan_type: Scan type (e.g., -sV for version detection)\n    ports: Comma-separated list of ports or port ranges\n    additional_args: Additional Nmap arguments\n    \nReturns:\n    Scan results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "ports": {
+          "default": "",
+          "title": "Ports",
+          "type": "string"
+        },
+        "scan_type": {
+          "default": "-sV",
+          "title": "Scan Type",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "nmap_scanArguments",
+      "type": "object"
+    },
+    "name": "nmap_scan",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "nmap_scanOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: read (tool name "nmap_scan" indicates read-only query) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  ports: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  scan_type: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  target: constrained (cidr, required) — IP/CIDR target -> cidr [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for kali/nmap_scan:
+  Tool:       kali/nmap_scan (public name: kali__nmap_scan)
+  Contract:   sha256:cca1bb951278f58d383d129f08401db9ac6618ce16d64872e7ea3a8da6a1464b
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - target (cidr): allowed values = <required: supply via --allow-root, prompt, or --approve-file>
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, ports, scan_type
+
+[dry-run] No changes made for kali/nmap_scan.
+
+=== Tool: kali/server_health ===
+Contract hash: sha256:5629f052ba7cad2806e4a8b77e79b9b2ccb57c571f6e691cdb496cfc3adbcd3d
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nCheck the health status of the Kali API server.\n\nReturns:\n    Server health information\n",
+    "inputSchema": {
+      "properties": {},
+      "title": "server_healthArguments",
+      "type": "object"
+    },
+    "name": "server_health",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "server_healthOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: write (no read-only hint or read verb; defaulting conservatively to write) [suggestion, not a decision]
+  (no arguments)
+
+NOT RESTRICTED by ScopeLock: none
+
+Effective authority for kali/server_health:
+  Tool:       kali/server_health (public name: kali__server_health)
+  Contract:   sha256:5629f052ba7cad2806e4a8b77e79b9b2ccb57c571f6e691cdb496cfc3adbcd3d
+  Effect:     WRITE (modifies external state)
+  Restricted arguments:
+    - (none)
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - (none)
+
+[dry-run] No changes made for kali/server_health.
+
+=== Tool: kali/sqlmap_scan ===
+Contract hash: sha256:6ce587b8f2a742d5abd6089005c287ac9f1fe8a1304b60fff2f07f9e40ac23bd
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute SQLmap SQL injection scanner.\n\nArgs:\n    url: The target URL\n    data: POST data string\n    additional_args: Additional SQLmap arguments\n    \nReturns:\n    Scan results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "data": {
+          "default": "",
+          "title": "Data",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "sqlmap_scanArguments",
+      "type": "object"
+    },
+    "name": "sqlmap_scan",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "sqlmap_scanOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: read (tool name "sqlmap_scan" indicates read-only query) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  data: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  url: forbidden (never sent) — no confident rule -> forbidden by default [BLOCKING: required by schema] [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+*** UNSUPPORTED ARGUMENTS / SCHEMA (blocking) ***
+  - url: required by schema and defaults to forbidden; cannot be bound without an explicit supported rule
+
+Effective authority for kali/sqlmap_scan:
+  Tool:       kali/sqlmap_scan (public name: kali__sqlmap_scan)
+  Contract:   sha256:6ce587b8f2a742d5abd6089005c287ac9f1fe8a1304b60fff2f07f9e40ac23bd
+  Effect:     READ (read-only)
+  Restricted arguments:
+    - (none)
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, data, url
+
+[dry-run] No changes made for kali/sqlmap_scan.
+
+=== Tool: kali/wpscan_analyze ===
+Contract hash: sha256:510d68bf3e9084e97006d8d7ff6ca4225de43ff1edba8c2f7a5ffd26237daa55
+Fingerprinted definition and schema (same as tools review):
+  {
+    "annotations": null,
+    "description": "\nExecute WPScan WordPress vulnerability scanner.\n\nArgs:\n    url: The target WordPress URL\n    additional_args: Additional WPScan arguments\n    \nReturns:\n    Scan results\n",
+    "inputSchema": {
+      "properties": {
+        "additional_args": {
+          "default": "",
+          "title": "Additional Args",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "wpscan_analyzeArguments",
+      "type": "object"
+    },
+    "name": "wpscan_analyze",
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "wpscan_analyzeOutput",
+      "type": "object"
+    },
+    "title": null
+  }
+
+Proposed bindings (suggestion, not a decision):
+  effect: write (no read-only hint or read verb; defaulting conservatively to write) [suggestion, not a decision]
+  additional_args: forbidden (never sent) — no confident rule -> forbidden by default [suggestion, not a decision]
+  url: forbidden (never sent) — no confident rule -> forbidden by default [BLOCKING: required by schema] [suggestion, not a decision]
+
+NOT RESTRICTED by ScopeLock: none
+*** UNSUPPORTED ARGUMENTS / SCHEMA (blocking) ***
+  - url: required by schema and defaults to forbidden; cannot be bound without an explicit supported rule
+
+Effective authority for kali/wpscan_analyze:
+  Tool:       kali/wpscan_analyze (public name: kali__wpscan_analyze)
+  Contract:   sha256:510d68bf3e9084e97006d8d7ff6ca4225de43ff1edba8c2f7a5ffd26237daa55
+  Effect:     WRITE (modifies external state)
+  Restricted arguments:
+    - (none)
+  Unrestricted arguments (not restricted by ScopeLock):
+    - (none)
+  Forbidden arguments (never sent):
+    - additional_args, url
+
+[dry-run] No changes made for kali/wpscan_analyze.
+
+Final status for upstream "kali":
+  TOOL             STATUS    EFFECT  SUMMARY
+  dirb_scan        proposed  read    3 forbidden, BLOCKED (unsupported)
+  enum4linux_scan  proposed  read    1 restricted, 1 forbidden
+  execute_command  proposed  write   1 restricted, 1 unrestricted
+  gobuster_scan    proposed  read    4 forbidden, BLOCKED (unsupported)
+  hydra_attack     proposed  write   1 restricted, 6 forbidden, BLOCKED (unsupported)
+  john_crack       proposed  write   4 forbidden, BLOCKED (unsupported)
+  metasploit_run   proposed  write   2 forbidden, BLOCKED (unsupported)
+  nikto_scan       proposed  read    1 restricted, 1 forbidden
+  nmap_scan        proposed  read    1 restricted, 3 forbidden
+  server_health    proposed  write   no arguments
+  sqlmap_scan      proposed  read    3 forbidden, BLOCKED (unsupported)
+  wpscan_analyze   proposed  write   2 forbidden, BLOCKED (unsupported)
