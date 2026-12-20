@@ -270,6 +270,14 @@ func normalizeGrant(g Grant, profiles ProfileLookup, signed bool) (Grant, []byte
 		if len(c.Values) > MaxScopeEntries {
 			return Grant{}, nil, fmt.Errorf("field %q: %w", field, ErrConstraintLimit)
 		}
+		if ports, ok := prim.(primitive.PortList); ok {
+			values, err := ports.CanonicalValues(c.Values)
+			if err != nil {
+				return Grant{}, nil, fmt.Errorf("field %q: %w", field, err)
+			}
+			normConstraints[field] = Constraint{Primitive: c.Primitive, Values: values}
+			continue
+		}
 		seen := make(map[string]struct{}, len(c.Values))
 		vals := make([]string, 0, len(c.Values))
 		for _, raw := range c.Values {

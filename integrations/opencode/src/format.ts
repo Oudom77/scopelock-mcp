@@ -59,7 +59,7 @@ export function remainingSecondsFromIso(expiresAt?: string, fallback?: number): 
   return Math.max(0, Math.floor(fallback ?? 0))
 }
 
-const primitives = new Set(["cidr", "int_set", "id_set", "repo", "path_prefix", "abs_path_prefix", "git_ref", "hostname", "enum", "exact"])
+const primitives = new Set(["cidr", "int_set", "port_list", "id_set", "repo", "path_prefix", "abs_path_prefix", "url_prefix", "git_ref", "hostname", "enum", "exact"])
 
 function checkPrimitive(name: string, full: boolean) {
   if (name === "exact" && !full) throw new Error("This primitive requires full review")
@@ -104,9 +104,11 @@ export function formatDiffLines(diff: ScopeDiff): string[] {
 const FRIENDLY_LABELS: Record<string, string> = {
   abs_path_prefix: "Folder",
   path_prefix: "Folder",
+  url_prefix: "Site",
   cidr: "Targets",
   hostname: "Targets",
   int_set: "Ports",
+  port_list: "Ports",
   repo: "Repository",
   git_ref: "Branch",
 }
@@ -274,6 +276,8 @@ const DENIAL_REASON_MESSAGES: Record<string, string> = {
   superseded: "The mission was replaced while this request was under review.",
   cancelled: "The user cancelled the pending approval request.",
   outside_ceiling: "The request exceeds the administrator safety ceiling and cannot be approved.",
+  outside_agent_ceiling: "The helper can only call tools covered by both its configured limits and the parent mission.",
+  unknown_agent: "ScopeLock could not match this helper to a configured agent ceiling.",
   outside_scope: "The approved mission scope does not cover this call.",
   scope_narrowed: "The human operator approved a narrower scope that does not cover this call.",
   invalid_call: "Unknown protected tool or invalid tool arguments.",

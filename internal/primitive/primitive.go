@@ -97,15 +97,17 @@ type Primitive interface {
 }
 
 var registry = map[string]Primitive{
-	"enum":        stringPrimitive("enum"),
-	"hostname":    stringPrimitive("hostname"),
-	"exact":       stringPrimitive("exact"),
-	"cidr":        CIDR{},
-	"int_set":     IntSet{},
-	"id_set":      IDSet{},
-	"repo":        Repo{},
+	"enum":            stringPrimitive("enum"),
+	"hostname":        stringPrimitive("hostname"),
+	"exact":           stringPrimitive("exact"),
+	"cidr":            CIDR{},
+	"int_set":         IntSet{},
+	"port_list":       PortList{},
+	"id_set":          IDSet{},
+	"repo":            Repo{},
 	"path_prefix":     PathPrefix{},
 	"abs_path_prefix": AbsPathPrefix{},
+	"url_prefix":      URLPrefix{},
 	"git_ref":         GitRef{},
 }
 

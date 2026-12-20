@@ -138,6 +138,85 @@ func startLoopbackMCP(t *testing.T, tools []*mcp.Tool) string {
 	return ts.URL
 }
 
+func TestProposeURLPrefixAndMinLength(t *testing.T) {
+	for _, tc := range []struct {
+		name, field, format, bind, primitive string
+		required, blocked                    bool
+	}{
+		{"fetch schema", "url", "uri", "constrained", "url_prefix", true, false},
+		{"URL format", "endpoint", "url", "constrained", "url_prefix", true, false},
+		{"URI format", "endpoint", "uri", "constrained", "url_prefix", true, false},
+		{"URL name", "url", "", "constrained", "url_prefix", true, false},
+		{"URI name", "uri", "", "constrained", "url_prefix", true, false},
+		{"other constrained primitive", "ref", "", "constrained", "git_ref", true, false},
+		{"required passthrough candidate", "content", "", "forbidden", "", true, true},
+		{"optional passthrough candidate", "content", "", "forbidden", "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field := map[string]any{"type": "string", "minLength": 1}
+			if tc.format != "" {
+				field["format"] = tc.format
+			}
+			var required []string
+			if tc.required {
+				required = []string{tc.field}
+			}
+			tool := &mcp.Tool{Name: "fetch", InputSchema: objSchema(map[string]any{tc.field: field}, required...)}
+			prop, err := onboard.Propose("web", tool, nil)
+			must(t, err)
+			arg := prop.Args[0]
+			if arg.Bind != tc.bind || arg.Primitive != tc.primitive || arg.Blocking != tc.blocked ||
+				arg.Unsupported != (tc.bind == "forbidden") || (len(prop.BlockingReasons) != 0) != tc.blocked {
+				t.Fatalf("suggestion = %+v, blocking reasons = %v", arg, prop.BlockingReasons)
+			}
+			if spec := prop.Profile.Arguments[tc.field]; spec.Bind != tc.bind || spec.Primitive != tc.primitive {
+				t.Fatalf("profile suggestion = %+v", spec)
+			}
+		})
+	}
+
+	tool := &mcp.Tool{Name: "fetch", InputSchema: objSchema(map[string]any{
+		"url": map[string]any{"type": "string", "format": "uri", "minLength": 1, "pattern": "^https:"},
+	}, "url")}
+	prop, err := onboard.Propose("web", tool, nil)
+	must(t, err)
+	if len(prop.BlockingReasons) == 0 || !prop.Args[0].Unsupported {
+		t.Fatalf("other unsupported keywords must still block required fields: %+v", prop.Args)
+	}
+
+	cf := onboard.ConstrainedField{Name: "url", Primitive: "url_prefix"}
+	if _, err := onboard.CanonicalizeValues(cf, []string{" https://docs.lab.invalid/api/"}); err == nil {
+		t.Fatal("whitespace in an approved URL value should be rejected")
+	}
+}
+
+func TestProposePortList(t *testing.T) {
+	for _, name := range []string{"port", "ports"} {
+		t.Run(name, func(t *testing.T) {
+			tool := &mcp.Tool{
+				Name:        "nmap_scan",
+				InputSchema: objSchema(map[string]any{name: map[string]any{"type": "string"}}, name),
+			}
+			p, err := onboard.Propose("kali", tool, nil)
+			must(t, err)
+			if len(p.BlockingReasons) != 0 || p.Args[0].Bind != "constrained" || p.Args[0].Primitive != "port_list" {
+				t.Fatalf("unexpected proposal: %+v, blocking reasons %v", p.Args, p.BlockingReasons)
+			}
+			cf := p.ConstrainedFields()[0]
+			values, err := onboard.CanonicalizeValues(cf, []string{"18200", "18202"})
+			must(t, err)
+			if len(values) != 1 || values[0] != "18200, 18202" {
+				t.Fatalf("canonical allowed values = %q", values)
+			}
+			for _, bad := range []string{" 18200 ", "18200,,18202", "1-65535"} {
+				if _, err := onboard.CanonicalizeValues(cf, []string{bad}); err == nil {
+					t.Errorf("CanonicalizeValues accepted %q", bad)
+				}
+			}
+		})
+	}
+}
+
 func TestRuleTableDemoToolsAndUnknownDefaultsToForbidden(t *testing.T) {
 	byName := map[string]*mcp.Tool{}
 	for _, tl := range demoTools() {
@@ -408,10 +487,10 @@ func TestMockGitHubServerInteractiveAndDeclineAndApproveFile(t *testing.T) {
 		// Select get_file_contents, supply allowed values, then decline with "no".
 		in := strings.Join([]string{
 			"get_file_contents",
-			"docs",             // path
-			"refs/heads/main",  // ref
-			"acme/site",        // repo composite
-			"no",               // decline confirmation
+			"docs",            // path
+			"refs/heads/main", // ref
+			"acme/site",       // repo composite
+			"no",              // decline confirmation
 		}, "\n") + "\n"
 
 		var out bytes.Buffer

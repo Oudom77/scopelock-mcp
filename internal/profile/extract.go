@@ -44,7 +44,8 @@ func (p *Profile) Extract(raw json.RawMessage) (*ExtractedArgs, error) {
 	if err != nil {
 		return nil, fmt.Errorf("extract: %w", err)
 	}
-	if _, ok := val.(map[string]any); !ok {
+	obj, ok := val.(map[string]any)
+	if !ok {
 		return nil, errors.New("extract: arguments must be a JSON object")
 	}
 
@@ -112,7 +113,7 @@ func (p *Profile) Extract(raw json.RawMessage) (*ExtractedArgs, error) {
 				continue
 			}
 			if spec.Type == "int" {
-				if _, ok := val.(map[string]any)[name].(json.Number); !ok {
+				if _, ok := obj[name].(json.Number); !ok {
 					return nil, fmt.Errorf("extract: %q expects integer", name)
 				}
 				rawVal = json.RawMessage("[" + string(rawVal) + "]")
@@ -123,6 +124,13 @@ func (p *Profile) Extract(raw json.RawMessage) (*ExtractedArgs, error) {
 			}
 			if spec.Primitive == "enum" && !slices.Contains(spec.Enum, arg.Canonical) {
 				return nil, fmt.Errorf("extract: undeclared enum for %q", name)
+			}
+			if minLen, constrained := p.schemaMinLengths[name]; constrained {
+				s, ok := obj[name].(string)
+				if !ok || int64(utf8.RuneCountInString(s)) < minLen ||
+					int64(utf8.RuneCountInString(arg.Canonical)) < minLen {
+					return nil, fmt.Errorf("extract: argument %q requires at least %d characters (schema minLength)", name, minLen)
+				}
 			}
 			out.Constrained[name] = arg
 			if spec.Type == "int" {

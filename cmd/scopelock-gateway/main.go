@@ -85,9 +85,11 @@ func main() {
 	implicitGrant := flag.Bool("implicit-worker-grant", envBool("SCOPELOCK_IMPLICIT_WORKER_GRANT"), "implicit grant mode: no capability handle enters model context; worker calls without a capability use the newest delegated child (requires a worker bearer token)")
 	requireBrokerSession := flag.Bool("require-broker-session", envBoolDefault("SCOPELOCK_REQUIRE_BROKER_SESSION", true), "require an authenticated brokered, context-bound session on /worker/mcp (refuse legacy bearer handles, raw Biscuits, and --implicit-worker-grant)")
 	root := flag.String("registry-root", ".", "directory containing the signed registry and admin trust anchor")
+	agentCeilingFile := flag.String("agent-ceilings", env("SCOPELOCK_AGENT_CEILINGS", "configs/agent-ceilings.json"), "optional OpenCode child agent ceilings JSON")
+	rootCeilingFile := flag.String("ceiling", env("SCOPELOCK_CEILING_POLICY", "configs/root-policy.json"), "administrator root policy used to validate agent ceilings")
 	flag.Parse()
 
-	if err := run(*listen, *root, *pubFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *audience, *auditFile, *maxTTL, *implicitGrant, *hostAdapter, *requireBrokerSession); err != nil {
+	if err := run(*listen, *root, *pubFile, *capFile, *revFile, *sessFile, *approvalURL, *approvalSecretFile, *orchTokenFile, *workerTokenFile, *audience, *auditFile, *agentCeilingFile, *rootCeilingFile, *maxTTL, *implicitGrant, *hostAdapter, *requireBrokerSession); err != nil {
 		log.Fatalf("scopelock-gateway: %v", err)
 	}
 }
@@ -100,7 +102,7 @@ func startRegistry(root string, pub ed25519.PublicKey) (*registry.Runtime, error
 	return m.Runtime(root)
 }
 
-func run(listen, root, pubFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, audience, auditFile string, maxTTL time.Duration, implicitGrant, hostAdapter, requireBrokerSession bool) error {
+func run(listen, root, pubFile, capFile, revFile, sessFile, approvalURL, approvalSecretFile, orchTokenFile, workerTokenFile, audience, auditFile, agentCeilingFile, rootCeilingFile string, maxTTL time.Duration, implicitGrant, hostAdapter, requireBrokerSession bool) error {
 	var pub ed25519.PublicKey
 	var err error
 	if hexKey := os.Getenv("SCOPELOCK_ISSUER_PUBLIC_KEY"); hexKey != "" {
@@ -114,6 +116,10 @@ func run(listen, root, pubFile, capFile, revFile, sessFile, approvalURL, approva
 	rt, err := startRegistry(root, pub)
 	if err != nil {
 		return err
+	}
+	ceilings, err := approval.LoadAgentCeilings(agentCeilingFile, rootCeilingFile, rt.Profiles())
+	if err != nil {
+		return fmt.Errorf("agent ceilings: %w", err)
 	}
 	verifier, err := auth.NewVerifier(pub, audience, rt.Profiles())
 	if err != nil {
@@ -208,7 +214,7 @@ func run(listen, root, pubFile, capFile, revFile, sessFile, approvalURL, approva
 		if err != nil {
 			return fmt.Errorf("adapter secret: %w", err)
 		}
-		hostHandler, err = adapter.New(ctx, gw, secret)
+		hostHandler, err = adapter.NewWithAgentCeilings(ctx, gw, secret, ceilings)
 		if err != nil {
 			return err
 		}

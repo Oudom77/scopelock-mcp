@@ -234,6 +234,17 @@ func TestScaffoldAndScalarPort(t *testing.T) {
 	}
 }
 
+func TestScaffoldSuggestsPortListForStringPorts(t *testing.T) {
+	tool := &mcp.Tool{Name: "nmap_scan", InputSchema: json.RawMessage(`{"type":"object","properties":{"ports":{"type":"string"}}}`)}
+	var buf bytes.Buffer
+	must(t, registry.Preview(&buf, "kali", tool))
+	var review struct{ Scaffold profile.Profile }
+	must(t, json.Unmarshal(buf.Bytes(), &review))
+	if arg := review.Scaffold.Arguments["ports"]; arg.Bind != "UNREVIEWED" || arg.Primitive != "port_list" {
+		t.Fatalf("unexpected ports suggestion: %+v", arg)
+	}
+}
+
 func TestFixedModeAndFreeFormCommand(t *testing.T) {
 	m := registry.New()
 	must(t, m.AddSource("local", registry.Source{Command: []string{"standin"}}))

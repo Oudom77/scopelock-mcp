@@ -1,6 +1,5 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createServer } from "node:http"
 import { createRequire, registerHooks } from "node:module"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -62,17 +61,15 @@ async function loadServerPlugin() {
   return { mod, cleanup: () => rmSync(outDir, { recursive: true, force: true }) }
 }
 
-function startFakeAdapter(callResponse) {
-  const calls = { call: 0, closed: 0 }
-  const server = createServer(async (req, res) => {
-    const chunks = []
-    for await (const chunk of req) chunks.push(chunk)
-    const send = (status, body) => {
-      res.writeHead(status, { "content-type": "application/json" })
-      res.end(JSON.stringify(body))
-    }
-    if (req.url === "/healthz") return send(200, { ok: true })
-    if (req.url === "/adapter/v1/tools") {
+function fakeAdapter(t, callResponse) {
+  const url = "http://127.0.0.1:8090"
+  const calls = { call: 0, closed: 0, registrations: [] }
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const req = new Request(input, init)
+    const path = new URL(req.url).pathname
+    const send = (status, body) => Response.json(body, { status })
+    if (path === "/healthz") return send(200, { ok: true })
+    if (path === "/adapter/v1/tools") {
       return send(200, [
         {
           name: "create_issue",
@@ -81,38 +78,35 @@ function startFakeAdapter(callResponse) {
         },
       ])
     }
-    if (req.url === "/adapter/v1/sessions") {
+    if (path === "/adapter/v1/sessions") {
+      const registration = await req.json()
+      calls.registrations.push(registration)
       return send(200, {
         session_id: "sess_test_1",
         session_token: SESSION_TOKEN,
         context_id: "ctx_test_1",
-        role: "orchestrator",
+        role: registration.parent_host_session_id ? "worker" : "orchestrator",
       })
     }
-    if (req.url === "/adapter/v1/sessions/close") {
+    if (path === "/adapter/v1/sessions/close") {
       calls.closed++
       return send(200, { ok: true })
     }
-    if (req.url === "/adapter/v1/call") {
+    if (path === "/adapter/v1/call") {
       calls.call++
       return send(200, typeof callResponse === "function" ? callResponse() : callResponse)
     }
     send(404, { error: "not found" })
   })
-  return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address()
-      resolve({ server, calls, url: `http://127.0.0.1:${addr.port}` })
-    })
-  })
+  return { calls, url }
 }
 
-async function setupPlugin(t, callResponse) {
+async function setupPlugin(t, callResponse, sessionMeta = {}) {
   const { mod, cleanup } = await loadServerPlugin()
   const home = mkdtempSync(join(tmpdir(), "scopelock-home-"))
   const auditLog = join(home, "plugin-audit.log")
   writeFileSync(join(home, "adapter.secret"), ADAPTER_SECRET + "\n", { mode: 0o600 })
-  const adapter = await startFakeAdapter(callResponse)
+  const adapter = fakeAdapter(t, callResponse)
 
   const storage = new Map()
   let registered
@@ -138,8 +132,8 @@ async function setupPlugin(t, callResponse) {
       },
     },
     session: {
-      async get() {
-        return { data: { title: "Main Agent" } }
+      async get({ sessionID }) {
+        return { data: { id: sessionID, title: "Main Agent", ...sessionMeta[sessionID] } }
       },
       async hook() {
         return noopHook
@@ -177,12 +171,46 @@ async function setupPlugin(t, callResponse) {
   const dispose = await mod.default.setup(ctx)
   t.after(async () => {
     await dispose()
-    await new Promise((resolve) => adapter.server.close(resolve))
     cleanup()
     rmSync(home, { recursive: true, force: true })
   })
   return { registered, adapter, auditLog, storage }
 }
+
+test("registration sends child agent from OpenCode session and tool metadata", async (t) => {
+  const sessions = {
+    root: { title: "Lead", agent: "scopelock" },
+    recon: { title: "Recon", parentID: "root", agent: "recon" },
+    web: { title: "Web", parentID: "root" },
+    helper: { title: "Helper", parentID: "root" },
+  }
+  const { registered, adapter } = await setupPlugin(t, { status: "ok", result: {} }, sessions)
+  await registered.execute({ title: "recon", agent: "web" }, { sessionID: "recon" })
+  await registered.execute({ title: "web" }, { sessionID: "web", agent: "web" })
+  await registered.execute({ title: "helper" }, { sessionID: "helper" })
+  sessions.helper.agent = "recon"
+  await registered.execute({ title: "helper" }, { sessionID: "helper" })
+
+  assert.deepEqual(adapter.calls.registrations, [
+    { host: "opencode", host_session_id: "root", title: "Lead" },
+    { host: "opencode", host_session_id: "recon", title: "Recon", parent_host_session_id: "root", agent: "recon" },
+    { host: "opencode", host_session_id: "web", title: "Web", parent_host_session_id: "root", agent: "web" },
+    { host: "opencode", host_session_id: "helper", title: "Helper", parent_host_session_id: "root", agent: "" },
+    { host: "opencode", host_session_id: "helper", title: "Helper", parent_host_session_id: "root", agent: "recon" },
+  ])
+})
+
+test("a session metadata identity mismatch prevents registration", async (t) => {
+  const { registered, adapter } = await setupPlugin(t, { status: "ok", result: {} }, {
+    helper: { id: "different-session" },
+  })
+  await assert.rejects(
+    () => registered.execute({ title: "helper" }, { sessionID: "helper" }),
+    (err) => JSON.parse(err.message).reason === "session_unavailable",
+  )
+  assert.equal(adapter.calls.registrations.length, 0)
+  assert.equal(adapter.calls.call, 0)
+})
 
 test("adapter status unknown throws an UNKNOWN-outcome error and never says failing closed", async (t) => {
   const unknownResponse = {

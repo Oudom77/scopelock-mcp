@@ -66,6 +66,7 @@ var schemaKeywordTable = map[string]SchemaKeywordClass{
 	"maximum":              KeywordValidating,
 	"exclusiveMinimum":     KeywordValidating,
 	"exclusiveMaximum":     KeywordValidating,
+	"minLength":            KeywordValidating,
 	"maxLength":            KeywordValidating,
 	"minItems":             KeywordValidating,
 	"maxItems":             KeywordValidating,
@@ -89,7 +90,6 @@ var schemaKeywordTable = map[string]SchemaKeywordClass{
 	"if":                    KeywordUnsupported,
 	"then":                  KeywordUnsupported,
 	"else":                  KeywordUnsupported,
-	"minLength":             KeywordUnsupported,
 	"multipleOf":            KeywordUnsupported,
 	"uniqueItems":           KeywordUnsupported,
 	"contains":              KeywordUnsupported,
@@ -134,6 +134,7 @@ type schemaContext struct {
 	binding       propBinding
 	rejectDefault bool
 	bindings      map[string]propBinding // populated only at schemaLevelRoot
+	minLengths    map[string]int64       // optional collector for verified constraints
 }
 
 func checkSchemaObject(value any, ctx schemaContext) error {
@@ -224,6 +225,7 @@ func checkValidatingKeyword(obj map[string]any, key string, item any, ctx schema
 					propName:      name,
 					binding:       b,
 					rejectDefault: (b.kind == "constrained" && !b.spec.Required) || (b.kind == "composite" && !b.composite.Required),
+					minLengths:    ctx.minLengths,
 				}
 				if err := checkSchemaObject(prop, childCtx); err != nil {
 					return fmt.Errorf("property %q: %w", name, err)
@@ -315,6 +317,19 @@ func checkValidatingKeyword(obj map[string]any, key string, item any, ctx schema
 			if *spec.Max > v-1 {
 				return fmt.Errorf("profile: passthrough max %d is weaker than schema exclusiveMaximum %d", *spec.Max, v)
 			}
+		}
+	case "minLength":
+		if ctx.level != schemaLevelProperty ||
+			ctx.binding.kind != "constrained" ||
+			!schemaTypeIs(obj, "string") {
+			return fmt.Errorf("profile: unsupported inputSchema keyword %q (only enforced on constrained string properties)", key)
+		}
+		v, err := parseNonNegSafeInt(key, item)
+		if err != nil {
+			return err
+		}
+		if ctx.minLengths != nil {
+			ctx.minLengths[ctx.propName] = v
 		}
 	case "maxLength":
 		if ctx.level != schemaLevelProperty ||

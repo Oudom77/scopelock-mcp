@@ -42,25 +42,28 @@ func (p stringPrimitive) Canonical(s string) (string, error) {
 	if _, err := netip.ParseAddr(name); err == nil {
 		return "", errors.New("IP literal is not a hostname")
 	}
-	// Also reject abbreviated, octal, hex and single-integer address notation.
-	numeric := true
-	for _, label := range strings.Split(name, ".") {
-		digits := "0123456789"
-		if strings.HasPrefix(label, "0x") {
-			digits += "abcdef"
-			label = label[2:]
-		}
-		if strings.Trim(label, digits) != "" {
-			numeric = false
-		}
-	}
-	if numeric {
+	if isNumericHostname(name) {
 		return "", errors.New("numeric address is not a hostname")
 	}
 	if wild {
 		return "*." + name, nil
 	}
 	return name, nil
+}
+
+func isNumericHostname(name string) bool {
+	// Also reject abbreviated, octal, hex and single-integer address notation.
+	for label := range strings.SplitSeq(name, ".") {
+		digits := "0123456789"
+		if strings.HasPrefix(label, "0x") {
+			digits += "abcdef"
+			label = label[2:]
+		}
+		if strings.Trim(label, digits) != "" {
+			return false
+		}
+	}
+	return true
 }
 func (p stringPrimitive) CanonicalArg(raw json.RawMessage) (Arg, error) {
 	s, err := decodeStrictString(raw)

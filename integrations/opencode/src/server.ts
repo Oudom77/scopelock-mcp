@@ -19,6 +19,7 @@ interface RegisteredSession {
   contextId: string
   role: string
   title: string
+  agent: string
 }
 
 class SessionMetaError extends Error {
@@ -26,6 +27,14 @@ class SessionMetaError extends Error {
     super(message)
     this.name = "SessionMetaError"
   }
+}
+
+class AgentChangedError extends Error {}
+
+function registrationDenial(err: unknown): string {
+  if (err instanceof AgentChangedError) return "unknown_agent"
+  if (err instanceof SessionMetaError) return "session_unavailable"
+  return "adapter_unreachable"
 }
 
 const POLL_FLOOR_MS = 500
@@ -209,7 +218,7 @@ export default Plugin.define({
     }
 
     // Fail closed if OpenCode session metadata cannot be loaded — never silently register as root.
-    async function getOpenCodeSessionMeta(hostSessionId: string): Promise<{ parentID: string | null; title: string }> {
+    async function getOpenCodeSessionMeta(hostSessionId: string): Promise<{ parentID: string | null; title: string; agent: string }> {
       let sess: any
       try {
         sess = await ctx.session.get({ sessionID: hostSessionId })
@@ -221,8 +230,9 @@ export default Plugin.define({
         })
         throw new SessionMetaError(`Failed to inspect session metadata: ${String(err?.message || err)}`)
       }
-      const data = sess?.data ?? sess
-      if (!data || typeof data !== "object") {
+      const data = sess && typeof sess === "object" && "data" in sess ? sess.data : sess
+      if (data?.id !== hostSessionId ||
+          (data.parentID != null && (typeof data.parentID !== "string" || !data.parentID))) {
         audit({ kind: "session_meta_missing", host_session_id: hostSessionId })
         throw new SessionMetaError("Session metadata unavailable")
       }
@@ -230,7 +240,8 @@ export default Plugin.define({
       const title =
         (typeof data.title === "string" && data.title.trim()) ||
         (parentID ? "Helper Agent" : "Main Agent")
-      return { parentID, title }
+      const agent = typeof data.agent === "string" ? data.agent : ""
+      return { parentID, title, agent }
     }
 
     /**
@@ -240,24 +251,33 @@ export default Plugin.define({
     async function ensureSessionRegistered(
       hostSessionId: string,
       failedToken?: string,
+      toolAgent?: string,
     ): Promise<RegisteredSession> {
+      // A tool call without an agent in its execution context can still get
+      // the current agent from OpenCode's session metadata.
+      const fallbackMeta = toolAgent === "" ? await getOpenCodeSessionMeta(hostSessionId) : undefined
+      const observedAgent = fallbackMeta ? fallbackMeta.agent : toolAgent
+      const usable = (record: RegisteredSession) =>
+        (!failedToken || record.sessionToken !== failedToken) &&
+        (observedAgent === undefined || !record.parentHostSessionId || record.agent === observedAgent)
       while (true) {
         const inFlight = registering.get(hostSessionId)
         if (inFlight) {
           const settled = await inFlight
-          if (!failedToken || settled.sessionToken !== failedToken) {
+          if (usable(settled)) {
             return settled
           }
-          // Another call already finished rotating, yet it produced the failed token; loop to rotate once.
+          continue
         }
 
         const existing = sessions.get(hostSessionId)
-        if (existing && (!failedToken || existing.sessionToken !== failedToken)) {
+        if (existing && usable(existing)) {
           return existing
         }
 
         const promise = (async () => {
-          const meta = await getOpenCodeSessionMeta(hostSessionId)
+          const meta = fallbackMeta ?? await getOpenCodeSessionMeta(hostSessionId)
+          const agent = meta.parentID ? observedAgent ?? meta.agent : ""
           // Parent MUST be registered before child (FLOW.md contract)
           if (meta.parentID) {
             await ensureSessionRegistered(meta.parentID)
@@ -270,6 +290,7 @@ export default Plugin.define({
           }
           if (meta.parentID) {
             body.parent_host_session_id = meta.parentID
+            body.agent = agent
           }
 
           const resp = await adapterFetch("/adapter/v1/sessions", {
@@ -278,8 +299,11 @@ export default Plugin.define({
             signal: AbortSignal.timeout(5000),
           })
           if (!resp.ok) {
-            const text = await resp.text().catch(() => "")
-            throw new Error(`ScopeLock session registration failed (${resp.status}): ${text}`)
+            const error = await resp.json().catch(() => null)
+            if (resp.status === 409 && error?.error?.code === "unknown_agent") {
+              throw new AgentChangedError("The agent identity does not match this child session")
+            }
+            throw new Error(`ScopeLock session registration failed (${resp.status})`)
           }
           const data = (await resp.json()) as SessionRegisterResponse
           const record: RegisteredSession = {
@@ -290,6 +314,7 @@ export default Plugin.define({
             contextId: data.context_id,
             role: data.role,
             title: meta.title,
+            agent,
           }
           sessions.set(hostSessionId, record)
           audit({
@@ -367,14 +392,14 @@ export default Plugin.define({
       delete cleanArgs._scopelock
 
       let reg: RegisteredSession
+      const toolAgent = typeof execCtx?.agent === "string" ? execCtx.agent : ""
       try {
-        reg = await ensureSessionRegistered(hostSessionId)
-      } catch (err: any) {
-        const reason = err instanceof SessionMetaError ? "session_unavailable" : "adapter_unreachable"
+        reg = await ensureSessionRegistered(hostSessionId, undefined, toolAgent)
+      } catch (err) {
         throw new Error(
           formatModelDenial({
             tool: toolName,
-            reason,
+            reason: registrationDenial(err),
             extraSecrets: knownSecrets(),
           }),
         )
@@ -461,11 +486,10 @@ export default Plugin.define({
           if (resp.status === 401 && !retriedAuth) {
             retriedAuth = true
             try {
-              reg = await ensureSessionRegistered(hostSessionId, reg.sessionToken)
+              reg = await ensureSessionRegistered(hostSessionId, reg.sessionToken, toolAgent)
               continue
-            } catch (err: any) {
-              const reason = err instanceof SessionMetaError ? "session_unavailable" : "adapter_unreachable"
-              throw new Error(formatModelDenial({ tool: toolName, reason, extraSecrets: secrets }))
+            } catch (err) {
+              throw new Error(formatModelDenial({ tool: toolName, reason: registrationDenial(err), extraSecrets: secrets }))
             }
           }
 

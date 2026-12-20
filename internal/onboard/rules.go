@@ -93,10 +93,10 @@ func ConstrainedFieldsOf(prof *profile.Profile) []ConstrainedField {
 }
 
 type parsedSchema struct {
-	Props          map[string]parsedProp
-	Required       map[string]bool
+	Props           map[string]parsedProp
+	Required        map[string]bool
 	RootUnsupported []string
-	BadAddlProps   bool
+	BadAddlProps    bool
 }
 
 type parsedProp struct {
@@ -114,6 +114,7 @@ type parsedProp struct {
 	Min              int64
 	HasMax           bool
 	Max              int64
+	HasMinLen        bool
 	HasMaxLen        bool
 	MaxLen           int64
 	HasMinItems      bool
@@ -154,7 +155,7 @@ func parseToolSchema(t *mcp.Tool) (*parsedSchema, error) {
 			if k == "additionalProperties" && v != false {
 				ps.BadAddlProps = true
 			}
-			if k == "items" {
+			if k == "items" || k == "minLength" {
 				ps.RootUnsupported = append(ps.RootUnsupported, k)
 			}
 		}
@@ -280,6 +281,12 @@ func parsePropMap(m map[string]any) parsedProp {
 			} else {
 				setMax(n - 1)
 			}
+		case "minLength":
+			pp.HasMinLen = true
+			n, err := strictSafeInt(v)
+			if err != nil || n < 0 || pp.Type != "string" {
+				pp.UnsupportedKeys = append(pp.UnsupportedKeys, k)
+			}
 		case "maxLength":
 			n, err := strictSafeInt(v)
 			if err != nil || n < 0 {
@@ -322,7 +329,7 @@ func collectUnsupportedNested(m map[string]any, dst *[]string) {
 			continue
 		}
 		switch k {
-		case "properties", "enum", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "maxLength", "minItems", "maxItems":
+		case "properties", "enum", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems":
 			*dst = append(*dst, "nested:"+k)
 		case "items":
 			if sub, ok := v.(map[string]any); ok {
@@ -412,6 +419,7 @@ func Propose(upstream string, t *mcp.Tool, allowRoots []string) (*Proposal, erro
 				ownerProp.Type == "string" && repoProp.Type == "string" &&
 				len(ownerProp.UnsupportedKeys) == 0 && len(repoProp.UnsupportedKeys) == 0 &&
 				len(ownerProp.Enum) == 0 && len(repoProp.Enum) == 0 &&
+				!ownerProp.HasMinLen && !repoProp.HasMinLen &&
 				!ownerProp.HasMaxLen && !repoProp.HasMaxLen {
 				hasRepoComposite = true
 				consumed["owner"] = true
@@ -514,6 +522,10 @@ func proposeProperty(toolName, name string, pp parsedProp, schemaReq, hasRepoCom
 
 	// Helper for the default fail-closed forbidden binding.
 	forbidden := func(reason string, unsupported bool) (profile.ArgSpec, ArgProposal) {
+		if pp.HasMinLen && !unsupported {
+			reason = "unsupported schema (minLength) -> forbidden by default"
+			unsupported = true
+		}
 		ap := ArgProposal{
 			Name:           name,
 			Bind:           "forbidden",
@@ -548,20 +560,20 @@ func proposeProperty(toolName, name string, pp parsedProp, schemaReq, hasRepoCom
 		}
 		if pp.Type == "string" && !pp.HasMaxLen {
 			return profile.ArgSpec{
-					Bind:      "constrained",
-					Primitive: "exact",
-					Required:  true,
-				}, ArgProposal{
-					Name:           name,
-					Bind:           "constrained",
-					Primitive:      "exact",
-					Required:       true,
-					SchemaRequired: schemaReq,
-					Reason:         "command/shell field -> exact literal (ScopeLock cannot interpret shell semantics)",
-					Unrestricted:   true,
-					FreeText:       true,
-					Note:           "free-text command/shell field; review exact literal value carefully",
-				}
+				Bind:      "constrained",
+				Primitive: "exact",
+				Required:  true,
+			}, ArgProposal{
+				Name:           name,
+				Bind:           "constrained",
+				Primitive:      "exact",
+				Required:       true,
+				SchemaRequired: schemaReq,
+				Reason:         "command/shell field -> exact literal (ScopeLock cannot interpret shell semantics)",
+				Unrestricted:   true,
+				FreeText:       true,
+				Note:           "free-text command/shell field; review exact literal value carefully",
+			}
 		}
 		return forbidden("unsupported command field schema -> forbidden by default", true)
 	}
@@ -570,35 +582,51 @@ func proposeProperty(toolName, name string, pp parsedProp, schemaReq, hasRepoCom
 	if pp.Type == "string" && len(pp.Enum) > 0 && !pp.HasMaxLen {
 		enumVals := slices.Clone(pp.Enum)
 		return profile.ArgSpec{
-				Bind:      "constrained",
-				Primitive: "enum",
-				Required:  true,
-				Enum:      enumVals,
-			}, ArgProposal{
-				Name:           name,
-				Bind:           "constrained",
-				Primitive:      "enum",
-				Required:       true,
-				SchemaRequired: schemaReq,
-				Reason:         "string enum -> enum",
-			}
+			Bind:      "constrained",
+			Primitive: "enum",
+			Required:  true,
+			Enum:      enumVals,
+		}, ArgProposal{
+			Name:           name,
+			Bind:           "constrained",
+			Primitive:      "enum",
+			Required:       true,
+			SchemaRequired: schemaReq,
+			Reason:         "string enum -> enum",
+		}
+	}
+
+	format := strings.ToLower(pp.Format)
+	if pp.Type == "string" && !pp.HasMaxLen && (format == "uri" || format == "url" || lower == "url" || lower == "uri") {
+		return profile.ArgSpec{
+			Bind:      "constrained",
+			Primitive: "url_prefix",
+			Required:  true,
+		}, ArgProposal{
+			Name:           name,
+			Bind:           "constrained",
+			Primitive:      "url_prefix",
+			Required:       true,
+			SchemaRequired: schemaReq,
+			Reason:         "URL/URI string -> HTTP(S) URL prefix",
+		}
 	}
 
 	// 4. Git ref / revision -> constrained git_ref.
 	if pp.Type == "string" && !pp.HasMaxLen && (lower == "revision" || lower == "ref" || lower == "git_ref") {
 		if _, ok := primitive.Lookup("git_ref"); ok {
 			return profile.ArgSpec{
-					Bind:      "constrained",
-					Primitive: "git_ref",
-					Required:  true,
-				}, ArgProposal{
-					Name:           name,
-					Bind:           "constrained",
-					Primitive:      "git_ref",
-					Required:       true,
-					SchemaRequired: schemaReq,
-					Reason:         "revision/ref -> git_ref",
-				}
+				Bind:      "constrained",
+				Primitive: "git_ref",
+				Required:  true,
+			}, ArgProposal{
+				Name:           name,
+				Bind:           "constrained",
+				Primitive:      "git_ref",
+				Required:       true,
+				SchemaRequired: schemaReq,
+				Reason:         "revision/ref -> git_ref",
+			}
 		}
 	}
 
@@ -611,100 +639,114 @@ func proposeProperty(toolName, name string, pp parsedProp, schemaReq, hasRepoCom
 			reason = "absolute path -> abs_path_prefix"
 		}
 		return profile.ArgSpec{
-				Bind:      "constrained",
-				Primitive: prim,
-				Required:  true,
-			}, ArgProposal{
-				Name:           name,
-				Bind:           "constrained",
-				Primitive:      prim,
-				Required:       true,
-				SchemaRequired: schemaReq,
-				Reason:         reason,
-			}
+			Bind:      "constrained",
+			Primitive: prim,
+			Required:  true,
+		}, ArgProposal{
+			Name:           name,
+			Bind:           "constrained",
+			Primitive:      prim,
+			Required:       true,
+			SchemaRequired: schemaReq,
+			Reason:         reason,
+		}
 	}
 
 	// 6. IP / CIDR target -> constrained cidr.
 	if pp.Type == "string" && !pp.HasMaxLen && (pp.Format == "ipv4" || pp.Format == "ipv6" || pp.Format == "cidr" ||
 		lower == "target" || lower == "host" || lower == "ip" || lower == "cidr" || lower == "ip_address") {
 		return profile.ArgSpec{
-				Bind:      "constrained",
-				Primitive: "cidr",
-				Required:  true,
-			}, ArgProposal{
-				Name:           name,
-				Bind:           "constrained",
-				Primitive:      "cidr",
-				Required:       true,
-				SchemaRequired: schemaReq,
-				Reason:         "IP/CIDR target -> cidr",
-			}
+			Bind:      "constrained",
+			Primitive: "cidr",
+			Required:  true,
+		}, ArgProposal{
+			Name:           name,
+			Bind:           "constrained",
+			Primitive:      "cidr",
+			Required:       true,
+			SchemaRequired: schemaReq,
+			Reason:         "IP/CIDR target -> cidr",
+		}
 	}
 
 	// 7. Hostname -> constrained hostname.
 	if pp.Type == "string" && !pp.HasMaxLen && (pp.Format == "hostname" || lower == "hostname" || lower == "domain") {
 		return profile.ArgSpec{
+			Bind:      "constrained",
+			Primitive: "hostname",
+			Required:  true,
+		}, ArgProposal{
+			Name:           name,
+			Bind:           "constrained",
+			Primitive:      "hostname",
+			Required:       true,
+			SchemaRequired: schemaReq,
+			Reason:         "hostname -> hostname",
+		}
+	}
+
+	// 8. String port lists and integer ports.
+	if (lower == "port" || lower == "ports") && pp.Type == "string" && !pp.HasMaxLen {
+		return profile.ArgSpec{
+			Bind:      "constrained",
+			Primitive: "port_list",
+			Required:  true,
+		}, ArgProposal{
+			Name:           name,
+			Bind:           "constrained",
+			Primitive:      "port_list",
+			Required:       true,
+			SchemaRequired: schemaReq,
+			Reason:         "string ports -> port_list",
+		}
+	}
+	if (lower == "port" || lower == "ports") && (pp.Type == "integer" || (pp.IsArray && pp.ItemType == "integer")) {
+		if pp.Type == "integer" && !pp.HasMin && !pp.HasMax {
+			return profile.ArgSpec{
 				Bind:      "constrained",
-				Primitive: "hostname",
+				Primitive: "int_set",
+				Type:      "int",
 				Required:  true,
 			}, ArgProposal{
 				Name:           name,
 				Bind:           "constrained",
-				Primitive:      "hostname",
+				Primitive:      "int_set",
 				Required:       true,
 				SchemaRequired: schemaReq,
-				Reason:         "hostname -> hostname",
+				Reason:         "port integer -> int_set",
 			}
-	}
-
-	// 8. Port(s) -> constrained int_set.
-	if (lower == "port" || lower == "ports") && (pp.Type == "integer" || (pp.IsArray && pp.ItemType == "integer")) {
-		if pp.Type == "integer" && !pp.HasMin && !pp.HasMax {
-			return profile.ArgSpec{
-					Bind:      "constrained",
-					Primitive: "int_set",
-					Type:      "int",
-					Required:  true,
-				}, ArgProposal{
-					Name:           name,
-					Bind:           "constrained",
-					Primitive:      "int_set",
-					Required:       true,
-					SchemaRequired: schemaReq,
-					Reason:         "port integer -> int_set",
-				}
 		}
 		if pp.IsArray && pp.ItemType == "integer" &&
 			(!pp.HasMinItems || pp.MinItems <= 1) && (!pp.HasMaxItems || pp.MaxItems >= 64) {
 			return profile.ArgSpec{
-					Bind:      "constrained",
-					Primitive: "int_set",
-					Required:  true,
-				}, ArgProposal{
-					Name:           name,
-					Bind:           "constrained",
-					Primitive:      "int_set",
-					Required:       true,
-					SchemaRequired: schemaReq,
-					Reason:         "port array -> int_set",
-				}
+				Bind:      "constrained",
+				Primitive: "int_set",
+				Required:  true,
+			}, ArgProposal{
+				Name:           name,
+				Bind:           "constrained",
+				Primitive:      "int_set",
+				Required:       true,
+				SchemaRequired: schemaReq,
+				Reason:         "port array -> int_set",
+			}
 		}
 	}
 
 	// 9. Artifact identifier -> constrained id_set.
 	if pp.Type == "string" && !pp.HasMaxLen && (lower == "artifact_id" || pp.Format == "id") {
 		return profile.ArgSpec{
-				Bind:      "constrained",
-				Primitive: "id_set",
-				Required:  true,
-			}, ArgProposal{
-				Name:           name,
-				Bind:           "constrained",
-				Primitive:      "id_set",
-				Required:       true,
-				SchemaRequired: schemaReq,
-				Reason:         "artifact identifier -> id_set",
-			}
+			Bind:      "constrained",
+			Primitive: "id_set",
+			Required:  true,
+		}, ArgProposal{
+			Name:           name,
+			Bind:           "constrained",
+			Primitive:      "id_set",
+			Required:       true,
+			SchemaRequired: schemaReq,
+			Reason:         "artifact identifier -> id_set",
+		}
 	}
 
 	// 10. Explicitly whitelisted bounded integer passthrough (head, tail, max_count, ...).
@@ -740,7 +782,7 @@ func proposeProperty(toolName, name string, pp parsedProp, schemaReq, hasRepoCom
 	}
 
 	// 11. Explicitly whitelisted bounded string passthrough (file content body).
-	if pp.Type == "string" && lower == "content" && len(pp.Enum) == 0 {
+	if pp.Type == "string" && lower == "content" && !pp.HasMinLen && len(pp.Enum) == 0 {
 		maxLen := 65536
 		if pp.HasMaxLen && pp.MaxLen > 0 && pp.MaxLen < int64(maxLen) {
 			maxLen = int(pp.MaxLen)

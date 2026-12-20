@@ -36,6 +36,64 @@ func testCeiling() *Ceiling {
 	}
 }
 
+func TestLoadAgentCeilings(t *testing.T) {
+	dir := t.TempDir()
+	rootPath := filepath.Join(dir, "root-policy.json")
+	agentPath := filepath.Join(dir, "agent-ceilings.json")
+	pm := labpolicy.Profiles()
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ceilings, err := LoadAgentCeilings(agentPath, rootPath, pm); ceilings != nil || err != nil {
+		t.Fatalf("absent config: ceilings=%v err=%v", ceilings, err)
+	}
+	write(rootPath, `{"audience":"test","networks":["192.168.56.0/24"],"ports":[443]}`)
+	grant := labpolicy.Grants([]string{"192.168.56.42/32"}, []int{443}, nil)[0]
+	write(agentPath, `{}`)
+	ceilings, err := LoadAgentCeilings(agentPath, rootPath, pm)
+	if err != nil || ceilings == nil {
+		t.Fatalf("empty config must enable enforcement: ceilings=%v err=%v", ceilings, err)
+	}
+	if known, coverage := ceilings.Check("recon", grant); known || coverage {
+		t.Fatal("empty config grants authority")
+	}
+	for _, tc := range []struct {
+		name string
+		json string
+	}{
+		{"malformed", `{"recon":`},
+		{"blank agent", `{"":[]}`},
+		{"null grant list", `{"recon":null}`},
+		{"duplicate agent", `{"recon":[],"RECON":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write(agentPath, tc.json)
+			if _, err := LoadAgentCeilings(agentPath, rootPath, pm); err == nil {
+				t.Fatal("invalid config loaded")
+			}
+		})
+	}
+	data, err := json.Marshal(map[string][]policy.Grant{"recon": {grant}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(agentPath, string(data))
+	ceilings, err = LoadAgentCeilings(agentPath, rootPath, pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if known, coverage := ceilings.Check("recon", grant); !known || !coverage {
+		t.Fatal("valid grant rejected")
+	}
+	write(rootPath, `{"audience":"test","networks":["192.168.56.0/24"],"ports":[80]}`)
+	if _, err := LoadAgentCeilings(agentPath, rootPath, pm); !errors.Is(err, ErrExceedsCeiling) {
+		t.Fatalf("expected rejection of widening grant, got %v", err)
+	}
+}
+
 func NormalizeAndValidate(targets []string, ports []int, ids []string, ttl int, allow bool, depth int, ceil *Ceiling) (policy.ScopeV2, error) {
 	if !allow {
 		depth = 0
