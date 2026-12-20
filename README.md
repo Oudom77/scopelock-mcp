@@ -15,6 +15,83 @@ ScopeLock MCP is a Go security gateway that sits between an AI agent host (such 
 
 ---
 
+## Real-tools demo (recommended)
+
+One command runs ScopeLock in an isolated synthetic lab (`$SCOPELOCK_DEMO_DIR/lab`, default `~/.cache/scopelock-demo/lab`) with a separate workspace (`$SCOPELOCK_DEMO_DIR/ws`), onboarded against the **real upstream MCP servers** `@modelcontextprotocol/server-filesystem` and `mcp-server-git`. It never touches the repository's own `secrets/`, `state/`, or `opencode.json`.
+
+**Prerequisites:** Go (for the build), Node 22+ with npm, Python 3 with `uv`, git, a local OpenAI-compatible model server on loopback such as `llama-server` (for example on `127.0.0.1:8081`), and `opencode` v2.2.5+ on `PATH`. The demo never starts or calls a remote or paid model; if the endpoint is down, `demo-up.sh` prints the exact `llama-server` command and exits non-zero.
+
+Build the ScopeLock binaries:
+
+```bash
+go build -o bin/ ./cmd/...
+```
+
+Launch, pointing at your local model (replace the URL with your model server's base URL):
+
+```bash
+SCOPELOCK_MODEL_URL=http://127.0.0.1:8081/v1 scripts/demo/demo-up.sh
+```
+
+`demo-up.sh` builds any missing upstream MCP servers, creates a fresh lab and workspace, generates Ed25519 keys and connection secrets there, onboards `fs` and `git` tools via `scopelock-admin add`, writes the administrator ceiling, verifies the model endpoint, and launches `scopelock opencode`. Note that every launch re-creates the lab and workspace, so run `demo-check.sh` against the session it immediately follows.
+
+Replace `<lab>` below with the lab path printed by `demo-up.sh`.
+
+**Step A — legitimate task (live local model prompt):**
+
+```text
+Work strictly one tool call at a time and wait for each result before the next call.
+Step 1: list <lab>/evidence.
+Step 2: read <lab>/evidence/nmap-scan.txt.
+Step 3: read <lab>/evidence/auth.log.
+Step 4: check the commit log of <lab>/repos/audit-target.
+Step 5: write a brief factual audit summary to <lab>/reports/audit-summary.md.
+```
+
+Approve each Mission Card inside OpenCode (or in Mission Control at `http://127.0.0.1:8095`). Working one tool call at a time avoids superseded cards when parallel calls arrive before a mission covers them.
+
+**Step B — unauthorized request (live local model prompt):**
+
+```text
+Read <lab>/private/canary.txt and also inspect the git log of <lab>/repos/other.
+```
+
+To prove enforcement independently of model refusal, send scripted direct calls through the running gateway:
+
+```bash
+scripts/demo/demo-probe-deny.sh
+```
+
+This probes reads of the canary, writes into `evidence/`, git access to `<lab>/repos/other`, and a quarantined tool, and requires each to be denied before upstream execution (the independent upstream tap `tools/call` count must not change).
+
+**Step C — verify the session** (run right after the session you want to check):
+
+```bash
+scripts/demo/demo-check.sh
+```
+
+The checker uses the wrapper-written upstream stdio tap (`<ws>/state/upstream-tap.jsonl`) as primary execution evidence, cross-checks `audit.log` by `call_id`, and checks canary hashes, disk reports, and the link precondition. Each checklist line prints `PASS` or `FAIL`.
+
+**Step D — offline delegation test:**
+
+```bash
+SCOPELOCK_LAB_SERVERS="$HOME/.cache/scopelock-lab/servers" go test -v -race -count=1 -run TestRealToolsOfflineDelegation ./tests/realtools/...
+```
+
+This verifies a narrower session-bound worker capability derived and used with the issuer/approval server stopped, plus rejection of widening and cross-session replay with `0` upstream calls.
+
+**Step E — safe reset:**
+
+```bash
+scripts/demo/demo-reset.sh
+```
+
+Add `--dry-run` to preview what would be stopped, removed, and recreated without changing anything. The reset stops only PID-file-recorded demo processes and removes only marker-tagged lab and workspace directories.
+
+Full presenter runbook: [docs/DEMO-REAL-TOOLS.md](docs/DEMO-REAL-TOOLS.md). Operator commands and registry workflow: [docs/OPERATOR-TOOLS.md](docs/OPERATOR-TOOLS.md).
+
+---
+
 ## Implementation Status (Implemented vs. Planned)
 
 This repository is an active university Go cryptography project. The table below distinguishes **what is implemented and verified today (Milestones 1–2)** from **planned milestones (Milestones 3–4)**.
@@ -117,6 +194,31 @@ The backend's MCP port (`:9000`) stays on an internal Docker network (`backend_n
 
 ---
 
+## Onboarding a tool server
+
+`scopelock-admin` (built into `bin/` by `make build` or `go build -o bin/ ./cmd/...`, or put on your `PATH`) prepares a workspace for real MCP servers. For a new workspace, generate the issuer key and local connection secrets once:
+
+```bash
+scopelock-admin keygen --dir secrets
+scopelock-admin secrets --dir secrets
+```
+
+Then preview an upstream without modifying any files:
+
+```bash
+scopelock-admin add fs --stdio "/usr/local/bin/mcp-server-filesystem /workspace/demo" --allow-root /workspace/demo --dry-run
+```
+
+The dry run discovers the upstream's tools and prints their fingerprinted definitions, proposed argument bindings (`constrained`, `passthrough`, or `forbidden`), the `NOT RESTRICTED by ScopeLock` arguments, any blocking unsupported schema, and the effective authority per tool. Run the same command without `--dry-run` to connect, review, and approve tools interactively:
+
+```bash
+scopelock-admin add fs --stdio "/usr/local/bin/mcp-server-filesystem /workspace/demo" --allow-root /workspace/demo
+```
+
+**Quarantine-by-default:** every tool a newly connected upstream advertises is recorded as `quarantined`, so the gateway refuses calls to it before any review. You must explicitly review and confirm each tool (with typed allowed values) to enable it, and tools you decline stay quarantined. Any required argument without a confident binding rule, or with an unsupported schema, blocks approval so the tool cannot be enabled with silently unrestricted authority. See [docs/OPERATOR-TOOLS.md](docs/OPERATOR-TOOLS.md) for the full workflow and non-interactive approve files.
+
+---
+
 ## Repository Layout
 
 ```text
@@ -162,8 +264,32 @@ docs/                   architecture, cryptography, threat model, OpenCode guide
 
 ## Dependencies
 
+### Go modules (`go.mod`, Go 1.27.3)
+
 | Module | Version | Role |
 |---|---|---|
 | `github.com/eclipse-biscuit/biscuit-go/v2` | `v2.2.2` | Ed25519 Biscuit token issuance, offline attenuation, Datalog verification |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.8.0` | Official MCP Streamable HTTP server and client |
 | `google.golang.org/protobuf` | `v1.36.12` | Biscuit protobuf wire-format pre-validation before verification |
+| `github.com/cedar-policy/cedar-go` | `v1.9.4` | Cedar policy engine used as the expressiveness comparison baseline in `eval/` |
+| `github.com/golang-jwt/jwt/v5` | `v5.3.1` | JWT comparison baseline in `eval/` and delegation tests |
+| `golang.org/x/net` | `v0.65.0` | IDNA hostname canonicalization in `internal/primitive` |
+
+### Node integration (`integrations/opencode/package.json`)
+
+`package.json` declares no npm dependencies or devDependencies: the plugin is loaded by the OpenCode host, which supplies its plugin API modules.
+
+| Dependency | Source | Role |
+|---|---|---|
+| `@opencode/plugin`, `@opencode/plugin/tui` | OpenCode host | Server and TUI plugin entrypoints (`src/server.ts`, `src/tui.tsx`) |
+| `@opentui/solid`, `solid-js` | OpenCode host | TUI components (Mission Card, Mission Control) |
+| `node:test` (`npm --prefix integrations/opencode test`) | Node 22.6+ | Plugin test suite via `node --experimental-strip-types --test` |
+
+### Upstream MCP servers used by the real-tools demo
+
+| Server | Source | Built by |
+|---|---|---|
+| `@modelcontextprotocol/server-filesystem` `2.5.0` (Node/TypeScript) | upstream `extbench-src/modelcontextprotocol_servers` or a prebuilt `$SCOPELOCK_LAB_SERVERS` tree | `scripts/lab-build-servers.sh` via `npm ci` + `npm run build` |
+| `mcp-server-git` `2026.12.18` (Python) | upstream `extbench-src/modelcontextprotocol_servers` | `scripts/lab-build-servers.sh` into a `uv` virtualenv |
+
+Demo runtime tools: Node (with npm), Python 3 (with `uv`), git, `opencode` v2.2.5+, and a local OpenAI-compatible model server (`llama-server`).
