@@ -119,10 +119,13 @@ function friendlyLabel(field: string, primitiveName: string, count: number): str
 
 function shortenHome(value: string, home?: string): string {
   if (!home) return value
+  const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"')
+  const inner = quoted ? value.slice(1, -1) : value
   const prefix = home.length > 1 ? home.replace(/\/+$/, "") : home
-  if (value === prefix) return "~"
-  if (value.startsWith(prefix + "/")) return "~" + value.slice(prefix.length)
-  return value
+  let out = inner
+  if (inner === prefix) out = "~"
+  else if (inner.startsWith(prefix + "/")) out = "~" + inner.slice(prefix.length)
+  return quoted ? '"' + out + '"' : out
 }
 
 function formatExpiryLine(value: string): string {
@@ -150,6 +153,10 @@ export function formatFriendlyLines(diff: ScopeDiff, home?: string): string[] {
   }
   const expiry = diff.changes.find((c) => c.field === "expiry")
   if (expiry) lines.push(formatExpiryLine(expiry.after))
+  for (const c of diff.changes) {
+    if (c.field === "expiry" || !c.before) continue
+    lines.push("Changes " + c.field + ": " + shortenHome(c.before, homeDir) + " → " + shortenHome(c.after, homeDir))
+  }
   return lines
 }
 

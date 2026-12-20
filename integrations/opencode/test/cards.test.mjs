@@ -173,6 +173,25 @@ test("friendly mission card shows folders, hides technical scalars and keeps ful
   assert.deepEqual(formatFriendlyLines(full, "/home/u"), formatDiffLines(full))
 })
 
+test("friendly mission card shows real scope modifications but hides new-mission baseline", () => {
+  const diff = {
+    mode: "diff", current: [], add: [],
+    changes: [
+      { field: "audience", before: "", after: "scopelock-lab-gateway" },
+      { field: "expiry", before: "2026-12-20T07:00:00Z", after: "2026-12-20T07:15:00Z" },
+      { field: "delegation depth", before: "1", after: "2" },
+      { field: "role", before: '"worker"', after: '"orchestrator"' },
+      { field: "context", before: '"/home/u/old"', after: '"/home/u/new"' },
+    ],
+  }
+  const text = formatFriendlyLines(diff, "/home/u").join("\n")
+  assert.match(text, /^Changes delegation depth: 1 → 2$/m)
+  assert.match(text, /^Changes role: "worker" → "orchestrator"$/m)
+  assert.equal(text.split("\n").includes('Changes context: "~/old" → "~/new"'), true, text)
+  assert.equal(text.includes("scopelock-lab-gateway"), false)
+  assert.equal(text.includes("audience"), false)
+})
+
 test("full review accepts Go canonical key order but rejects altered values and grant order", () => {
   const p = structuredClone(proposal)
   p.proposed_scope.grants[1].constraints.address = { primitive: "exact", values: ["one  two\n"] }

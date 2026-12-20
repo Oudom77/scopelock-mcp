@@ -149,7 +149,7 @@ export function MissionCard(props: MissionCardProps) {
             </text>
             <text attributes={1} fg={deny() ? colors().error : colors().muted}>{deny() ? "› Deny" : "  Deny"}</text>
           </box>
-          <text fg={colors().muted}>← → Select · Enter Confirm · d Details · Esc Deny</text>
+          <text fg={colors().muted}>← → Select · Enter Confirm · d Details · Esc Deny · Ctrl+C Cancel</text>
         </>}
       </Show>
       <Show when={busy()}><text fg={colors().muted}>Checking proposal…</text></Show>
