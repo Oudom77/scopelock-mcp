@@ -4,7 +4,9 @@ set -euo pipefail
 # Safely reset a ScopeLock real-tools demo directory ($SCOPELOCK_DEMO_DIR,
 # default ~/.cache/scopelock-demo):
 #   1. Stops ONLY processes recorded in PID files written by demo-up / scopelock
-#      (after verifying the PID's process name so reused PIDs are never killed).
+#      after proving uid, argv[0] name, /proc/<pid>/stat field-22 start time,
+#      and binding to this workspace (cwd/argv/environ); reused PIDs are never
+#      signalled. Stale PID files are removed without signalling.
 #   2. Removes ONLY marker-tagged lab (<dir>/lab with .scopelock-lab) and
 #      marker-tagged workspace (<dir>/ws with .scopelock-demo-ws), using pinned
 #      directory handles, dev:ino verification, and -xdev deletion.
@@ -97,65 +99,134 @@ LAB_DIR="$DEMO_DIR/lab"
 WS_DIR="$DEMO_DIR/ws"
 CANARY_SIDE_FILE="${LAB_DIR}.canary"
 
-# Verify a PID matches an expected demo-started binary name so a stale PID
-# reused by an unrelated process (or llama-server) is never signalled.
-pid_matches_demo() {
-  local pid="$1"
-  local expected="${2:-}"
-  if [[ ! "$pid" =~ ^[0-9]+$ ]] || (( pid <= 1 )); then
-    return 1
-  fi
-  if ! kill -0 "$pid" 2>/dev/null; then
-    return 1
-  fi
-  local argv0=""
-  if [[ -r "/proc/$pid/cmdline" ]]; then
-    argv0="$(tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | head -n 1 || true)"
-  else
-    argv0="$(ps -p "$pid" -o comm= 2>/dev/null | awk '{print $1}' || true)"
-  fi
-  local base
-  base="$(basename -- "$argv0")"
-  if [[ -n "$expected" ]]; then
-    [[ "$base" == "$expected" ]]
-    return $?
-  fi
-  case "$base" in
-    scopelock|scopelock-gateway|scopelock-approval|mock-tool-server|opencode)
-      return 0
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-}
-
-# Collect PID entries from workspace PID files ONLY (if ws is marker-tagged).
-declare -a PID_ENTRIES=()
+# Inspect workspace PID files ONLY (if ws is marker-tagged) and prove each PID
+# belongs to THIS demo workspace (M1):
+#   - Owned by current UID
+#   - argv[0] basename in strict ScopeLock allowlist (NEVER generic "bash")
+#   - /proc/<pid>/stat field 22 (starttime) matches recorded starttime
+#   - /proc/<pid>/cwd == realpath($WS_DIR) (or $WS_DIR in cmdline/environ)
+# Any stale or unverified entry is recorded as stale (removed, NEVER killed).
+PID_PLAN_JSON="{\"live\":[],\"stale\":[]}"
 if [[ -d "$WS_DIR" && ! -L "$WS_DIR" && -f "$WS_DIR/.scopelock-demo-ws" && ! -L "$WS_DIR/.scopelock-demo-ws" ]]; then
-  collect_pid_file() {
-    local pf="$1"
-    local expected="${2:-}"
-    [[ -f "$pf" && ! -L "$pf" ]] || return 0
-    local raw pid
-    raw="$(tr -d ' \r\t\n' <"$pf" 2>/dev/null || true)"
-    pid="${raw%%:*}"
-    if [[ "$raw" == *:* && -z "$expected" ]]; then
-      expected="${raw#*:}"
-    fi
-    if pid_matches_demo "$pid" "$expected"; then
-      PID_ENTRIES+=("${pid}:${expected}:${pf}")
-    fi
-  }
+  PID_PLAN_JSON="$(python3 - "$WS_DIR" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
 
-  collect_pid_file "$WS_DIR/state/scopelock.pid" "scopelock"
-  if [[ -d "$WS_DIR/state/pids" && ! -L "$WS_DIR/state/pids" ]]; then
-    shopt -s nullglob
-    for pf in "$WS_DIR/state/pids"/*.pid; do
-      collect_pid_file "$pf" ""
-    done
-    shopt -u nullglob
-  fi
+ws = Path(sys.argv[1]).resolve()
+ws_str = str(ws)
+uid_now = os.getuid()
+ALLOWED_COMMS = frozenset({"scopelock", "scopelock-gateway", "scopelock-approval", "mock-tool-server", "opencode"})
+
+def mentions_ws(text: str, ws_str: str) -> bool:
+    start = 0
+    while True:
+        i = text.find(ws_str, start)
+        if i < 0:
+            return False
+        before_ok = i == 0 or text[i - 1] in "/=: \t"
+        end = i + len(ws_str)
+        after_ok = end == len(text) or text[end] in "/: \t"
+        if before_ok and after_ok:
+            return True
+        start = i + 1
+
+def proc_info(pid: int):
+    proc = Path(f"/proc/{pid}")
+    if not proc.is_dir():
+        return None
+    try:
+        if proc.stat().st_uid != uid_now:
+            return None
+        cmdline_raw = (proc / "cmdline").read_bytes()
+        argv = [p.decode("utf-8", errors="replace") for p in cmdline_raw.split(b"\x00") if p]
+        if not argv:
+            return None
+        base = os.path.basename(argv[0])
+        stat_raw = (proc / "stat").read_text(encoding="utf-8")
+        after_comm = stat_raw[stat_raw.rindex(")") + 2 :].split()
+        starttime = after_comm[19]  # field 22 (1-based)
+        try:
+            cwd = os.path.realpath(str(proc / "cwd"))
+        except OSError:
+            cwd = ""
+        ws_bound = (cwd == ws_str) or any(mentions_ws(a, ws_str) for a in argv)
+        if not ws_bound:
+            try:
+                env_entries = [e.decode("utf-8", errors="replace") for e in (proc / "environ").read_bytes().split(b"\x00") if e]
+                ws_bound = any(mentions_ws(e, ws_str) for e in env_entries)
+            except OSError:
+                pass
+        return {"base": base, "starttime": starttime, "ws_bound": ws_bound}
+    except Exception:
+        return None
+
+live = []
+stale = []
+seen_pids = {}
+recorded_starttime_by_pid = {}
+
+pids_dir = ws / "state" / "pids"
+if pids_dir.is_dir() and not pids_dir.is_symlink():
+    for pf in sorted(pids_dir.glob("*.pid")):
+        if pf.is_symlink():
+            stale.append({"file": str(pf), "reason": "symlink_pid_entry"})
+            continue
+        if not pf.is_file():
+            continue
+        raw = pf.read_text(encoding="utf-8", errors="replace").strip()
+        parts = raw.split(":")
+        # Require strict 3-field format: <pid>:<starttime>:<expected_comm>
+        if len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit() or parts[2] not in ALLOWED_COMMS:
+            stale.append({"file": str(pf), "reason": "malformed_or_disallowed_pid_entry"})
+            continue
+        pid = int(parts[0])
+        want_start = parts[1]
+        want_comm = parts[2]
+        recorded_starttime_by_pid[pid] = want_start
+        info = proc_info(pid)
+        if info is None:
+            stale.append({"file": str(pf), "reason": "process_exited_or_wrong_uid"})
+            continue
+        if info["base"] != want_comm or info["starttime"] != want_start or not info["ws_bound"]:
+            stale.append({"file": str(pf), "reason": "pid_reused_or_outside_workspace"})
+            continue
+        if pid not in seen_pids:
+            seen_pids[pid] = True
+            live.append({"pid": pid, "starttime": want_start, "comm": want_comm, "file": str(pf)})
+
+# Also check $WS_DIR/state/scopelock.pid (written by `scopelock` binary as <pid>).
+# It carries no starttime, so it is only ever cross-checked against a
+# <pid>:<starttime>:scopelock record from state/pids/. Without that record the
+# entry is stale (removed, never signalled); a reused PID is never killed.
+sl_pid_file = ws / "state" / "scopelock.pid"
+if sl_pid_file.is_symlink():
+    stale.append({"file": str(sl_pid_file), "reason": "symlink_pid_entry"})
+elif sl_pid_file.is_file():
+    raw = sl_pid_file.read_text(encoding="utf-8", errors="replace").strip()
+    if not raw.isdigit():
+        stale.append({"file": str(sl_pid_file), "reason": "malformed_pid"})
+    else:
+        pid = int(raw)
+        if pid not in seen_pids:
+            info = proc_info(pid)
+            rec_st = recorded_starttime_by_pid.get(pid)
+            if info is None:
+                stale.append({"file": str(sl_pid_file), "reason": "process_exited_or_wrong_uid"})
+            elif rec_st is None:
+                stale.append({"file": str(sl_pid_file), "reason": "no_starttime_record_not_signalled"})
+            elif info["base"] != "scopelock" or not info["ws_bound"]:
+                stale.append({"file": str(sl_pid_file), "reason": "pid_reused_or_outside_workspace"})
+            elif info["starttime"] != rec_st:
+                stale.append({"file": str(sl_pid_file), "reason": "starttime_mismatch_pid_reused"})
+            else:
+                seen_pids[pid] = True
+                live.append({"pid": pid, "starttime": rec_st, "comm": "scopelock", "file": str(sl_pid_file)})
+
+print(json.dumps({"live": live, "stale": stale}))
+PY
+)"
 fi
 
 # Validate markers before touching anything so dry-run and real run share the
@@ -188,18 +259,20 @@ fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Dry run — demo directory: $DEMO_DIR"
-  if [[ "${#PID_ENTRIES[@]}" -gt 0 ]]; then
-    echo "Dry run — would stop demo-started processes (from PID files):"
-    for entry in "${PID_ENTRIES[@]}"; do
-      pid="${entry%%:*}"
-      rest="${entry#*:}"
-      exp="${rest%%:*}"
-      pf="${rest#*:}"
-      echo "  pid=$pid (${exp:-demo}) from $pf"
-    done
-  else
-    echo "Dry run — no running demo-started processes found in PID files."
-  fi
+  python3 - "$PID_PLAN_JSON" <<'PY'
+import json, sys
+plan = json.loads(sys.argv[1])
+if plan["live"]:
+    print("Dry run — would stop verified demo processes (from PID files):")
+    for e in plan["live"]:
+        print(f"  pid={e['pid']} starttime={e['starttime']} comm={e['comm']} from {e['file']}")
+else:
+    print("Dry run — no verified running demo processes found in PID files.")
+if plan["stale"]:
+    print("Dry run — would remove stale PID files (NOT signalled):")
+    for s in plan["stale"]:
+        print(f"  {s['file']} ({s['reason']})")
+PY
 
   echo "Dry run — would remove marker-tagged directories:"
   if [[ "$HAS_LAB" -eq 1 ]]; then
@@ -223,38 +296,112 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-# 1. Stop only processes recorded in demo PID files.
-stop_pid() {
-  local pid="$1"
-  local expected="$2"
-  local pf="$3"
-  if ! pid_matches_demo "$pid" "$expected"; then
-    return 0
-  fi
-  echo "Stopping demo process pid=$pid (${expected:-demo}, from $pf)..."
-  kill -TERM "$pid" 2>/dev/null || true
-  local i
-  for i in $(seq 1 30); do
-    if ! pid_matches_demo "$pid" "$expected"; then
-      return 0
-    fi
-    sleep 0.15
-  done
-  if pid_matches_demo "$pid" "$expected"; then
-    echo "Force-killing lingering demo process pid=$pid..."
-    kill -KILL "$pid" 2>/dev/null || true
-  fi
-}
+# 1. Remove stale PID files (never signalling them) and stop ONLY verified demo processes,
+# re-checking uid + comm + field-22 starttime + workspace binding right before EVERY signal.
+python3 - "$PID_PLAN_JSON" "$WS_DIR" <<'PY'
+import json
+import os
+import signal
+import sys
+import time
+from pathlib import Path
 
-if [[ "${#PID_ENTRIES[@]}" -gt 0 ]]; then
-  for entry in "${PID_ENTRIES[@]}"; do
-    pid="${entry%%:*}"
-    rest="${entry#*:}"
-    exp="${rest%%:*}"
-    pf="${rest#*:}"
-    stop_pid "$pid" "$exp" "$pf"
-  done
-fi
+plan = json.loads(sys.argv[1])
+ws_str = str(Path(sys.argv[2]).resolve()) if sys.argv[2] else ""
+uid_now = os.getuid()
+
+for s in plan["stale"]:
+    pf = Path(s["file"])
+    print(f"Removing stale PID file (not signalling): {pf} ({s['reason']})")
+    try:
+        if pf.is_symlink() or pf.is_file():
+            pf.unlink()
+    except OSError:
+        pass
+
+def mentions_ws(text: str, ws_str: str) -> bool:
+    start = 0
+    while True:
+        i = text.find(ws_str, start)
+        if i < 0:
+            return False
+        before_ok = i == 0 or text[i - 1] in "/=: \t"
+        end = i + len(ws_str)
+        after_ok = end == len(text) or text[end] in "/: \t"
+        if before_ok and after_ok:
+            return True
+        start = i + 1
+
+def still_matches(pid: int, want_start: str, want_comm: str) -> bool:
+    proc = Path(f"/proc/{pid}")
+    if not proc.is_dir():
+        return False
+    try:
+        if proc.stat().st_uid != uid_now:
+            return False
+        argv = [p.decode("utf-8", errors="replace") for p in (proc / "cmdline").read_bytes().split(b"\x00") if p]
+        if not argv or os.path.basename(argv[0]) != want_comm:
+            return False
+        stat_raw = (proc / "stat").read_text(encoding="utf-8")
+        after_comm = stat_raw[stat_raw.rindex(")") + 2 :].split()
+        if after_comm[19] != want_start:
+            return False
+        try:
+            cwd = os.path.realpath(str(proc / "cwd"))
+        except OSError:
+            cwd = ""
+        ws_bound = (cwd == ws_str) or any(mentions_ws(a, ws_str) for a in argv)
+        if not ws_bound:
+            try:
+                env_entries = [e.decode("utf-8", errors="replace") for e in (proc / "environ").read_bytes().split(b"\x00") if e]
+                ws_bound = any(mentions_ws(e, ws_str) for e in env_entries)
+            except OSError:
+                pass
+        return ws_bound
+    except Exception:
+        return False
+
+def open_pidfd(pid: int):
+    try:
+        return os.pidfd_open(pid, 0)
+    except (AttributeError, OSError):
+        return None
+
+def send_signal_to(pid: int, sig: int, pidfd) -> None:
+    if pidfd is not None and hasattr(signal, "pidfd_send_signal"):
+        signal.pidfd_send_signal(pidfd, sig)
+    else:
+        os.kill(pid, sig)
+
+for e in plan["live"]:
+    pid, want_start, want_comm, pf = e["pid"], e["starttime"], e["comm"], e["file"]
+    pidfd = open_pidfd(pid)
+    try:
+        if not still_matches(pid, want_start, want_comm):
+            print(f"Skipping pid={pid} (changed before signal)")
+            continue
+        print(f"Stopping verified demo process pid={pid} (starttime={want_start}, comm={want_comm}, from {pf})...")
+        try:
+            send_signal_to(pid, signal.SIGTERM, pidfd)
+        except ProcessLookupError:
+            continue
+        for _ in range(30):
+            if not still_matches(pid, want_start, want_comm):
+                break
+            time.sleep(0.15)
+        if still_matches(pid, want_start, want_comm):
+            print(f"Force-killing lingering verified demo process pid={pid}...")
+            try:
+                send_signal_to(pid, signal.SIGKILL, pidfd)
+            except ProcessLookupError:
+                pass
+    finally:
+        if pidfd is not None:
+            try:
+                os.close(pidfd)
+            except OSError:
+                pass
+PY
 
 # 2. Remove marker-tagged workspace directory using pinned cwd + dev:ino + -xdev.
 remove_marker_dir() {

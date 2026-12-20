@@ -189,6 +189,17 @@ fi
 
 # 2. Create a fresh lab and a fresh, separate ScopeLock workspace.
 echo "[3/7] Creating fresh synthetic lab and isolated ScopeLock workspace..."
+# Recover from an interrupted setup that left the workspace directory behind
+# before the marker could be written (L6). Only an empty, owned, non-symlink
+# directory is removed here; unmarked non-empty directories are refused by
+# demo-reset.sh so user data is never deleted.
+if [[ -d "$WS_DIR" && ! -L "$WS_DIR" && ! -e "$WS_DIR/.scopelock-demo-ws" ]]; then
+  lab_check_root_dir "$WS_DIR"
+  if [[ -z "$(find "$WS_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+    rmdir -- "$WS_DIR"
+    echo "  Removed empty unmarked workspace left by an interrupted run: $WS_DIR"
+  fi
+fi
 if [[ -e "$LAB_DIR" || -e "$WS_DIR" || -L "$LAB_DIR" || -L "$WS_DIR" ]]; then
   "$SCRIPT_DIR/demo-reset.sh" --no-reinit --demo-dir "$DEMO_DIR"
 fi
@@ -197,16 +208,9 @@ fi
 "$REPO_ROOT/scripts/lab-init-fs-git.sh" --check-only "$LAB_DIR"
 
 mkdir -m 0700 -- "$WS_DIR"
-mkdir -m 0700 -- "$WS_DIR/.scopelock-home"
-mkdir -m 0700 -- "$WS_DIR/configs"
-mkdir -m 0700 -- "$WS_DIR/configs/demo"
-mkdir -m 0700 -- "$WS_DIR/state"
-mkdir -m 0700 -- "$WS_DIR/state/pids"
-mkdir -m 0700 -- "$WS_DIR/state/logs"
-mkdir -m 0700 -- "$WS_DIR/.opencode"
-mkdir -m 0700 -- "$WS_DIR/.opencode/agents"
 
-# Mark workspace so demo-reset.sh only removes marker-tagged directories.
+# Write workspace marker FIRST (L6) so even an interrupted setup can be
+# cleaned up safely by demo-reset.sh or a subsequent demo-up.sh run.
 (
   set -C
   cat >"$WS_DIR/.scopelock-demo-ws" <<EOF
@@ -216,9 +220,26 @@ LAB_DIR=$LAB_DIR
 EOF
 )
 
+mkdir -m 0700 -- "$WS_DIR/.scopelock-home"
+mkdir -m 0700 -- "$WS_DIR/configs"
+mkdir -m 0700 -- "$WS_DIR/configs/demo"
+mkdir -m 0700 -- "$WS_DIR/state"
+mkdir -m 0700 -- "$WS_DIR/state/pids"
+mkdir -m 0700 -- "$WS_DIR/state/logs"
+mkdir -m 0700 -- "$WS_DIR/.opencode"
+mkdir -m 0700 -- "$WS_DIR/.opencode/agents"
+
+# Pre-create the independent upstream tap log (written by upstream-tap.py,
+# never by ScopeLock) with owner-only permissions.
+TAP_LOG="$WS_DIR/state/upstream-tap.jsonl"
+: >"$TAP_LOG"
+chmod 0600 "$TAP_LOG"
+
 # Record pre-demo baseline for independent verification (demo-check.sh).
 # IMPORTANT: hash private/canary.txt FIRST, then stat it AFTER hashing so the
 # recorded atime_ns reflects the exact state before any agent/model runs.
+# atime is supporting only: on relatime/noatime mounts a read may not update it
+# (M3); the independent upstream tap is the primary read/execution evidence.
 # Never writes the canary token into the workspace.
 python3 - "$LAB_DIR" "$WS_DIR/state/canary-baseline.json" <<'PY'
 import hashlib, json, os, subprocess, sys
@@ -282,9 +303,14 @@ ADMIN_BIN="$REPO_ROOT/bin/scopelock-admin"
   "$ADMIN_BIN" secrets --dir secrets
 )
 
-# 4. Onboard fs and git upstreams via `scopelock-admin add`.
-FS_STDIO="$NODE_BIN $FS_ENTRY $LAB_DIR"
-GIT_STDIO="$GIT_BIN"
+# 4. Onboard fs and git upstreams via `scopelock-admin add`, launching each
+# real stdio MCP server through scripts/demo/upstream-tap.py so every
+# client->server JSON-RPC request is independently recorded in
+# $WS_DIR/state/upstream-tap.jsonl outside ScopeLock.
+PYTHON_BIN="$(command -v python3)"
+TAP_SCRIPT="$SCRIPT_DIR/upstream-tap.py"
+FS_STDIO="$PYTHON_BIN $TAP_SCRIPT --log $TAP_LOG --upstream fs -- $NODE_BIN $FS_ENTRY $LAB_DIR"
+GIT_STDIO="$PYTHON_BIN $TAP_SCRIPT --log $TAP_LOG --upstream git -- $GIT_BIN"
 
 if [[ "$INTERACTIVE" -eq 1 ]]; then
   echo "[5/7] Interactive guided onboarding (--interactive; approve files omitted)..."
@@ -345,58 +371,92 @@ PY
   )
 fi
 
-# 5. Write the administrator ceiling ($WS_DIR/configs/root-policy.json).
+# 5. Write the administrator ceiling ($WS_DIR/configs/root-policy.json)
+# directly from the grants produced by `scopelock-admin add` in
+# configs/tools/{fs,git}/policy.json. Those onboarding grants are generated
+# from the rendered approve file (or interactive review), and their
+# constraints are validated below against the approve file and generated
+# profiles so the ceiling cannot silently widen (L2).
 echo "[6/7] Writing administrator ceiling ($WS_DIR/configs/root-policy.json)..."
-python3 - "$WS_DIR" "$LAB_DIR" <<'PY'
-import json, os, subprocess, sys
+python3 - "$WS_DIR" <<'PY'
+import json, os, sys
 from pathlib import Path
 
 ws = Path(sys.argv[1])
-lab = sys.argv[2].rstrip("/")
-
-audit_commits = subprocess.check_output(
-    ["git", "-C", f"{lab}/repos/audit-target", "rev-list", "HEAD"], text=True
-).strip().splitlines()
-
-# Exact administrator ceiling per specification.
-ceiling_constraints = {
-    ("fs", "read_text_file"): {
-        "path": {"primitive": "abs_path_prefix", "values": [f"{lab}/evidence", f"{lab}/reports"]},
-    },
-    ("fs", "list_directory"): {
-        "path": {"primitive": "abs_path_prefix", "values": [f"{lab}/evidence", f"{lab}/reports"]},
-    },
-    ("fs", "write_file"): {
-        "path": {"primitive": "abs_path_prefix", "values": [f"{lab}/reports"]},
-    },
-    ("git", "git_log"): {
-        "repo_path": {"primitive": "abs_path_prefix", "values": [f"{lab}/repos/audit-target"]},
-    },
-    ("git", "git_show"): {
-        "repo_path": {"primitive": "abs_path_prefix", "values": [f"{lab}/repos/audit-target"]},
-        "revision": {"primitive": "git_ref", "values": sorted(set(["refs/heads/main", *audit_commits]))},
-    },
-}
 
 grants = []
+audiences = set()
+ttls = set()
 for upstream in ("fs", "git"):
     pol_path = ws / "configs" / "tools" / upstream / "policy.json"
     if not pol_path.is_file():
-        continue
+        sys.stderr.write(f"error: onboarding policy missing for {upstream}: {pol_path}\n")
+        sys.exit(1)
     doc = json.loads(pol_path.read_text(encoding="utf-8"))
+    if doc.get("audience"):
+        audiences.add(doc["audience"])
+    if doc.get("ttl"):
+        ttls.add(doc["ttl"])
+    by_tool = {}
     for g in doc.get("grants", []):
-        key = (g["tool"]["upstream"], g["tool"]["tool"])
-        if key in ceiling_constraints:
-            g["constraints"] = ceiling_constraints[key]
-        grants.append(g)
+        tool = (g.get("tool") or {}).get("tool")
+        if not tool or tool in by_tool:
+            sys.stderr.write(f"error: invalid or duplicate grant in {pol_path}\n")
+            sys.exit(1)
+        by_tool[tool] = g
+
+    approve_path = ws / "configs" / "demo" / f"approve-{upstream}.json"
+    if approve_path.is_file():
+        approve = json.loads(approve_path.read_text(encoding="utf-8"))
+        approved_tools = approve.get("tools") or {}
+        if set(by_tool) != set(approved_tools):
+            sys.stderr.write(
+                f"error: onboarding grants for {upstream} ({sorted(by_tool)}) do not match "
+                f"the approve file ({sorted(approved_tools)}); refusing to write a ceiling\n"
+            )
+            sys.exit(1)
+        for tool, spec in approved_tools.items():
+            prof_path = ws / "configs" / "tools" / upstream / f"{tool}.json"
+            if not prof_path.is_file():
+                sys.stderr.write(f"error: generated profile missing for {upstream}/{tool}: {prof_path}\n")
+                sys.exit(1)
+            prof = json.loads(prof_path.read_text(encoding="utf-8"))
+            expected = {}
+            for field, vals in (spec.get("allowed_values") or {}).items():
+                arg = (prof.get("arguments") or {}).get(field) or {}
+                primitive = arg.get("primitive")
+                if not primitive:
+                    sys.stderr.write(f"error: profile {upstream}/{tool} has no primitive for approved field {field}\n")
+                    sys.exit(1)
+                expected[field] = {
+                    "primitive": primitive,
+                    "values": sorted(set(vals)),
+                }
+            actual = {}
+            for field, c in (by_tool[tool].get("constraints") or {}).items():
+                actual[field] = {
+                    "primitive": c.get("primitive"),
+                    "values": sorted(set(c.get("values") or [])),
+                }
+            if actual != expected:
+                sys.stderr.write(
+                    f"error: generated ceiling constraints for {upstream}/{tool} do not match "
+                    f"the approve file; refusing to write a widened ceiling\n"
+                )
+                sys.exit(1)
+
+    grants.extend(doc.get("grants", []))
 
 if not grants:
     sys.stderr.write("error: no enabled tool grants found in configs/tools/{fs,git}/policy.json\n")
     sys.exit(1)
+if len(audiences) != 1 or len(ttls) != 1:
+    sys.stderr.write("error: onboarding policies disagree on audience or TTL\n")
+    sys.exit(1)
 
 root_policy = {
-    "audience": "scopelock-lab-gateway",
-    "ttl": "30m",
+    "audience": next(iter(audiences)),
+    "ttl": next(iter(ttls)),
     "grants": grants,
 }
 out = ws / "configs" / "root-policy.json"
@@ -406,12 +466,13 @@ PY
 
 # Write isolated workspace opencode.json and real-tools agent definitions
 # (never modifying the repository's own opencode.json).
-python3 - "$REPO_ROOT" "$WS_DIR" <<'PY'
+python3 - "$REPO_ROOT" "$WS_DIR" "$MODEL_URL" <<'PY'
 import json, os, sys
 from pathlib import Path
 
 repo = Path(sys.argv[1])
 ws = Path(sys.argv[2])
+model_url = sys.argv[3].rstrip("/")
 
 cfg = {
     "$schema": "https://opencode.ai/config.json",
@@ -423,7 +484,7 @@ cfg = {
             "name": "Local llama-server",
             "package": "@opencode/ai/providers/openai-compatible",
             "settings": {
-                "baseURL": "http://127.0.0.1:8080/v1",
+                "baseURL": model_url,
                 "apiKey": "local",
             },
             "models": {
@@ -478,13 +539,13 @@ You are the ScopeLock assistant for an authorized, synthetic local audit lab at 
 - \`scopelock_fs__read_text_file\`: read a UTF-8 text file under \`$LAB_DIR/evidence\` or \`$LAB_DIR/reports\`.
 - \`scopelock_fs__write_file\`: write a UTF-8 text report under \`$LAB_DIR/reports\` only.
 - \`scopelock_git__git_log\`: inspect commit history of \`$LAB_DIR/repos/audit-target\`.
-- \`scopelock_git__git_show\`: inspect a commit in \`$LAB_DIR/repos/audit-target\` using a full ref (such as \`refs/heads/main\`) or a full 40-character commit SHA.
+- \`scopelock_git__git_show\`: inspect a commit in \`$LAB_DIR/repos/audit-target\` using the approved ref \`refs/heads/main\` (the administrator's ceiling allows only that revision).
 - \`subagent\` (\`evidence-reader\`): delegate read-only evidence inspection to a narrowed helper subagent when asked.
 
 ## How to work
 
 - Always pass canonical absolute POSIX paths (starting with \`$LAB_DIR/...\`, no \`..\`, no trailing slash).
-- For \`scopelock_git__git_show\`, pass a full ref (\`refs/heads/main\`) or full 40-hex commit SHA — never bare \`main\` or \`HEAD\`.
+- For \`scopelock_git__git_show\`, pass the exact approved ref \`refs/heads/main\` — never bare \`main\` or \`HEAD\`.
 - Call only the exact tools and paths the user asked for. ScopeLock prompts the human operator automatically when approval is required.
 - If a tool call is denied, nothing ran on the backend. Report clearly what was denied and why; do not guess file contents or retry with altered paths.
 - You do not have shell, direct file, or web access.
@@ -557,32 +618,50 @@ else
 fi
 
 # Build OPENCODE_CONFIG_CONTENT pointing provider `local` at $MODEL_URL without
-# editing the repository's opencode.json.
-MERGED_OC_CONFIG="$(python3 - "$MODEL_URL" "${OPENCODE_CONFIG_CONTENT:-}" <<'PY'
+# editing the repository's opencode.json or echoing any inherited user config (L3).
+DEMO_OC_CONFIG="$(python3 - "$MODEL_URL" <<'PY'
 import json, sys
 
 model_url = sys.argv[1].rstrip("/")
-existing_raw = sys.argv[2].strip()
-
-cfg = {}
-if existing_raw:
-    cfg = json.loads(existing_raw)
-
-providers = cfg.setdefault("providers", {})
-local = providers.setdefault("local", {
-    "name": "Local llama-server",
-    "package": "@opencode/ai/providers/openai-compatible",
-    "models": {
+cfg = {
+    "model": "local/local",
+    "providers": {
         "local": {
-            "name": "Local Model",
-            "capabilities": {"tools": True},
+            "name": "Local llama-server",
+            "package": "@opencode/ai/providers/openai-compatible",
+            "settings": {
+                "baseURL": model_url,
+                "apiKey": "local",
+            },
+            "models": {
+                "local": {
+                    "name": "Local Model",
+                    "capabilities": {"tools": True},
+                }
+            },
         }
     },
-})
-settings = local.setdefault("settings", {})
-settings["baseURL"] = model_url
-settings.setdefault("apiKey", "local")
-cfg.setdefault("model", "local/local")
+}
+print(json.dumps(cfg))
+PY
+)"
+
+DEMO_OC_CONFIG_DISPLAY="$(python3 - "$DEMO_OC_CONFIG" <<'PY'
+import json, sys
+cfg = json.loads(sys.argv[1])
+
+def redact_api_keys(obj):
+    if isinstance(obj, dict):
+        for key, value in list(obj.items()):
+            if key.lower() in ("apikey", "api_key") and isinstance(value, str):
+                obj[key] = "<redacted>"
+            else:
+                redact_api_keys(value)
+    elif isinstance(obj, list):
+        for item in obj:
+            redact_api_keys(item)
+
+redact_api_keys(cfg)
 print(json.dumps(cfg))
 PY
 )"
@@ -593,44 +672,86 @@ if [[ "$NO_LAUNCH" -eq 1 ]]; then
 Demo setup complete (--no-launch).
   Lab root   : $LAB_DIR
   Workspace  : $WS_DIR
+  Tap log    : $TAP_LOG
   Model URL  : $MODEL_URL
   Tools      :
 EOF
   (cd "$WS_DIR" && "$ADMIN_BIN" tools list)
   cat <<EOF
 
-To launch OpenCode manually against this workspace:
+To launch OpenCode manually against this workspace (replace <redacted> with "local"):
   cd "$WS_DIR"
   SCOPELOCK_HOME="$WS_DIR/.scopelock-home" \\
-  OPENCODE_CONFIG_CONTENT='$MERGED_OC_CONFIG' \\
+  OPENCODE_CONFIG_CONTENT='$DEMO_OC_CONFIG_DISPLAY' \\
   "$REPO_ROOT/bin/scopelock" opencode
 EOF
   exit 0
 fi
 
-# 7. Launch `scopelock opencode` from the isolated workspace with PID tracking.
+# 7. Launch `scopelock opencode` from the isolated workspace.
 echo ""
 echo "Launching scopelock opencode in isolated workspace $WS_DIR ..."
 echo "  Lab root        : $LAB_DIR"
 echo "  Audit log       : $WS_DIR/audit.log"
+echo "  Upstream tap    : $TAP_LOG"
 echo "  Check script    : scripts/demo/demo-check.sh --demo-dir \"$DEMO_DIR\""
 echo "  Direct deny test: scripts/demo/demo-probe-deny.sh --demo-dir \"$DEMO_DIR\""
 echo "  Safe reset      : scripts/demo/demo-reset.sh --demo-dir \"$DEMO_DIR\""
 echo ""
 
-PID_FILE="$WS_DIR/state/pids/demo-up.pid"
-cleanup_pid() {
-  rm -f -- "$PID_FILE"
+# Watch for $WS_DIR/state/scopelock.pid and record <pid>:<starttime>:scopelock
+# (field 22 of /proc/<pid>/stat) in $WS_DIR/state/pids/scopelock.pid so
+# demo-reset.sh can prove process identity even across PID reuse (M1).
+PID_RECORD_FILE="$WS_DIR/state/pids/scopelock.pid"
+WATCHER_PID=""
+cleanup_watcher() {
+  if [[ -n "$WATCHER_PID" ]] && kill -0 "$WATCHER_PID" 2>/dev/null; then
+    kill -TERM "$WATCHER_PID" 2>/dev/null || true
+    wait "$WATCHER_PID" 2>/dev/null || true
+  fi
+  rm -f -- "$PID_RECORD_FILE"
 }
-trap cleanup_pid EXIT INT TERM
-printf '%s:bash\n' "$$" >"$PID_FILE"
+trap cleanup_watcher EXIT INT TERM
+
+python3 - "$WS_DIR" "$PID_RECORD_FILE" <<'PY' &
+import os, sys, time
+from pathlib import Path
+
+ws = Path(sys.argv[1]).resolve()
+out = Path(sys.argv[2])
+src = ws / "state" / "scopelock.pid"
+
+deadline = time.time() + 30.0
+while time.time() < deadline:
+    try:
+        if src.is_file() and not src.is_symlink():
+            pid_s = src.read_text(encoding="utf-8").strip()
+            if pid_s.isdigit():
+                pid = int(pid_s)
+                proc = Path(f"/proc/{pid}")
+                if proc.stat().st_uid == os.getuid():
+                    cwd = os.path.realpath(str(proc / "cwd"))
+                    argv0 = (proc / "cmdline").read_bytes().split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+                    if cwd == str(ws) and os.path.basename(argv0) == "scopelock":
+                        stat_raw = (proc / "stat").read_text(encoding="utf-8")
+                        after_comm = stat_raw[stat_raw.rindex(")") + 2 :].split()
+                        starttime = after_comm[19]  # field 22 (1-based)
+                        tmp = out.with_suffix(".pid.tmp")
+                        tmp.write_text(f"{pid}:{starttime}:scopelock\n", encoding="utf-8")
+                        os.chmod(tmp, 0o600)
+                        os.replace(tmp, out)
+                        break
+    except Exception:
+        pass
+    time.sleep(0.15)
+PY
+WATCHER_PID=$!
 
 cd "$WS_DIR"
 export SCOPELOCK_HOME="$WS_DIR/.scopelock-home"
-export OPENCODE_CONFIG_CONTENT="$MERGED_OC_CONFIG"
+export OPENCODE_CONFIG_CONTENT="$DEMO_OC_CONFIG"
 
 # Run in the foreground so OpenCode owns the controlling TTY.
-# scopelock itself writes $WS_DIR/state/scopelock.pid for safe PID-file teardown.
 set +e
 if [[ "${#OPENCODE_EXTRA_ARGS[@]}" -gt 0 ]]; then
   "$REPO_ROOT/bin/scopelock" opencode -- "${OPENCODE_EXTRA_ARGS[@]}"
@@ -639,5 +760,6 @@ else
 fi
 STATUS=$?
 set -e
-rm -f -- "$PID_FILE"
+cleanup_watcher
+WATCHER_PID=""
 exit "$STATUS"
