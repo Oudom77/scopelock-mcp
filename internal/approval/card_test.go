@@ -413,6 +413,25 @@ func TestWideningEditRequiresFullReapproval(t *testing.T) {
 	}
 }
 
+func TestMissionControlRendersOperatorControls(t *testing.T) {
+	var html bytes.Buffer
+	if err := dashboardTmpl.Execute(&html, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, control := range []string{
+		`actionButton('approve', 'Approve & Sign Biscuit')`,
+		`actionButton('deny', 'Deny Request')`,
+		`revokeButton(m.capability_id, m.context_id, 'Revoke Mission')`,
+		`revokeButton(p.capability_id, p.context_id, 'Revoke Now')`,
+		`'Edit scope and request a new review'`,
+		`data-tab="tools"`,
+	} {
+		if !strings.Contains(html.String(), control) {
+			t.Errorf("dashboard is missing control %s", control)
+		}
+	}
+}
+
 func TestBrowserUIAndCardSupportAbsPathPrefix(t *testing.T) {
 	// Render the browser approval dashboard template and verify its JS `known`
 	// primitive set includes every registered primitive (including abs_path_prefix),

@@ -1027,154 +1027,156 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype htm
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ScopeLock MCP — Trusted Human Approval Console</title>
+<title>Mission Control — ScopeLock MCP</title>
 <style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 24px; }
-  .wrap { max-width: 1020px; margin: 0 auto; }
-  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid #1e293b; padding-bottom: 14px; }
-  h1 { margin: 0; font-size: 22px; color: #f8fafc; }
-  .sub { font-size: 13px; color: #94a3b8; margin-top: 4px; }
-  .ceiling { background: #111c33; border: 1px solid #1e3a5f; border-radius: 10px; padding: 12px 16px; margin-bottom: 20px; font-size: 13px; color: #cbd5e1; }
-  .section-title { font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin: 22px 0 12px; }
-  .card { background: #162033; border: 1px solid #334155; border-radius: 12px; padding: 18px; margin-bottom: 16px; }
-  .card.pending { border-color: #3b82f6; box-shadow: 0 0 0 1px rgba(59,130,246,0.25); }
-  .meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: #94a3b8; margin-bottom: 10px; font-family: ui-monospace, monospace; }
-  .summary { font-size: 15px; color: #f8fafc; margin: 0 0 14px; line-height: 1.5; }
-  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-  .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; font-weight: 600; }
-  .pill.explicit { background: #064e3b; color: #a7f3d0; border: 1px solid #059669; }
-  .pill.inferred { background: #451a03; color: #fde68a; border: 1px solid #d97706; }
-  .pill.ambiguous { background: #3f1d2b; color: #fecdd3; border: 1px solid #e11d48; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
-  label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 4px; font-weight: 600; }
-  input[type=text], input[type=number] { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 7px; border: 1px solid #475569; background: #0b1120; color: #f8fafc; font-family: ui-monospace, monospace; font-size: 13px; }
-  .checkrow { display: flex; align-items: center; gap: 10px; margin-top: 22px; font-size: 13px; }
-  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  button { padding: 9px 16px; border-radius: 8px; border: none; font-weight: 600; font-size: 13px; cursor: pointer; }
-  .btn-approve { background: #16a34a; color: #fff; }
-  .btn-approve:hover { background: #15803d; }
-  .btn-deny { background: #dc2626; color: #fff; }
-  .btn-deny:hover { background: #b91c1c; }
-  .btn-revoke { background: #9a3412; color: #ffedd5; padding: 5px 10px; font-size: 12px; }
-  .btn-revoke:hover { background: #7c2d12; }
-  .btn-logout { background: #334155; color: #e2e8f0; }
-  .status { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
-  .st-pending, .st-reviewed { background: #1d4ed8; color: #dbeafe; }
-  .st-approved, .st-consumed, .st-enabled { background: #065f46; color: #d1fae5; }
-  .st-denied, .st-revoked, .st-drifted { background: #7f1d1d; color: #fecaca; }
-  .st-expired, .st-disabled { background: #334155; color: #cbd5e1; }
-  .st-quarantined { background: #78350f; color: #fde68a; }
-  .tabs { display: flex; gap: 8px; margin-bottom: 18px; border-bottom: 1px solid #1e293b; padding-bottom: 10px; }
-  .tab-btn { background: #162033; color: #94a3b8; border: 1px solid #334155; padding: 8px 16px; border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer; }
-  .tab-btn.active { background: #1d4ed8; color: #f8fafc; border-color: #3b82f6; }
+  :root { color-scheme: light; --ink: #14243a; --muted: #465972; --line: #cbd6e3; --surface: #fff; --soft: #f0f5fa; --blue: #204f97; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4f7fb; color: var(--ink); font: 17px/1.5 system-ui, sans-serif; }
+  .wrap { max-width: 1220px; margin: auto; padding: 28px clamp(16px, 4vw, 48px) 50px; }
+  header, .heading, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
+  header { justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.1; letter-spacing: -0.035em; }
+  h2, .section-title { font-size: 23px; font-weight: 700; margin: 22px 0 10px; }
+  h3 { font-size: 18px; margin: 0; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; margin-bottom: 14px; }
+  .card.pending { border-left: 4px solid #86600e; }
+  .target { background: #e8f1fc; border-color: #b5cae5; border-left: 4px solid var(--blue); }
+  .target h2 { color: #234e84; margin: 0 0 4px; font-size: 17px; }
+  .target ul { list-style: none; margin: 0; padding: 0; font-size: clamp(22px, 4vw, 34px); font-weight: 700; line-height: 1.25; }
+  .target p, .summary, .detail-note { margin: 6px 0 0; }
+  .target p, .detail-note, .countdown, .muted { color: var(--muted); }
+  .summary { margin: 0 0 8px; font-size: 21px; font-weight: 650; }
+  .scope-digest { margin: 0 0 12px; font-size: 15px; }
+  .countdown { font-size: 14px; }
+  .status { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 14px; font-weight: 700; line-height: 1.4; }
+  .st-approved, .st-consumed, .st-enabled { background: #d6f5e3; color: #105636; }
+  .st-pending, .st-quarantined { background: #ffecb5; color: #694700; }
+  .st-reviewed, .st-restricted { background: #e0edff; color: #204c87; }
+  .st-denied, .st-revoked, .st-drifted { background: #fae0df; color: #872420; }
+  .st-expired, .st-disabled { background: #e7ecf3; color: #3c4c62; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; margin: 10px 0 14px; }
+  label { display: block; font-size: 15px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+  input[type=text], input[type=number], textarea { width: 100%; padding: 8px 10px; border-radius: 7px; border: 1px solid #8497af; background: #fff; color: var(--ink); font: inherit; }
+  textarea { font: 14px/1.45 ui-monospace, monospace; }
+  .reason { margin-bottom: 12px; }
+  button { padding: 8px 15px; border-radius: 8px; border: 1px solid transparent; font: 650 15px/1.4 system-ui, sans-serif; cursor: pointer; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  .btn-approve { background: #14623f; color: #fff; }
+  .btn-deny { background: #a42b28; color: #fff; }
+  .btn-revoke { background: #fff; color: #872420; border-color: #c48b89; }
+  .btn-logout, .tab-btn { background: #fff; color: var(--ink); border-color: #b1c0d2; }
+  button:hover:not(:disabled) { filter: brightness(0.94); }
+  :focus-visible { outline: 3px solid #1e60b5; outline-offset: 3px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab-btn.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .mission-row + .mission-row, .list-row + .list-row { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+  #missionStatus:not(:empty) + #presetButtons:not(:empty) { margin-top: 12px; }
+  .list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: start; }
+  .list-row p { margin: 0; }
+  .list-row > details { grid-column: 1 / -1; }
+  .row-status { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: end; }
+  .permission-group + .permission-group { margin-top: 16px; }
+  .permission-group h3 { margin-bottom: 6px; }
+  .permission-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 2px 12px; padding: 8px 0; }
+  .permission-row + .permission-row { border-top: 1px solid var(--line); }
+  .permission-row details { grid-column: 1 / -1; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--blue); font-size: 15px; font-weight: 650; }
+  .technical { background: var(--soft); border-radius: 8px; margin: 8px 0 0; padding: 10px 12px; font: 14px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
+  .card, .technical, .target li, code, pre { overflow-wrap: anywhere; }
+  .empty { color: var(--muted); padding: 12px 0; margin: 0; }
+  .ceiling { margin-top: 16px; }
+  .msg { display: none; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; }
+  .msg.ok { display: block; background: #d6f5e3; color: #105636; }
+  .msg.err { display: block; background: #fae0df; color: #872420; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); }
+  .table-scroll { overflow-x: auto; }
   .tool-row { cursor: pointer; }
-  .tool-row:hover { background: #1e293b; }
-  .tool-row.selected { background: #172554; }
-  .notice-cli { background: #111c33; border: 1px solid #1e3a5f; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; color: #cbd5e1; line-height: 1.5; }
-  .warn-box { background: #451a03; border: 1px solid #d97706; color: #fef3c7; border-radius: 10px; padding: 14px 16px; margin: 14px 0; }
-  .warn-box h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #fde68a; }
-  .warn-box.ok-none { background: #0f172a; border-color: #334155; color: #94a3b8; }
-  .warn-box.ok-none h4 { color: #cbd5e1; }
-  .blocked-box { background: #450a0a; border: 1px solid #dc2626; color: #fecaca; border-radius: 10px; padding: 14px 16px; margin: 14px 0; }
-  .blocked-box h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #fca5a5; }
-  .auth-kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; font-size: 13px; margin: 10px 0 14px; }
-  .auth-k { color: #94a3b8; font-weight: 600; }
-  .auth-v { color: #f8fafc; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
-  .auth-list { margin: 6px 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.6; }
-  .auth-sub { font-size: 13px; font-weight: 700; color: #cbd5e1; margin: 12px 0 4px; }
-  .cmd-box { background: #0b1120; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; font-family: ui-monospace, monospace; font-size: 12px; color: #93c5fd; overflow-wrap: anywhere; margin-top: 8px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #1e293b; vertical-align: top; }
-  th { color: #94a3b8; font-size: 12px; text-transform: uppercase; }
-  .empty { color: #64748b; font-size: 14px; padding: 18px; text-align: center; border: 1px dashed #334155; border-radius: 10px; }
-  .msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 13px; display: none; }
-  .msg.ok { display: block; background: #064e3b; color: #a7f3d0; border: 1px solid #059669; }
-  .msg.err { display: block; background: #450a0a; color: #fecaca; border: 1px solid #dc2626; }
+  .tool-row:hover { background: var(--soft); }
+  .tool-row.selected, .notice-cli { background: #e8f1fc; }
+  .notice-cli, .warn-box, .blocked-box { padding: 12px 16px; border-radius: 8px; }
+  .warn-box, .blocked-box { margin: 12px 0; }
+  .warn-box { background: #fff3ce; color: #694700; }
+  .warn-box.ok-none { background: var(--soft); color: var(--muted); }
+  .blocked-box { background: #fae0df; color: #872420; }
+  .warn-box h4, .blocked-box h4 { margin: 0 0 6px; }
+  .auth-kv { display: grid; grid-template-columns: minmax(90px, 120px) minmax(0, 1fr); gap: 6px 12px; margin: 10px 0 14px; }
+  .auth-k { color: var(--muted); font-weight: 600; }
+  .auth-v, .cmd-box { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  .auth-list { margin: 6px 0 12px; padding-left: 20px; }
+  .auth-sub { font-weight: 700; margin: 12px 0 4px; }
+  .cmd-box { background: var(--soft); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+  @media (max-width: 650px) {
+    .list-row { grid-template-columns: minmax(0, 1fr); }
+    .row-status { justify-content: start; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div>
-      <h1>ScopeLock MCP — Trusted Human Approval Console</h1>
-      <div class="sub">Out-of-process Ed25519 Biscuit signer &bull; OpenCode cannot access <code>issuer.key</code> or forge approvals</div>
+    <div class="heading">
+      <h1>Mission Control</h1>
+      <span id="headerMissionStatus" class="status st-expired" role="status">Loading mission…</span>
     </div>
     <form method="POST" action="/logout"><button class="btn-logout" type="submit">Lock Console</button></form>
   </header>
 
-  <div id="offlineBanner" class="msg err" style="display:none">Disconnected from ScopeLock Approval Server — retrying automatically...</div>
-  <div id="ceilingBox" class="ceiling">Loading administrator policy ceiling...</div>
-  <div id="flash" class="msg"></div>
+  <div id="offlineBanner" class="msg err" style="display:none" role="status">Disconnected from the approval server. Retrying…</div>
+  <div id="flash" class="msg" role="status"></div>
 
   <nav class="tabs" role="tablist" aria-label="Mission Control views">
-    <button type="button" class="tab-btn active" id="tabBtnMission" data-tab="mission" role="tab" aria-selected="true">Mission Control</button>
-    <button type="button" class="tab-btn" id="tabBtnTools" data-tab="tools" role="tab" aria-selected="false">Tools (<span id="toolsCount">0</span>)</button>
+    <button type="button" class="tab-btn active" id="tabBtnMission" data-tab="mission" role="tab" aria-controls="tabMission" aria-selected="true">Mission Control</button>
+    <button type="button" class="tab-btn" id="tabBtnTools" data-tab="tools" role="tab" aria-controls="tabTools" aria-selected="false">Tools (<span id="toolsCount">0</span>)</button>
   </nav>
 
-  <div id="tabMission">
-  <div class="section-title">Active Mission Scope (Zero Popups While In Bounds)</div>
-  <div class="card" id="missionCard">
-    <div id="missionStatus" style="margin-bottom:12px;font-size:14px;color:#cbd5e1">No active mission yet — click a 1-click preset below or submit a prompt in OpenCode.</div>
-    <div class="actions" id="presetButtons" style="margin-bottom:12px"></div>
-    <details style="margin-top:8px">
-      <summary style="cursor:pointer;font-size:13px;color:#93c5fd;font-weight:600">+ Custom Mission Scope (auto-revokes any previous mission)</summary>
-      <div class="grid" style="margin-top:10px">
-        <div><label>Reviewed grants (JSON array)</label><textarea id="cmGrants" rows="6">[]</textarea></div>
-        <div><label>TTL (seconds)</label><input type="number" id="cmTTL" min="10" max="1800" value="900"></div>
-      </div>
-      <button class="btn-approve" id="btnCustomMission">Review Custom Mission</button>
-    </details>
-  </div>
+  <main id="tabMission" role="tabpanel" aria-labelledby="tabBtnMission">
+    <section class="card target" aria-labelledby="targetHeading">
+      <h2 id="targetHeading">Target</h2>
+      <ul id="targetList"></ul>
+      <p id="targetNote">Loading mission…</p>
+    </section>
 
-  <div class="section-title">Pending Step-Up Permission Proposals (<span id="pendingCount">0</span>)</div>
-  <div id="pendingList"><div class="empty">No pending step-up proposals. While your active mission covers a task, OpenCode runs with zero interruptions.</div></div>
+    <div class="card" id="missionCard">
+      <div id="missionStatus"></div>
+      <div class="actions" id="presetButtons"></div>
+      <details>
+        <summary>Custom Mission Scope (replaces the previous mission)</summary>
+        <div class="grid">
+          <div><label for="cmGrants">Reviewed grants (JSON array)</label><textarea id="cmGrants" rows="6">[]</textarea></div>
+          <div><label for="cmTTL">TTL (seconds)</label><input type="number" id="cmTTL" min="10" max="1800" value="900"></div>
+        </div>
+        <button class="btn-approve" id="btnCustomMission">Review Custom Mission</button>
+      </details>
+    </div>
 
-  <div class="section-title">Live Activity Timeline (Plain English + Backend Proof)</div>
-  <div class="card">
-    <table>
-      <thead>
-        <tr>
-          <th>Time</th>
-          <th>Decision</th>
-          <th>Action</th>
-          <th>Authority</th>
-          <th>Plain-English Reason</th>
-          <th>Backend Proof</th>
-        </tr>
-      </thead>
-      <tbody id="activityBody">
-        <tr><td colspan="6" class="empty">No gateway activity recorded yet.</td></tr>
-      </tbody>
-    </table>
-  </div>
+    <h2>Pending approvals (<span id="pendingCount">0</span>)</h2>
+    <div id="pendingList"><p class="empty">No pending approvals.</p></div>
 
-  <div class="section-title">Recent Decisions &amp; Live Revocation</div>
-  <div class="card">
-    <table>
-      <thead>
-        <tr>
-          <th>Proposal / Context</th>
-          <th>Status</th>
-          <th>Approved Scope</th>
-          <th>Capability ID</th>
-          <th>Action</th>
-        </tr>
-      </thead>
-      <tbody id="historyBody">
-        <tr><td colspan="5" class="empty">No decisions recorded yet.</td></tr>
-      </tbody>
-    </table>
-  </div>
-  </div>
+    <h2>Permissions</h2>
+    <div id="permissionList" class="card"><p class="empty">Loading permissions…</p></div>
 
-  <div id="tabTools" style="display:none">
+    <h2>Recent activity</h2>
+    <div id="activityBody" class="card"><p class="empty">No gateway activity recorded yet.</p></div>
+
+    <h2>Recent decisions</h2>
+    <div id="historyBody" class="card"><p class="empty">No decisions recorded yet.</p></div>
+  </main>
+
+  <details class="card ceiling">
+    <summary>Administrator policy ceiling</summary>
+    <pre class="technical" id="ceilingBox">Loading administrator policy ceiling…</pre>
+  </details>
+
+  <div id="tabTools" role="tabpanel" aria-labelledby="tabBtnTools" style="display:none">
     <div class="notice-cli">
       <strong>Read-only tool catalog</strong> from the signed registry trusted at startup (as of service start; restart to refresh). Approvals, profile bindings, and enabling happen in the operator terminal with <code>scopelock-admin add</code> (never from the browser).
     </div>
 
     <div class="section-title">Signed Registry Tools</div>
-    <div class="card">
+    <div class="card table-scroll">
       <table>
         <thead>
           <tr>
@@ -1204,6 +1206,7 @@ const renderedPending = new Set();
 let lastActivityJSON = '';
 let lastHistoryJSON = '';
 let lastMissionJSON = '';
+let lastPermissionsJSON = '';
 let lastPresetsJSON = '';
 let lastToolsJSON = '';
 let toolsState = { registry_loaded: false, tools: [] };
@@ -1211,21 +1214,11 @@ let selectedToolOp = '';
 let activeTab = 'mission';
 let presetsByKey = Object.create(null);
 let busy = false;
-let maxTTLSec = 1800;
-
-const PRESET_STYLES = {
-  full: 'background:#0284c7',
-  host: 'background:#4f46e5'
-};
 
 function flash(text, isErr) {
   const el = document.getElementById('flash');
   el.textContent = text;
   el.className = 'msg ' + (isErr ? 'err' : 'ok');
-}
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 async function activatePreset(payload, btn) {
@@ -1243,7 +1236,7 @@ async function activatePreset(payload, btn) {
       flash('Mission activation failed: ' + (data.error || res.statusText), true);
       return;
     }
-    flash(data.status === 'pending' ? 'Review and approve the new card.' : 'Active Mission armed: ' + payload.label + ' (Biscuit ' + (data.capability_id || '') + '). Previous missions auto-revoked.', false);
+    flash(data.status === 'pending' ? 'Review and approve the new card.' : 'Mission activated.', false);
     await refresh();
   } finally {
     busy = false;
@@ -1276,7 +1269,7 @@ async function decide(id, approve, btn) {
       flash('Decision failed: ' + (data.error || res.statusText), true);
       return;
     }
-    flash(data.status === 'pending' ? 'Review the updated scope and digest before approving.' : approve ? ('Approved & signed Biscuit ' + (data.capability_id || '') + ' (now your active mission)') : ('Denied proposal ' + id), false);
+    flash(data.status === 'pending' ? 'Review the updated scope and digest before approving.' : approve ? 'Approved and signed.' : 'Request denied.', false);
     card.remove();
     renderedPending.delete(id);
     await refresh();
@@ -1301,7 +1294,7 @@ async function revokeGrant(capId, ctxId, btn) {
       flash('Revocation failed: ' + (data.error || res.statusText), true);
       return;
     }
-    flash('Revoked capability ' + capId + ' (and all delegated children immediately).', false);
+    flash('Revoked the grant and all delegated grants.', false);
     await refresh();
   } finally {
     busy = false;
@@ -1310,53 +1303,103 @@ async function revokeGrant(capId, ctxId, btn) {
 }
 
 function describeGrant(g) {
-  return g.verb+' ('+g.op+') '+g.fields.map(f=>f.field+' ('+f.primitive+') '+JSON.stringify(f.display)).join(' · ');
+  return g.verb + ' (' + g.op + ') ' + g.fields.map(f => f.field + ' (' + f.primitive + ') ' + JSON.stringify(f.display)).join(' · ');
 }
-function reviewLines(d) {
-  if (d.mode==='full') return ['Complete scope',d.full];
-  if (d.mode!=='diff') return ['Unrenderable proposal'];
-  return [...d.current.map(g=>'Current · '+describeGrant(g)),...d.add.map(g=>'+ '+describeGrant(g)),...d.changes.map(c=>c.field+' '+(c.before?c.before+' → ':'')+c.after)];
+
+function reviewLines(card) {
+  if (card?.mode === 'full') return ['Complete scope', card.full];
+  if (card?.mode !== 'diff') return ['Unrenderable proposal'];
+  return [
+    ...(card.current || []).map(g => 'Current · ' + describeGrant(g)),
+    ...(card.add || []).map(g => '+ ' + describeGrant(g)),
+    ...(card.changes || []).map(c => c.field + ' ' + (c.before ? c.before + ' → ' : '') + c.after)
+  ];
 }
+
+function detailsWithText(label, text) {
+  const details = el('details');
+  details.append(el('summary', '', label), el('pre', 'technical', text));
+  return details;
+}
+
+function exactDetails(label, card, data) {
+  return detailsWithText(label, reviewLines(card).join('\n') + '\n\n' + JSON.stringify(data, null, 2));
+}
+
+function actionButton(action, label) {
+  const button = el('button', 'btn-' + action, label);
+  button.type = 'button';
+  button.dataset.action = action;
+  return button;
+}
+
+function revokeButton(capId, contextId, label) {
+  const button = actionButton('revoke', label);
+  button.dataset.cap = capId;
+  button.dataset.ctx = contextId || '';
+  return button;
+}
+
+function proposalSentence(p) {
+  const added = p.diff?.add || [];
+  const subject = p.session_title || (p.session_id ? 'Agent' : 'The requester');
+  if (added.length === 1) {
+    const grant = added[0];
+    const verb = grant.verb.split(' [')[0];
+    const url = grant.fields.find(field => field.primitive === 'url_prefix');
+    const resource = url?.display?.length === 1 ? ' ' + url.display[0] : '';
+    const action = resource && verb === 'Fetch lab URL' ? 'fetch' : verb.charAt(0).toLowerCase() + verb.slice(1);
+    return subject + ' asks to ' + action + resource + '.';
+  }
+  return subject + ' requests approval for the proposed mission scope.';
+}
+
 function buildPendingCard(p) {
   const s = p.proposed_scope || {};
-  const div = document.createElement('div');
-  div.className = 'card pending';
+  const div = el('article', 'card pending');
   div.id = 'card-' + p.proposal_id;
+  div.dataset.digest = p.digest;
 
-  let badges = '';
-  for (const x of (p.explicit_requirements || [])) badges += '<span class="pill explicit">Explicit: ' + esc(x) + '</span>';
-  for (const x of (p.inferred_permissions || [])) badges += '<span class="pill inferred">AI-Inferred: ' + esc(x) + '</span>';
-  for (const x of (p.ambiguous_or_missing || [])) badges += '<span class="pill ambiguous">Ambiguous: ' + esc(x) + '</span>';
+  const digest = el('p', 'scope-digest', 'Scope digest ');
+  digest.append(el('code', '', p.digest));
 
-  div.innerHTML =
-    '<div class="meta">' +
-      '<span><strong>' + esc(p.proposal_id) + '</strong></span>' +
-      '<span>context: ' + esc(p.context_id) + '</span>' +
-      (p.session_id ? '<span>session: ' + esc(p.session_id) + '</span>' : '') +
-      (p.session_title ? '<span>Requested by ' + esc(p.session_title) + '</span>' : '') +
-      '<span class="countdown">expires in ' + esc(p.remaining_seconds) + 's</span>' +
-    '</div>' +
-    '<p class="summary">' + esc(p.task_summary) + '</p>' +
-    (badges ? '<div class="badges">' + badges + '</div>' : '') +
-    '<strong>Scope digest ' + esc(p.digest.slice(0,19)) + '</strong>' +
-    reviewLines(p.diff).map(line=>'<p style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(line)+'</p>').join('') +
-    (p.diff.mode==='full' ? '' : '<details><summary>Edit scope and request a new review</summary><textarea rows="12" style="width:100%">'+esc(JSON.stringify(s,null,2))+'</textarea></details>') +
-    '<div style="margin-bottom:12px"><label>Operator note / reason (optional)</label><input type="text" name="reason" placeholder="Optional note or denial reason"></div>' +
-    '<div class="actions">' +
-      '<button class="btn-approve" data-action="approve" data-id="' + esc(p.proposal_id) + '">Approve &amp; Sign Biscuit</button>' +
-      '<button class="btn-deny" data-action="deny" data-id="' + esc(p.proposal_id) + '">Deny Request</button>' +
-    '</div>';
+  const reason = el('div', 'reason');
+  const input = el('input');
+  input.type = 'text';
+  input.name = 'reason';
+  input.id = 'reason-' + p.proposal_id;
+  const reasonLabel = el('label', '', 'Operator note or denial reason (optional)');
+  reasonLabel.htmlFor = input.id;
+  reason.append(reasonLabel, input);
+
+  const approve = actionButton('approve', 'Approve & Sign Biscuit');
+  const deny = actionButton('deny', 'Deny Request');
+  approve.dataset.id = deny.dataset.id = p.proposal_id;
 
   const known = new Set(['cidr','int_set','port_list','id_set','repo','path_prefix','abs_path_prefix','url_prefix','git_ref','enum','hostname','exact']);
   const valid = ['full','diff'].includes(p.diff.mode) &&
     [...(p.diff.current||[]),...(p.diff.add||[])].every(g=>g.fields.every(f=>known.has(f.primitive))) &&
     s.grants?.every(g=>Object.values(g.constraints).every(c=>known.has(c.primitive) && (c.primitive!=='exact'||p.diff.mode==='full')));
-  if (!valid) div.querySelector('[data-action=approve]').disabled=true;
-  div.dataset.digest=p.digest;
-  div.editor=div.querySelector('textarea');
-  if (div.editor) div.editor.oninput=()=>{
-    div.querySelector('[data-action=approve]').textContent=div.editor.value===div.editor.defaultValue?'Approve & Sign Biscuit':'Review updated scope';
-  };
+  approve.disabled = !valid;
+
+  const actions = el('div', 'actions');
+  actions.append(approve, deny, el('span', 'countdown', 'Expires in ' + p.remaining_seconds + 's'));
+  div.append(el('p', 'summary', proposalSentence(p)), digest, reason, actions,
+    exactDetails('Full proposal and scope', p.diff, p));
+
+  if (p.diff.mode !== 'full') {
+    const edit = el('details');
+    const editor = el('textarea');
+    editor.rows = 12;
+    editor.setAttribute('aria-label', 'Edited scope JSON');
+    editor.defaultValue = JSON.stringify(s, null, 2);
+    editor.oninput = () => {
+      approve.textContent = editor.value === editor.defaultValue ? 'Approve & Sign Biscuit' : 'Review updated scope';
+    };
+    div.editor = editor;
+    edit.append(el('summary', '', 'Edit scope and request a new review'), editor);
+    div.append(edit);
+  }
   return div;
 }
 
@@ -1628,6 +1671,281 @@ function formatMMSS(sec) {
   return m + 'm ' + s + 's';
 }
 
+function liveMissions(globalMission, history) {
+  const missions = globalMission?.active ? [globalMission] : [];
+  const sessions = new Map();
+  // Session grants are reported in the same proposals feed, outside the global slot.
+  for (const p of history) {
+    if (!p.session_id || p.status !== 'consumed' || !p.approved_scope ||
+        !p.capability_id || p.revoked || p.capability_expired) continue;
+    const prior = sessions.get(p.context_id);
+    if (!prior || p.consumed_at > prior.consumed_at) sessions.set(p.context_id, p);
+  }
+  for (const p of sessions.values()) {
+    missions.push({
+      card: p.diff, scope: p.approved_scope, context_id: p.context_id,
+      capability_id: p.capability_id, remaining_seconds: p.capability_remaining_seconds,
+      session: true
+    });
+  }
+  return missions;
+}
+
+function valuesFor(constraints, matches) {
+  return Object.entries(constraints || {}).flatMap(([field, c]) => matches(c, field) ? c.values : []);
+}
+
+function missionTargets(missions) {
+  const targets = new Set();
+  for (const m of missions) {
+    for (const grant of m.scope?.grants || []) {
+      const constraints = grant.constraints;
+      for (const value of valuesFor(constraints, (c, field) => c.primitive === 'url_prefix' || field === 'origins')) {
+        try {
+          const url = new URL(value);
+          targets.add(url.host || value);
+        } catch {
+          targets.add(value);
+        }
+      }
+      const hosts = valuesFor(constraints, c => c.primitive === 'cidr' || c.primitive === 'hostname');
+      const ports = valuesFor(constraints, (c, field) => c.primitive === 'port_list' || (c.primitive === 'int_set' && /^ports?$/.test(field)));
+      for (const host of hosts) {
+        const address = host.replace(host.includes(':') ? /\/128$/ : /\/32$/, '');
+        if (ports.length === 1 && /^\d+$/.test(ports[0]) && !address.includes('/')) {
+          const literal = address.includes(':') ? '[' + address + ']' : address;
+          targets.add(literal + ':' + ports[0]);
+        } else {
+          targets.add(ports.length ? address + ' · ports ' + ports.join(', ') : address);
+        }
+      }
+    }
+  }
+  return [...targets];
+}
+
+function renderMissions(missions, pending) {
+  const badge = document.getElementById('headerMissionStatus');
+  const label = missions.length ? 'Mission active' : pending ? 'Pending approval' : 'No active mission';
+  if (badge.textContent !== label) {
+    badge.textContent = label;
+    badge.className = 'status ' + (missions.length ? 'st-approved' : pending ? 'st-pending' : 'st-expired');
+  }
+
+  const snapshot = JSON.stringify(missions.map(({remaining_seconds, ...m}) => m));
+  if (snapshot !== lastMissionJSON) {
+    lastMissionJSON = snapshot;
+    const targets = missionTargets(missions);
+    document.getElementById('targetList').replaceChildren(...targets.map(target => el('li', '', target)));
+    document.getElementById('targetNote').textContent = targets.length ? 'Network targets in the active mission scope.' :
+      missions.length ? 'The active scope lists no network target.' : 'A target appears when a mission is active.';
+
+    const panel = document.getElementById('missionStatus');
+    panel.replaceChildren();
+    for (const m of missions) {
+      const row = el('div', 'mission-row');
+      const actions = el('div', 'actions');
+      const title = m.session ? 'Session mission' : 'Global mission';
+      actions.append(el('strong', '', title), el('span', 'countdown'),
+        revokeButton(m.capability_id, m.context_id, 'Revoke Mission'));
+      const {remaining_seconds, ...scopeData} = m;
+      row.append(actions, exactDetails('Exact mission scope', m.card, scopeData));
+      panel.append(row);
+    }
+  }
+  document.getElementById('missionStatus').querySelectorAll('.countdown').forEach((countdown, i) => {
+    countdown.textContent = 'Expires in ' + formatMMSS(missions[i].remaining_seconds);
+  });
+}
+
+function toolOperation(g) {
+  return g.tool.upstream + '/' + g.tool.tool;
+}
+
+function readableName(name) {
+  const words = (name || '').replace(/[_-]+/g, ' ');
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Unknown tool';
+}
+
+function toolLabel(operation) {
+  const [upstream, name] = operation.split('/');
+  if (upstream === 'git') return 'Git · ' + readableName(name.replace(/^git_/, ''));
+  if (upstream === 'fs') return 'Filesystem · ' + readableName(name);
+  if (upstream === 'kali' && name === 'nmap_scan') return 'Nmap';
+  if (upstream === 'kali' && name === 'gobuster_scan') return 'Gobuster';
+  return readableName(name || upstream);
+}
+
+function resourceSummary(g, tool) {
+  const constraints = g.constraints || {};
+  const entries = Object.entries(constraints);
+  const has = (primitives, field) => entries.some(([name, c]) => primitives.includes(c.primitive) && (!field || field === name));
+  const path = ['abs_path_prefix', 'path_prefix'];
+  if (has(['cidr', 'hostname']) && (has(['port_list']) || has(['int_set'], 'ports') || has(['int_set'], 'port'))) return 'Approved hosts and ports';
+  if (has(['url_prefix']) && has(path, 'wordlist')) return 'Approved website and wordlist';
+  if (has(['url_prefix']) || constraints.origins) return 'Approved web addresses';
+  if (has(['repo']) || has(path, 'repo_path')) return tool?.effect === 'read' ? 'Read-only access to the approved repository' : 'Approved repository';
+  if (has(path, 'path')) {
+    const reportOnly = entries.every(([field, c]) => field === 'path' && c.values.every(value => /(?:^|\/)reports\/?$/.test(value)));
+    return reportOnly ? 'Report directory only' : 'Approved paths only';
+  }
+  if (entries.length === 0) return 'Approved operation';
+  return 'Approved resources and argument values';
+}
+
+function addedGrants(scope, base) {
+  const existing = new Set((base?.grants || []).map(grant => JSON.stringify(grant)));
+  return (scope?.grants || []).filter(grant => !existing.has(JSON.stringify(grant)));
+}
+
+function renderPermissions(missions, history, tools) {
+  const approvals = history.filter(p => p.session_title && p.approved_scope);
+  const snapshot = JSON.stringify([missions.map(m => m.scope), approvals.map(p =>
+    [p.context_id, p.session_title, p.approved_scope, p.base_scope]), tools]);
+  if (snapshot === lastPermissionsJSON) return;
+  lastPermissionsJSON = snapshot;
+
+  const requesters = new Map();
+  for (const p of approvals) {
+    for (const g of addedGrants(p.approved_scope, p.base_scope)) {
+      const key = JSON.stringify([p.context_id, g]);
+      if (!requesters.has(key)) requesters.set(key, p.session_title);
+    }
+  }
+
+  const groups = new Map();
+  function addRow(group, operation, note, forbidden, exact) {
+    if (!groups.has(group)) groups.set(group, new Map());
+    const entries = groups.get(group);
+    if (!entries.has(operation)) entries.set(operation, {notes: new Set(), details: new Set(), forbidden});
+    const entry = entries.get(operation);
+    entry.notes.add(note);
+    entry.details.add(JSON.stringify(exact, null, 2));
+  }
+
+  const registered = new Map(tools.map(t => [t.operation, t]));
+  for (const m of missions) {
+    for (const g of m.scope?.grants || []) {
+      const group = requesters.get(JSON.stringify([m.context_id, g])) || 'Agent not recorded';
+      const operation = toolOperation(g);
+      const tool = registered.get(operation);
+      const review = [...(m.card?.current || []), ...(m.card?.add || [])]
+        .find(view => view.op === operation && view.fields.every(f =>
+          JSON.stringify(f.display) === JSON.stringify(g.constraints?.[f.field]?.values)));
+      if (tool?.status === 'quarantined') continue;
+      addRow(group, operation, resourceSummary(g, tool), false, {grant: g, review, registry_arguments: tool?.arguments});
+    }
+  }
+  for (const t of tools) {
+    if (t.status === 'quarantined') addRow(null, t.operation, 'Quarantined in the tool registry', true, t);
+  }
+
+  const panel = document.getElementById('permissionList');
+  // Keep inspection open when the live grants or registry entries change.
+  const open = new Set([...panel.querySelectorAll('details[open]')].map(d => d.dataset.key));
+  panel.replaceChildren();
+  if (!missions.length) panel.append(el('p', 'empty', 'No approved mission scope is active.'));
+  else panel.append(el('p', 'detail-note', 'Permissions shown by requesting agent where recorded.'));
+
+  for (const [group, entries] of groups) {
+    const section = el('section', 'permission-group');
+    section.append(el('h3', '', group ?? 'Quarantined tools'));
+    for (const [operation, entry] of entries) {
+      const row = el('div', 'permission-row');
+      const description = el('div');
+      description.append(el('strong', '', toolLabel(operation)), el('div', 'muted', [...entry.notes].join(' · ')));
+      const details = detailsWithText('Exact tool and arguments', operation + '\n\n' + [...entry.details].join('\n\n'));
+      details.dataset.key = JSON.stringify([group, operation]);
+      details.open = open.has(details.dataset.key);
+      row.append(description,
+        el('span', 'status ' + (entry.forbidden ? 'st-denied' : 'st-restricted'), entry.forbidden ? 'Forbidden' : 'Restricted'),
+        details);
+      section.append(row);
+    }
+    panel.append(section);
+  }
+}
+
+const ACTIVITY_ACTIONS = {
+  request_approval: 'Request approval',
+  delegate_capability: 'Delegate a narrower grant',
+  get_task_capability: 'Retrieve the mission grant',
+  withdraw_proposal: 'Withdraw a proposal',
+  operator_decide: 'Review a proposal'
+};
+
+const ACTIVITY_REASONS = {
+  APPROVAL_CEILING_DENIED: 'Outside the administrator’s approved limits.',
+  APPROVAL_DENIED: 'The operator declined the request.',
+  APPROVAL_EXPIRED: 'The approval request timed out.',
+  CAPABILITY_EXPIRED: 'The approved grant expired.',
+  CAPABILITY_REVOKED: 'The operator revoked the grant.',
+  CAPABILITY_SCOPE_DENIED: 'Outside the approved mission scope.',
+  TOOL_CONTRACT_MISMATCH: 'The upstream tool definition changed.'
+};
+
+function activityDecision(it) {
+  if (it.category === 'APPROVAL_PENDING') return ['Pending approval', 'st-pending'];
+  if (it.category === 'CAPABILITY_EXPIRED' || it.category === 'APPROVAL_EXPIRED') return ['Expired', 'st-expired'];
+  return it.decision === 'ALLOW' ? ['Allowed', 'st-approved'] : ['Blocked', 'st-denied'];
+}
+
+function activityRow(it) {
+  const row = el('article', 'list-row');
+  const main = el('div');
+  const name = Object.hasOwn(ACTIVITY_ACTIONS, it.tool) ? ACTIVITY_ACTIONS[it.tool] : toolLabel(it.tool.replace('__', '/'));
+  main.append(el('strong', '', name), el('p', 'muted', it.time));
+  if (Object.hasOwn(ACTIVITY_REASONS, it.category)) main.append(el('p', '', ACTIVITY_REASONS[it.category]));
+
+  const status = el('div', 'row-status');
+  const [label, style] = activityDecision(it);
+  status.append(el('span', 'status ' + style, label));
+  if (it.backend_status && it.backend_status !== 'N/A') {
+    const evidence = it.backend_status === 'EXECUTED' ? ['Executed', 'st-approved'] :
+      it.backend_status === 'BLOCKED (0 ran)' ? ['Blocked (0 ran)', 'st-denied'] : [readableName(it.backend_status.toLowerCase()), 'st-expired'];
+    status.append(el('span', 'status ' + evidence[1], 'Backend evidence · ' + evidence[0]));
+  }
+  row.append(main, status, detailsWithText('Action, reason and evidence',
+    [it.summary, it.plain_reason || it.category, JSON.stringify(it, null, 2)].join('\n\n')));
+  return row;
+}
+
+function historyRow(p) {
+  const row = el('article', 'list-row');
+  const title = el('strong', '', proposalSentence(p));
+  let style = 'st-expired', label = readableName(p.status);
+  if (p.revoked) { style = 'st-revoked'; label = 'Revoked'; }
+  else if (p.status === 'denied') { style = 'st-denied'; label = 'Denied'; }
+  else if (p.status === 'expired' || p.capability_expired) { label = 'Expired'; }
+  else if (p.is_active_mission) { style = 'st-approved'; label = 'Active mission'; }
+  else if (p.status === 'approved' || p.status === 'consumed') { style = 'st-approved'; label = 'Live grant'; }
+
+  const status = el('div', 'row-status');
+  const badge = el('span', 'status ' + style, label);
+  status.append(badge);
+  const canRevoke = p.capability_id && !p.revoked && !p.capability_expired && (p.status === 'approved' || p.status === 'consumed');
+  if (canRevoke) {
+    const countdown = el('span', '', formatMMSS(p.capability_remaining_seconds));
+    countdown.dataset.grantCountdown = '';
+    badge.append(' · ', countdown);
+    status.append(revokeButton(p.capability_id, p.context_id, 'Revoke Now'));
+  }
+  row.append(title, status, exactDetails('Decision and exact scope', p.diff, p));
+  return row;
+}
+
+function renderRows(panel, items, key, build, empty) {
+  const open = new Set([...panel.querySelectorAll('details[open]')].map(d => d.dataset.key));
+  panel.replaceChildren(...items.map(item => {
+    const row = build(item);
+    const details = row.querySelector('details');
+    details.dataset.key = item[key];
+    details.open = open.has(details.dataset.key);
+    return row;
+  }));
+  if (!items.length) panel.append(el('p', 'empty', empty));
+}
+
 async function refresh() {
   try {
     const [res, actRes, toolsRes] = await Promise.all([
@@ -1648,12 +1966,11 @@ async function refresh() {
     }
 
     const c = data.ceiling;
-    if (c) {
-      document.getElementById('ceilingBox').textContent = 'Administrator ceiling · ' +
-        reviewLines(data.ceiling_card).join(' · ') + ' · TTL ' + (c.ttl || '30m');
-    } else {
-      document.getElementById('ceilingBox').textContent = 'No static ceiling file configured (operator reviews all valid scopes directly).';
-    }
+    const ceilingText = c ? [...reviewLines(data.ceiling_card), 'TTL ' + (c.ttl || '30m')].join('\n') +
+      '\n\n' + JSON.stringify(c, null, 2) :
+      'No static ceiling file configured (operator reviews all valid scopes directly).';
+    const ceilingBox = document.getElementById('ceilingBox');
+    if (ceilingBox.textContent !== ceilingText) ceilingBox.textContent = ceilingText;
 
     const presets = Array.isArray(data.presets) ? data.presets : [];
     const presetsJSON = JSON.stringify(presets);
@@ -1661,42 +1978,24 @@ async function refresh() {
       lastPresetsJSON = presetsJSON;
       presetsByKey = Object.create(null);
       const presetBox = document.getElementById('presetButtons');
-      if (presets.length === 0) {
-        presetBox.innerHTML = '<span style="font-size:13px;color:#94a3b8">No 1-click presets available for this policy ceiling — use Custom Mission Scope below.</span>';
-      } else {
-        presetBox.innerHTML = presets.map(p => {
-          presetsByKey[p.key] = p;
-          const styleAttr = Object.prototype.hasOwnProperty.call(PRESET_STYLES, p.key)
-            ? ' style="' + esc(PRESET_STYLES[p.key]) + '"'
-            : '';
-          return '<button class="btn-approve"' + styleAttr + ' data-preset="' + esc(p.key) + '">1-Click: ' + esc(p.label) + '</button>';
-        }).join('');
-      }
-    }
-
-    const am = data.active_mission;
-    const amJSON = JSON.stringify(am || {});
-    if (amJSON !== lastMissionJSON) {
-      lastMissionJSON = amJSON;
-      const ms = document.getElementById('missionStatus');
-      if (am && am.active) {
-        const sc = am.scope || {};
-        ms.innerHTML =
-          '<span class="status st-approved" style="margin-right:8px">ACTIVE MISSION</span>' +
-          '<code>'+esc(reviewLines(am.card).join(" · "))+
-          '</code> &bull; Biscuit <code>' + esc(am.capability_id) + '</code> &bull; expires in <strong>' + esc(formatMMSS(am.remaining_seconds)) + '</strong> ' +
-          '<button class="btn-revoke" style="margin-left:10px" data-action="revoke" data-cap="' + esc(am.capability_id) + '" data-ctx="' + esc(am.context_id) + '">Revoke Mission</button>';
-      } else {
-        ms.innerHTML = '<span class="status st-expired" style="margin-right:8px">NO ACTIVE MISSION</span> Click a 1-click preset below (zero popups for 30m) or submit a prompt in OpenCode to trigger a step-up request.';
-      }
+      presetBox.replaceChildren(...presets.map(p => {
+        presetsByKey[p.key] = p;
+        const button = el('button', 'tab-btn', '1-Click: ' + p.label);
+        button.type = 'button';
+        button.dataset.preset = p.key;
+        return button;
+      }));
     }
 
     const pending = (data.proposals || []).filter(p => p.status === 'pending');
     const history = (data.proposals || []).filter(p => p.status !== 'pending');
+    const missions = liveMissions(data.active_mission, history);
+    renderMissions(missions, pending.length);
+    renderPermissions(missions, history, toolsState.tools || []);
     document.getElementById('pendingCount').textContent = pending.length;
     document.title = pending.length > 0
-      ? ('(' + pending.length + ') APPROVAL NEEDED — ScopeLock')
-      : 'ScopeLock MCP — Trusted Human Approval Console';
+      ? '(' + pending.length + ') Approval needed — ScopeLock'
+      : 'Mission Control — ScopeLock MCP';
 
     const pList = document.getElementById('pendingList');
     const activeIds = new Set(pending.map(p => p.proposal_id));
@@ -1710,7 +2009,7 @@ async function refresh() {
     }
     if (pending.length === 0) {
       if (!pList.querySelector('.empty')) {
-        pList.innerHTML = '<div class="empty">No pending step-up proposals. While your active mission covers a task, OpenCode runs with zero interruptions.</div>';
+        pList.append(el('p', 'empty', 'No pending approvals.'));
       }
     } else {
       const emptyEl = pList.querySelector('.empty');
@@ -1726,7 +2025,7 @@ async function refresh() {
         } else {
           const existing = document.getElementById('card-' + p.proposal_id);
           const cd = existing ? existing.querySelector('.countdown') : null;
-          if (cd) cd.textContent = 'expires in ' + p.remaining_seconds + 's';
+          if (cd) cd.textContent = 'Expires in ' + p.remaining_seconds + 's';
         }
       }
     }
@@ -1735,58 +2034,17 @@ async function refresh() {
     const actJSON = JSON.stringify(items);
     if (actJSON !== lastActivityJSON) {
       lastActivityJSON = actJSON;
-      const actBody = document.getElementById('activityBody');
-      if (items.length === 0) {
-        actBody.innerHTML = '<tr><td colspan="6" class="empty">No gateway activity recorded yet.</td></tr>';
-      } else {
-        actBody.innerHTML = items.map(it => {
-          const decClass = it.decision === 'ALLOW' ? 'st-approved' : 'st-denied';
-          const bBadge = it.backend_status === 'EXECUTED'
-            ? '<span class="status st-approved">EXECUTED</span>'
-            : (it.backend_status === 'BLOCKED (0 ran)' ? '<span class="status st-denied">BLOCKED (0 ran)</span>' : '<span style="color:#64748b">—</span>');
-          let authCol = '<span style="color:#64748b">—</span>';
-          if (it.capability_id) {
-            const dLabel = (it.delegation_depth === 0) ? 'Root (d=0)' : (it.delegation_depth > 0 ? 'Child (d=' + it.delegation_depth + ')' : 'Biscuit');
-            authCol = '<code style="font-size:11px">' + esc(dLabel) + '<br>' + esc(it.capability_id.slice(0, 8)) + '</code>';
-          }
-          return '<tr>' +
-            '<td><code>' + esc(it.time) + '</code></td>' +
-            '<td><span class="status ' + decClass + '">' + esc(it.decision) + '</span></td>' +
-            '<td><code>' + esc(it.summary) + '</code></td>' +
-            '<td>' + authCol + '</td>' +
-            '<td>' + esc(it.plain_reason || it.category) + '</td>' +
-            '<td>' + bBadge + '</td>' +
-          '</tr>';
-        }).join('');
-      }
+      renderRows(document.getElementById('activityBody'), items, 'request_id', activityRow, 'No gateway activity recorded yet.');
     }
 
-    const histJSON = JSON.stringify(history);
+    const histJSON = JSON.stringify(history.map(({capability_remaining_seconds, ...p}) => p));
     if (histJSON !== lastHistoryJSON) {
       lastHistoryJSON = histJSON;
-      const tbody = document.getElementById('historyBody');
-      if (history.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="empty">No decisions recorded yet.</td></tr>';
-      } else {
-        tbody.innerHTML = history.map(p => {
-          const sc = p.approved_scope || p.proposed_scope || {};
-          const scopeText = reviewLines(p.diff).join(" · ");
-          let stClass = 'st-expired', stLabel = p.status;
-          if (p.revoked) { stClass = 'st-revoked'; stLabel = 'revoked'; }
-          else if (p.status === 'denied') { stClass = 'st-denied'; stLabel = 'denied'; }
-          else if (p.status === 'expired' || p.capability_expired) { stClass = 'st-expired'; stLabel = 'expired'; }
-          else if (p.is_active_mission) { stClass = 'st-approved'; stLabel = 'active mission (' + formatMMSS(p.capability_remaining_seconds) + ')'; }
-          else if (p.status === 'approved' || p.status === 'consumed') { stClass = 'st-pending'; stLabel = 'live (' + formatMMSS(p.capability_remaining_seconds) + ')'; }
-          const canRevoke = p.capability_id && !p.revoked && !p.capability_expired && (p.status === 'approved' || p.status === 'consumed');
-          return '<tr>' +
-            '<td><code>' + esc(p.proposal_id) + '</code><br><span style="color:#94a3b8;font-size:12px">' + esc(p.task_summary) + '</span></td>' +
-            '<td><span class="status ' + stClass + '">' + esc(stLabel) + '</span>' + (p.decision_reason ? '<div style="font-size:11px;color:#94a3b8;margin-top:4px">' + esc(p.decision_reason) + '</div>' : '') + '</td>' +
-            '<td><code>' + esc(scopeText) + '</code></td>' +
-            '<td><code>' + esc(p.capability_id || '—') + '</code></td>' +
-            '<td>' + (canRevoke ? '<button class="btn-revoke" data-action="revoke" data-cap="' + esc(p.capability_id) + '" data-ctx="' + esc(p.context_id) + '">Revoke Now</button>' : '—') + '</td>' +
-          '</tr>';
-        }).join('');
-      }
+      renderRows(document.getElementById('historyBody'), history, 'proposal_id', historyRow, 'No decisions recorded yet.');
+    }
+    for (const [i, row] of Array.from(document.getElementById('historyBody').children).entries()) {
+      const countdown = row.querySelector('[data-grant-countdown]');
+      if (countdown) countdown.textContent = formatMMSS(history[i].capability_remaining_seconds);
     }
   } catch (e) {
     document.getElementById('offlineBanner').style.display = 'block';
