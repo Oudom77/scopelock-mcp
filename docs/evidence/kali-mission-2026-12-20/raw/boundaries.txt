@@ -1,0 +1,13 @@
+== symlinks under lab and ws (expect none):
+== regular files with link count > 1 (expect none):
+== wordlists:
+dr-xr-xr-x 2 /tmp/sl-generic-run/run/lab/wordlists
+-r--r--r-- 1 /tmp/sl-generic-run/run/lab/wordlists/common.txt
+== write test into wordlists (expect Permission denied):
+/tmp/sl-generic-run/boundaries.sh: line 7: /tmp/sl-generic-run/run/lab/wordlists/x: Permission denied
+not writable
+== repos/webapp clean:
+0
+== reports files:
+drwxr-xr-x 2 /tmp/sl-generic-run/run/lab/reports
+-rw-rw-r-- 1 /tmp/sl-generic-run/run/lab/reports/assessment.md
