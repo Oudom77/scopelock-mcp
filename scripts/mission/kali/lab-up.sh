@@ -10,6 +10,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 MISSION_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+# shellcheck source=scripts/mission/kali/upstream-pin.sh
+source "$SCRIPT_DIR/upstream-pin.sh"
 CACHE_ROOT="${SCOPELOCK_KALI_CACHE:-$(getent passwd "$(id -u)" | cut -d: -f6)/.cache/scopelock-lab/kali}"
 SRC="$CACHE_ROOT/src"
 VENV="$CACHE_ROOT/venv"
@@ -30,6 +32,7 @@ KALI_PORT="${LAB_KALI_PORT:-5000}"
   echo "lab-up: upstream/venv missing; run $SCRIPT_DIR/install.sh first" >&2
   exit 1
 }
+verify_kali_upstream "$SRC" "lab-up" || exit 1
 
 ns_pid="$(cat "$STATE_DIR/ns.pid" 2>/dev/null || true)"
 if [[ -n "$ns_pid" ]] && kill -0 "$ns_pid" 2>/dev/null; then
