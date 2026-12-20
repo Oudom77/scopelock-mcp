@@ -664,6 +664,8 @@ func (a addresses) startStack(root string, staticMode, openBrowser, quiet, fresh
 		"--revocations", filepath.Join(root, "state", "revoked.json"),
 		"--sessions", filepath.Join(root, "state", "sessions.json"),
 		"--audit-log", filepath.Join(root, "audit.log"),
+		"--agent-ceilings", filepath.Join(root, "configs", "agent-ceilings.json"),
+		"--ceiling", filepath.Join(root, "configs", "root-policy.json"),
 	}
 
 	gatewayFlags, approvalFlags := hostFlags(hostHome)

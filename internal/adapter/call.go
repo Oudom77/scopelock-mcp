@@ -40,6 +40,10 @@ func message(reason string) string {
 		return "The mission changed during review."
 	case "outside_ceiling":
 		return "This request exceeds the administrator's limits."
+	case "outside_agent_ceiling":
+		return "The agent's configured limits and its parent mission must both cover this call."
+	case "unknown_agent":
+		return "ScopeLock has no configured ceiling for this helper agent."
 	case "outside_scope":
 		return "The approved scope does not cover this call."
 	case "invalid_proposal":
@@ -67,7 +71,8 @@ func blocked(reason string) firewall.Selection {
 		"cancelled": audit.ApprovalCancelled,
 		"revoked":   audit.CapabilityRevoked, "expired": audit.CapabilityExpired,
 		"outside_ceiling": audit.ApprovalCeilingDenied, "outside_scope": audit.CapabilityScopeDenied,
-		"approval_unavailable": audit.ApprovalUnavailable, "paused": audit.MissionPaused,
+		"outside_agent_ceiling": audit.ApprovalCeilingDenied,
+		"approval_unavailable":  audit.ApprovalUnavailable, "paused": audit.MissionPaused,
 	}[reason]
 	if category == "" {
 		category = audit.SessionDenied
@@ -271,6 +276,28 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 	tree := s.contexts[caller.ContextID]
 	if reason := s.checkLocked(tree, caller); reason != "" {
 		return "", nil, reason
+	}
+	if s.agentCeilings != nil && caller.ID != tree.root {
+		grant := req.Grant()
+		for m := s.members[caller.ID]; m.id != tree.root; m = s.members[m.parentID] {
+			known, covered := s.agentCeilings.Check(m.agent, grant)
+			if !known {
+				return "", nil, "unknown_agent"
+			}
+			if !covered {
+				return "", nil, "outside_agent_ceiling"
+			}
+		}
+		// A child can only attenuate an active parent grant. Starting a
+		// mission or expanding it would replace the shared root authority.
+		if !s.covered(tree, caller, req) {
+			return "", nil, "outside_agent_ceiling"
+		}
+		if in.ProposalID != "" {
+			return "", nil, "invalid_proposal"
+		}
+		id, reason := s.grantLocked(tree, caller, req)
+		return id, nil, reason
 	}
 	p := s.open[key]
 	if in.ProposalID != "" {

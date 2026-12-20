@@ -109,6 +109,8 @@ func TestRunRefusesImplicitGrantWhenBrokerSessionRequired(t *testing.T) {
 		wrkFile,
 		"test-aud",
 		"",
+		filepath.Join(dir, "configs", "agent-ceilings.json"),
+		filepath.Join(dir, "configs", "root-policy.json"),
 		5*time.Minute,
 		true,  // implicitGrant
 		false, // hostAdapter

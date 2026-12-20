@@ -53,7 +53,30 @@ The model never sees tokens, session ids, capability handles, grant ids or Datal
   an **automatically attenuated** grant (Biscuit block). It is narrowed to that
   call's target and port, capped by the parent's expiry and delegation depth.
   The tree view shows it. If the parent's mission doesn't cover the call, the
-  child's request becomes a proposal shown in the parent's UI.
+  child's request becomes a proposal shown in the parent's UI when agent
+  ceilings are disabled.
+
+## OpenCode agent ceilings
+
+Put a JSON object in `configs/agent-ceilings.json` keyed by OpenCode agent name.
+Each value is an array of the same grant objects used in the root policy's
+`grants` array, including tool identity, contract and profile digests, and
+constraints. For the Kali demo, copy the reviewed `kali/nmap_scan` and
+`kali/server_health` grants into `recon`, and the `kali/gobuster_scan` and
+`kali/fetch` grants into `web`. You can narrow each copied grant's constraints.
+
+The gateway validates the file at startup against the signed registry and
+`configs/root-policy.json`. A standalone gateway accepts `--agent-ceilings`
+and `--ceiling` to set those two paths. An absent agent ceilings file preserves
+the existing approval flow. An empty JSON object enables enforcement and
+denies all child agents.
+
+With ceilings enabled, the lead session establishes and expands the mission.
+A helper's call must fit the active mission and every configured ceiling in
+its parent chain, including its own. Missing or unconfigured child agent
+names yield `unknown_agent`. A call outside the effective scope yields
+`outside_agent_ceiling`. These checks use metadata from the trusted OpenCode
+plugin.
 
 ## Gateway: host adapter API (Go)
 Served by the gateway on its existing loopback listener under `/adapter/v1/`.
@@ -65,7 +88,7 @@ JSON (`internal/strictjson`), and errors are `{"error": {"code", "message"}}`.
 
 | Method & path | Body → Response |
 |---|---|
-| `POST /adapter/v1/sessions` | `{host:"opencode", host_session_id, parent_host_session_id?, title?}` → `{session_id, session_token, context_id, role}`. Idempotent per `host_session_id`: a repeat call returns the same session with a **rotated** token (old token invalid), so the plugin can restart. A parent must already be registered, or the call is rejected. |
+| `POST /adapter/v1/sessions` | `{host:"opencode", host_session_id, parent_host_session_id?, title?, agent?}` → `{session_id, session_token, context_id, role}`. A repeat call for the same host session rotates its token. Parents must register first. With agent ceilings enabled, a child's first known agent name is retained for the lifetime of its registration. |
 | `POST /adapter/v1/sessions/close` | (session token) → `{ok}`. Closes the session; the subtree follows existing registry semantics. |
 | `GET /adapter/v1/tools` | → MCP tool definitions of the protected tools, exactly as advertised by the pinned upstream contract. |
 | `POST /adapter/v1/call` | (session token) `{tool, args, intent?, wait_s?, proposal_id?}` → see below. |
@@ -116,7 +139,8 @@ secret: the model-facing gateway cannot approve anything.
 For OpenCode v2.2.5 plugin APIs, see the lab findings in
 `~/scopelock-flow-lab` (branch `probe-opencode`, `results/opencode.md`).
 - **Server plugin.**
-  - Registers sessions on first prompt, using `parentID` for children.
+  - Registers sessions on first prompt or tool call, using `parentID` for
+    children and recording their agent from OpenCode session or tool metadata.
   - Defines the protected tools as plugin tools, from `GET /adapter/v1/tools`,
     whose `execute` calls `/adapter/v1/call`. No MCP entry is needed in the
     user's config.
