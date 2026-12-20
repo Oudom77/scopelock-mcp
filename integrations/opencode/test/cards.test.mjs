@@ -158,6 +158,20 @@ test("URL prefixes render as plain Site values and can be approved", () => {
   assert.equal(decision(p, true).digest, p.digest)
 })
 
+test("port lists render as plain Ports values and can be approved", () => {
+  const scan = {
+    op: "kali/nmap_scan", verb: "Scan",
+    fields: [{ field: "ports", primitive: "port_list", display: ["18200, 18202"] }],
+  }
+  const p = {
+    ...proposal,
+    diff: { mode: "diff", current: [], add: [scan], changes: [] },
+    proposed_scope: { ...proposal.proposed_scope, grants: [grant(scan)] },
+  }
+  assert.ok(formatFriendlyLines(p.diff).includes("    Ports: 18200, 18202"))
+  assert.equal(decision(p, true).digest, p.digest)
+})
+
 test("friendly mission card shows folders, hides technical scalars and keeps full mode raw", () => {
   const expiry = new Date(Date.now() + 15 * 60000).toISOString()
   const diff = {

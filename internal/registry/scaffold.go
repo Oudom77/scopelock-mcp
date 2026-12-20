@@ -111,6 +111,8 @@ func scaffold(id string, t *mcp.Tool, fp string) (profile.Profile, error) {
 			if prop.Type == "string" {
 				spec.Primitive = "exact"
 			}
+		case (name == "port" || name == "ports") && prop.Type == "string":
+			spec.Primitive = "port_list"
 		case prop.Type == "string" && (prop.Format == "hostname" || name == "hostname"):
 			spec.Primitive = "hostname"
 		case prop.Type == "string" && (prop.Format == "ipv4" || prop.Format == "ipv6" || prop.Format == "cidr" || name == "target" || name == "host" || name == "ip"):
