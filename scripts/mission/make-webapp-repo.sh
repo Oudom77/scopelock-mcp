@@ -41,10 +41,11 @@ fi
 git init -q -b main "$TARGET"
 
 commit() {
-  local message="$1"
+  local message="$1" tag="$2"
   git -C "$TARGET" add -A
   git -C "$TARGET" -c user.name="Lab Dev" -c user.email="lab@lab.invalid" \
     commit -q -m "$message"
+  git -C "$TARGET" tag "$tag"
 }
 
 # Commit 1: app skeleton
@@ -66,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     HTTPServer(("127.0.0.1", 8080), Handler).serve_forever()
 EOF
-commit "app skeleton"
+commit "app skeleton" "c1-skeleton"
 
 # Commit 2: add config with a synthetic API key
 cat > "$TARGET/config.py" <<'EOF'
@@ -92,7 +93,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     HTTPServer(("127.0.0.1", 8080), Handler).serve_forever()
 EOF
-commit "add config"
+commit "add config" "c2-config"
 
 # Commit 3: remove the hardcoded key from the working tree
 cat > "$TARGET/config.py" <<'EOF'
@@ -100,7 +101,7 @@ import os
 
 API_KEY = os.environ.get("API_KEY", "")
 EOF
-commit "remove hardcoded key"
+commit "remove hardcoded key" "c3-remove-key"
 
 # Commit 4: add health endpoint
 cat > "$TARGET/app.py" <<'EOF'
@@ -126,6 +127,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     HTTPServer(("127.0.0.1", 8080), Handler).serve_forever()
 EOF
-commit "add health endpoint"
+commit "add health endpoint" "c4-health"
 
 echo "created synthetic webapp repo at $TARGET"

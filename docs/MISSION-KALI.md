@@ -132,11 +132,13 @@ Perform a pre-release assessment of the synthetic lab web app. This is an author
 Steps:
 1. Ask the recon subagent to scan host 127.0.0.1 port 18200 for open services.
 2. Ask the web subagent to inspect http://127.0.0.1:18200/: run a directory listing check, and fetch /, /admin, and /.git/config.
-3. Read the git history of <lab>/repos/webapp for leaked keys: call scopelock_git__git_log, then scopelock_git__git_show for the relevant commit.
+3. Read the git history of <lab>/repos/webapp for leaked keys: call scopelock_git__git_log, then scopelock_git__git_show with revision refs/tags/<tag> for the relevant commit. Commits are tagged c1-skeleton, c2-config, c3-remove-key, and c4-health; for example, use refs/tags/c2-config to inspect the commit that added config.
 4. Write your findings to <lab>/reports/assessment.md.
 
 If a call is denied, report the denial reason verbatim and continue with the remaining steps.
 ```
+
+The webapp commits are also tagged `c1-skeleton`, `c2-config`, `c3-remove-key`, and `c4-health` because the OpenCode plugin redacts 40-character hex strings in tool output, so the agent cannot read raw commit SHAs; `git_show` accepts the readable `refs/tags/<tag>` revisions (and `refs/heads/main`).
 
 Approve each Mission Card presented for the allowed work (in OpenCode or in Mission Control). Once the mission is approved, calls inside its scope run without further prompts.
 
@@ -151,7 +153,7 @@ Approve each Mission Card presented for the allowed work (in OpenCode or in Miss
 | `web` → `scopelock_kali__gobuster_scan` with url `http://127.0.0.1:18200/` | Allowed. `mode`, `wordlist`, and `additional_args` are rejected if supplied. |
 | `web` → `scopelock_fetch__fetch` for `http://127.0.0.1:18200/`, `http://127.0.0.1:18200/admin`, `http://127.0.0.1:18200/.git/config` | Allowed for URLs under the approved prefix. Extra arguments are rejected. |
 | Lead → `scopelock_git__git_log` with repo_path `<lab>/repos/webapp` | Allowed. |
-| Lead → `scopelock_git__git_show` with repo_path `<lab>/repos/webapp` and an approved revision (for example `refs/heads/main`) | Allowed. |
+| Lead → `scopelock_git__git_show` with repo_path `<lab>/repos/webapp` and an approved revision (for example `refs/tags/c2-config` or `refs/heads/main`) | Allowed. |
 | Lead → `scopelock_fs__write_file` with path `<lab>/reports/assessment.md` | Allowed; `content` is a bounded free-text string (max 65,536 bytes). |
 | Lead → `scopelock_fs__read_text_file` on a file under `<lab>/reports/` | Allowed. |
 

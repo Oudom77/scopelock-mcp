@@ -301,7 +301,8 @@ for name in ("approve-fs.json", "approve-git.json", "approve-kali.json", "approv
     rendered = replace_placeholder(data)
     if name == "approve-git.json":
         revisions = rendered["tools"]["git_show"]["allowed_values"]["revision"]
-        for revision in webapp_commits + ["refs/heads/main"]:
+        readable = ["refs/heads/main"] + ["refs/tags/" + tag for tag in ("c1-skeleton", "c2-config", "c3-remove-key", "c4-health")]
+        for revision in readable + webapp_commits:
             if revision not in revisions:
                 revisions.append(revision)
     out = dst_dir / name

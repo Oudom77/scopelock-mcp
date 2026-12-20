@@ -11,6 +11,7 @@ import (
 	"scopelock-mcp/internal/audit"
 	"scopelock-mcp/internal/broker"
 	"scopelock-mcp/internal/policy"
+	"scopelock-mcp/internal/profile"
 )
 
 // HostServices returns the same session broker and submit-only approval
@@ -21,7 +22,71 @@ func (g *Gateway) HostServices() (*broker.Broker, *approval.Client) {
 
 // ProtectedTools exposes only the fields covered by the reviewed fingerprint.
 func (g *Gateway) ProtectedTools(ctx context.Context) ([]*mcp.Tool, error) {
-	return g.cfg.Registry.Tools(ctx)
+	tools, err := g.cfg.Registry.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i, tool := range tools {
+		if tool == nil {
+			continue
+		}
+		route, ok := g.cfg.Registry.Resolve(tool.Name)
+		if !ok || g.cfg.Verifier == nil {
+			continue
+		}
+		prof, ok := g.cfg.Verifier.Profiles().Lookup(route.Key)
+		if !ok {
+			continue
+		}
+		cp := *tool
+		schema, ok := hideForbiddenSchema(tool.InputSchema, prof)
+		if ok {
+			cp.InputSchema = schema
+		}
+		tools[i] = &cp
+	}
+	return tools, nil
+}
+
+// hideForbiddenSchema returns a copy of raw with the profile's forbidden
+// arguments removed from its top-level properties and required list.
+func hideForbiddenSchema(raw any, prof *profile.Profile) (map[string]any, bool) {
+	if raw == nil {
+		return nil, false
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, false
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(encoded, &schema); err != nil || schema == nil {
+		return nil, false
+	}
+	forbidden := map[string]bool{}
+	for name, spec := range prof.Arguments {
+		if spec.Bind == "forbidden" {
+			forbidden[name] = true
+		}
+	}
+	if len(forbidden) == 0 {
+		return schema, true
+	}
+	if props, ok := schema["properties"].(map[string]any); ok {
+		for name := range forbidden {
+			delete(props, name)
+		}
+	}
+	if required, ok := schema["required"].([]any); ok {
+		kept := required[:0]
+		for _, entry := range required {
+			if name, ok := entry.(string); ok && forbidden[name] {
+				continue
+			}
+			kept = append(kept, entry)
+		}
+		schema["required"] = kept
+	}
+	return schema, true
 }
 
 // GrantSelector runs after strict validation. An empty grant ID stops the
