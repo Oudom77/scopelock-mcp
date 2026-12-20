@@ -39,6 +39,7 @@ type proposal struct {
 
 	rawArgs        json.RawMessage
 	baseGrant      string
+	agentCeilings  [][]policy.Grant
 	missionExpired bool
 	ready, done    chan struct{}
 	doneClosed     bool
@@ -162,7 +163,7 @@ func (s *server) withdraw(p *proposal, reason string) {
 
 // Reserve the key before submitting. Only one waiter consumes the grant,
 // even when the HTTP client disconnects or several polls resume together.
-func (s *server) startLocked(caller session.Session, tree *mission, req policy.Request, intent string) *proposal {
+func (s *server) startLocked(caller session.Session, tree *mission, req policy.Request, intent string, ceilings [][]policy.Grant) *proposal {
 	key := keyFor(caller.ID, req)
 
 	summary := s.display(narrow(req)).summary()
@@ -178,7 +179,17 @@ func (s *server) startLocked(caller session.Session, tree *mission, req policy.R
 	}
 	in := approval.ProposalInput{
 		SessionID: caller.ID, ContextID: tree.id, TaskSummary: intent, TTLSeconds: tree.ttlSeconds,
-		BaseCapabilityID: tree.current.CapabilityID,
+		BaseCapabilityID:   tree.current.CapabilityID,
+		AgentGrantCeilings: ceilings,
+	}
+	if len(ceilings) > 0 {
+		m := s.members[caller.ID]
+		title := strings.TrimSpace(m.title)
+		if title == "" {
+			title = "Helper Agent"
+		}
+		label := []rune(title)
+		in.SessionTitle = fmt.Sprintf("%s (%s)", string(label[:min(len(label), approval.MaxNoteItemLen)]), m.agent)
 	}
 	if !req.Grant().CoveredBy(tree.current.Scope.Grants) {
 		in.Grants = []policy.Grant{req.Grant()}
@@ -197,7 +208,7 @@ func (s *server) startLocked(caller session.Session, tree *mission, req policy.R
 			in.MaxDelegationDepth = &depth
 		}
 	}
-	p := &proposal{key: key, rawArgs: req.Args.CanonicalJSON, baseGrant: tree.current.GrantID, ready: make(chan struct{}), done: make(chan struct{}),
+	p := &proposal{key: key, rawArgs: req.Args.CanonicalJSON, baseGrant: tree.current.GrantID, agentCeilings: ceilings, ready: make(chan struct{}), done: make(chan struct{}),
 		view: proposalView{Kind: kind, Summary: summary}}
 	p.view.ContextID = tree.id
 	s.open[key] = p
@@ -341,6 +352,9 @@ func (s *server) bindLocked(tree *mission, p *proposal, grant *approval.IssuedGr
 	sc, err := grant.ApprovedScope.Normalize(s.broker.Verifier.Profiles())
 	if err != nil || sc.ContextID != tree.id || !sc.NotAfter.Equal(grant.ExpiresAt) {
 		return "invalid_grant"
+	}
+	if err := approval.ValidateGrantCeilings(sc.Grants, tree.current.Scope.Grants, p.agentCeilings); err != nil {
+		return "outside_agent_ceiling"
 	}
 	hash, err := sc.Digest()
 	if err != nil || hash != grant.ApprovedScopeHash || hash != p.view.ApprovedScopeHash || hash != p.view.Digest {

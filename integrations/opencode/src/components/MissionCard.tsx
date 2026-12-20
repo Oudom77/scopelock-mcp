@@ -129,6 +129,9 @@ export function MissionCard(props: MissionCardProps) {
           <text fg={colors().info} attributes={1}>
             {expand() ? "Expand ScopeLock Mission" : "Approve ScopeLock Mission"}
           </text>
+          <Show when={current().session_title}>
+            <text fg={colors().muted}>Requested by {current().session_title}</text>
+          </Show>
           <text fg={colors().muted}>{(details() ? shortDigest(current().digest) + " · " : "") + "Review expires in " + formatCountdown(remaining())}</text>
           <text fg={colors().warning} attributes={1}>
             {full() ? "FULL SCOPE · Approve as a whole" : expand() ? "NEW AUTHORITY ONLY" : "PROPOSED AUTHORITY"}

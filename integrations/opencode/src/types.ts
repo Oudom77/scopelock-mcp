@@ -133,6 +133,7 @@ export type AdapterCallResponse =
       kind: "mission" | "expand"
       proposal_id: string
       summary: string
+      session_title?: string
       diff: ScopeDiff
       digest: string
     }
