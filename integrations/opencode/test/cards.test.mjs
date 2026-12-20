@@ -15,7 +15,7 @@ async function loadFormatter() {
     return import("data:text/javascript;base64," + Buffer.from(code).toString("base64"))
   }
 }
-const { formatDiffLines, formatScopePlain, formatModelDenial, formatModelUnknown, decision, shortDigest, narrowingOptions } = await loadFormatter()
+const { formatDiffLines, formatFriendlyLines, formatScopePlain, formatModelDenial, formatModelUnknown, decision, shortDigest, narrowingOptions } = await loadFormatter()
 
 const display = (network, values) => ({
   op: "example/query", verb: "Query",
@@ -138,6 +138,84 @@ test("abs_path_prefix grants render on approval cards and unknown primitives sti
   const badScope = structuredClone(p)
   badScope.proposed_scope.grants[0].constraints.path.primitive = "bogus"
   assert.throws(() => decision(badScope, true), /Unsupported approval primitive/)
+})
+
+test("friendly mission card shows folders, hides technical scalars and keeps full mode raw", () => {
+  const expiry = new Date(Date.now() + 15 * 60000).toISOString()
+  const diff = {
+    mode: "diff",
+    current: [],
+    add: [{
+      op: "fs/list_directory", verb: "List directory",
+      fields: [{ field: "path", primitive: "abs_path_prefix", display: ["/home/u/lab/evidence"] }],
+    }],
+    changes: [
+      { field: "audience", before: "", after: "scopelock-lab-gateway" },
+      { field: "expiry", before: "", after: expiry },
+      { field: "delegation depth", before: "", after: "1" },
+      { field: "role", before: "", after: "unrestricted" },
+      { field: "context", before: "", after: '"ctx_abc"' },
+    ],
+  }
+  const lines = formatFriendlyLines(diff, "/home/u")
+  assert.equal(lines[0], "The agent is asking permission to:")
+  assert.equal(lines[1], "• List directory  (fs/list_directory)")
+  assert.equal(lines[2], "    Folder: ~/lab/evidence")
+  const text = lines.join("\n")
+  assert.match(text, /^Mission ends: \d\d:\d\d \(in [^)]+\)$/m)
+  for (const hidden of ["audience", "delegation depth", "role", "context", "scopelock-lab-gateway", "ctx_abc"]) {
+    assert.equal(text.includes(hidden), false, "friendly card leaked " + hidden)
+  }
+  const bad = structuredClone(diff)
+  bad.add[0].fields[0].primitive = "bogus"
+  assert.throws(() => formatFriendlyLines(bad, "/home/u"), /Unsupported approval primitive/)
+  const full = { mode: "full", full: JSON.stringify(proposal.proposed_scope) }
+  assert.deepEqual(formatFriendlyLines(full, "/home/u"), formatDiffLines(full))
+})
+
+test("friendly mission card shows expiry extension as old → new and expand wording", () => {
+  const before = new Date(Date.now() + 5 * 60000).toISOString()
+  const after = new Date(Date.now() + 65 * 60000).toISOString()
+  const hhmm = (iso) => {
+    const d = new Date(iso)
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")
+  }
+  const diff = {
+    mode: "diff",
+    current: [{
+      op: "fs/list_directory", verb: "List directory",
+      fields: [{ field: "path", primitive: "abs_path_prefix", display: ["/home/u/lab"] }],
+    }],
+    add: [{
+      op: "fs/write_file", verb: "Write file",
+      fields: [{ field: "path", primitive: "abs_path_prefix", display: ["/home/u/lab/new.txt"] }],
+    }],
+    changes: [{ field: "expiry", before, after }],
+  }
+  const text = formatFriendlyLines(diff, "/home/u").join("\n")
+  assert.match(text, /^The agent is asking for more access:$/m)
+  assert.match(text, /^• Write file  \(fs\/write_file\)$/m)
+  assert.match(text, /^    Folder: ~\/lab\/new\.txt$/m)
+  assert.match(text, new RegExp(`^Mission ends: ${hhmm(before)} → ${hhmm(after)} \\(in [^)]+\\)$`, "m"))
+})
+
+test("friendly mission card shows real scope modifications but hides new-mission baseline", () => {
+  const diff = {
+    mode: "diff", current: [], add: [],
+    changes: [
+      { field: "audience", before: "", after: "scopelock-lab-gateway" },
+      { field: "expiry", before: "2026-12-20T07:00:00Z", after: "2026-12-20T07:15:00Z" },
+      { field: "delegation depth", before: "1", after: "2" },
+      { field: "role", before: '"worker"', after: '"orchestrator"' },
+      { field: "context", before: '"/home/u/old"', after: '"/home/u/new"' },
+    ],
+  }
+  const text = formatFriendlyLines(diff, "/home/u").join("\n")
+  assert.match(text, /^Changes delegation depth: 1 → 2$/m)
+  assert.match(text, /^Changes role: "worker" → "orchestrator"$/m)
+  assert.equal(text.split("\n").includes('Changes context: "~/old" → "~/new"'), true, text)
+  assert.equal(text.includes("scopelock-lab-gateway"), false)
+  assert.equal(text.includes("audience"), false)
 })
 
 test("full review accepts Go canonical key order but rejects altered values and grant order", () => {

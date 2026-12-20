@@ -101,6 +101,76 @@ export function formatDiffLines(diff: ScopeDiff): string[] {
   ]
 }
 
+const FRIENDLY_LABELS: Record<string, string> = {
+  abs_path_prefix: "Folder",
+  path_prefix: "Folder",
+  cidr: "Targets",
+  hostname: "Targets",
+  int_set: "Ports",
+  repo: "Repository",
+  git_ref: "Branch",
+}
+
+function friendlyLabel(field: string, primitiveName: string, count: number): string {
+  const base = FRIENDLY_LABELS[primitiveName]
+  if (base) return base === "Folder" && count > 1 ? "Folders" : base
+  return field.charAt(0).toUpperCase() + field.slice(1)
+}
+
+function shortenHome(value: string, home?: string): string {
+  if (!home) return value
+  const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"')
+  const inner = quoted ? value.slice(1, -1) : value
+  const prefix = home.length > 1 ? home.replace(/\/+$/, "") : home
+  let out = inner
+  if (inner === prefix) out = "~"
+  else if (inner.startsWith(prefix + "/")) out = "~" + inner.slice(prefix.length)
+  return quoted ? '"' + out + '"' : out
+}
+
+function localHHMM(value: string): string | null {
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return null
+  const d = new Date(ms)
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")
+}
+
+function formatExpiryLine(before: string, after: string): string {
+  const end = Date.parse(after)
+  const start = before ? localHHMM(before) : null
+  const newTime = localHHMM(after)
+  if (!Number.isFinite(end) || !newTime) return "Mission ends: " + after
+  const seconds = Math.max(0, Math.floor((end - Date.now()) / 1000))
+  const when = start ? `${start} → ${newTime}` : newTime
+  return `Mission ends: ${when} (in ${formatDurationLabel(seconds)})`
+}
+
+export function formatFriendlyLines(diff: ScopeDiff, home?: string): string[] {
+  const raw = formatDiffLines(diff)
+  if (diff.mode === "full") return raw
+  const homeDir = home ?? process.env.HOME
+  const lines: string[] = []
+  if (diff.add.length > 0 || diff.current.length > 0) {
+    lines.push(diff.current.length > 0
+      ? "The agent is asking for more access:"
+      : "The agent is asking permission to:")
+  }
+  for (const grant of diff.add) {
+    lines.push("• " + grant.verb + "  (" + grant.op + ")")
+    for (const f of grant.fields) {
+      const values = f.display.map((v) => shortenHome(v, homeDir)).join(", ")
+      lines.push("    " + friendlyLabel(f.field, f.primitive, f.display.length) + ": " + values)
+    }
+  }
+  const expiry = diff.changes.find((c) => c.field === "expiry")
+  if (expiry) lines.push(formatExpiryLine(expiry.before, expiry.after))
+  for (const c of diff.changes) {
+    if (c.field === "expiry" || !c.before) continue
+    lines.push("Changes " + c.field + ": " + shortenHome(c.before, homeDir) + " → " + shortenHome(c.after, homeDir))
+  }
+  return lines
+}
+
 export function shortDigest(digest: string): string {
   if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error("Missing or invalid scope digest")
   return digest.slice(0, 19)
