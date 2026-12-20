@@ -64,18 +64,21 @@ func IntPtr(v int) *int { return &v }
 // ProposalInput is the untrusted structured proposal submitted by the
 // orchestrator via the gateway after analyzing a user's natural-language prompt.
 type ProposalInput struct {
-	TaskSummary          string         `json:"task_summary"`
-	Grants               []policy.Grant `json:"grants"`
-	BaseCapabilityID     string         `json:"base_capability_id,omitempty"`
-	TTLSeconds           int            `json:"ttl_seconds"`
-	AllowDelegation      *bool          `json:"allow_delegation,omitempty"`
-	MaxDelegationDepth   *int           `json:"max_delegation_depth,omitempty"`
-	ExplicitRequirements []string       `json:"explicit_requirements,omitempty"`
-	InferredPermissions  []string       `json:"inferred_permissions,omitempty"`
-	AmbiguousOrMissing   []string       `json:"ambiguous_or_missing,omitempty"`
-	ContextID            string         `json:"context_id,omitempty"`
-	SessionID            string         `json:"session_id,omitempty"`
-	ProposalTTLSeconds   int            `json:"proposal_ttl_seconds,omitempty"`
+	TaskSummary string         `json:"task_summary"`
+	Grants      []policy.Grant `json:"grants"`
+	// Each list limits additions to the root mission independently.
+	AgentGrantCeilings   [][]policy.Grant `json:"agent_grant_ceilings,omitempty"`
+	SessionTitle         string           `json:"session_title,omitempty"`
+	BaseCapabilityID     string           `json:"base_capability_id,omitempty"`
+	TTLSeconds           int              `json:"ttl_seconds"`
+	AllowDelegation      *bool            `json:"allow_delegation,omitempty"`
+	MaxDelegationDepth   *int             `json:"max_delegation_depth,omitempty"`
+	ExplicitRequirements []string         `json:"explicit_requirements,omitempty"`
+	InferredPermissions  []string         `json:"inferred_permissions,omitempty"`
+	AmbiguousOrMissing   []string         `json:"ambiguous_or_missing,omitempty"`
+	ContextID            string           `json:"context_id,omitempty"`
+	SessionID            string           `json:"session_id,omitempty"`
+	ProposalTTLSeconds   int              `json:"proposal_ttl_seconds,omitempty"`
 }
 
 // DecisionInput is submitted ONLY by the authenticated human operator.
@@ -99,6 +102,7 @@ type Proposal struct {
 	TaskSummary          string          `json:"task_summary"`
 	ContextID            string          `json:"context_id"`
 	SessionID            string          `json:"session_id,omitempty"`
+	SessionTitle         string          `json:"session_title,omitempty"`
 	ExplicitRequirements []string        `json:"explicit_requirements,omitempty"`
 	InferredPermissions  []string        `json:"inferred_permissions,omitempty"`
 	AmbiguousOrMissing   []string        `json:"ambiguous_or_missing,omitempty"`
@@ -107,12 +111,14 @@ type Proposal struct {
 	BaseScope            *policy.ScopeV2 `json:"base_scope,omitempty"`
 	// OriginalScope is kept on edited records for server-side review checks.
 	// It is never supplied by clients or returned in a proposal snapshot.
-	OriginalScope       *policy.ScopeV2 `json:"original_scope,omitempty"`
-	ProposedScope       policy.ScopeV2  `json:"proposed_scope"`
-	ApprovedScope       *policy.ScopeV2 `json:"approved_scope,omitempty"`
-	ApprovedScopeHash   string          `json:"approved_scope_hash,omitempty"`
-	CapabilityID        string          `json:"capability_id,omitempty"`
-	CapabilityExpiresAt *time.Time      `json:"capability_expires_at,omitempty"`
+	OriginalScope *policy.ScopeV2 `json:"original_scope,omitempty"`
+	// AgentGrantCeilings are persisted for decision validation and omitted from snapshots.
+	AgentGrantCeilings  [][]policy.Grant `json:"agent_grant_ceilings,omitempty"`
+	ProposedScope       policy.ScopeV2   `json:"proposed_scope"`
+	ApprovedScope       *policy.ScopeV2  `json:"approved_scope,omitempty"`
+	ApprovedScopeHash   string           `json:"approved_scope_hash,omitempty"`
+	CapabilityID        string           `json:"capability_id,omitempty"`
+	CapabilityExpiresAt *time.Time       `json:"capability_expires_at,omitempty"`
 }
 
 // IssuedGrant is returned exactly once to the authenticated gateway when

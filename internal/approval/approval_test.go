@@ -94,6 +94,53 @@ func TestLoadAgentCeilings(t *testing.T) {
 	}
 }
 
+func TestProposalAgentCeilingsSurviveReload(t *testing.T) {
+	_, priv, err := auth.GenerateIssuerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ServiceConfig{
+		IssuerKey: priv,
+		Audience:  "scopelock-lab-gateway",
+		Ceiling:   testCeiling(),
+		StatePath: filepath.Join(t.TempDir(), "proposals.json"),
+	}
+	svc, err := NewService(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := func(ports ...int) []policy.Grant {
+		return labpolicy.Grants([]string{"192.168.56.110"}, ports, nil)
+	}
+	in := ProposalInput{
+		TaskSummary:        "Review helper request",
+		Grants:             grants(443),
+		AgentGrantCeilings: [][]policy.Grant{grants(80, 443), grants(22, 80)},
+	}
+	if _, err := svc.Submit(in); !errors.Is(err, ErrExceedsCeiling) {
+		t.Fatalf("submit accepted a grant outside an ancestor ceiling: %v", err)
+	}
+	in.Grants = grants(80)
+	proposal, err := svc.Submit(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err = NewService(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []int{22, 443} {
+		edit := proposal.ProposedScope.Clone()
+		edit.Grants = grants(port)
+		if _, err := svc.Decide(proposal.ID, DecisionInput{Digest: proposal.Digest, EditedScope: &edit}); !errors.Is(err, ErrExceedsCeiling) {
+			t.Fatalf("edit to port %d crossed an agent ceiling: %v", port, err)
+		}
+	}
+	if _, err := svc.Decide(proposal.ID, DecisionInput{Digest: proposal.Digest, Approve: true}); err != nil {
+		t.Fatalf("approve original in-ceiling proposal: %v", err)
+	}
+}
+
 func NormalizeAndValidate(targets []string, ports []int, ids []string, ttl int, allow bool, depth int, ceil *Ceiling) (policy.ScopeV2, error) {
 	if !allow {
 		depth = 0

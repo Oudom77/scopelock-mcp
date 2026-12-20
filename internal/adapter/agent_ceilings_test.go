@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,7 +41,7 @@ func TestAgentCeilings(t *testing.T) {
 			register := func(id, parent, agent string) identity {
 				t.Helper()
 				var child identity
-				l.request(t, "sessions", "", registration{Host: "opencode", ID: id, Parent: parent, Agent: agent}, &child)
+				l.request(t, "sessions", "", registration{Host: "opencode", ID: id, Parent: parent, Agent: agent, Title: "Web Agent"}, &child)
 				return child
 			}
 			recon := register("recon-helper", "lead", "recon")
@@ -69,38 +70,68 @@ func TestAgentCeilings(t *testing.T) {
 					t.Fatalf("expected one successful upstream call, got %+v", out)
 				}
 			}
-			approve := func(who identity, in callInput, kind string) {
+			start := func(who identity, in callInput, kind string) result {
 				t.Helper()
+				before := calls.Load()
 				p := l.call(t, who, in, "needs_approval")
-				if p.Kind != kind {
+				if p.Kind != kind || calls.Load() != before {
 					t.Fatalf("expected %s proposal, got %+v", kind, p)
 				}
-				if who == root && kind == "mission" {
-					initial, _ := l.svc.Get(p.ID)
-					edit := initial.ProposedScope.Clone()
-					edit.MaxDelegationDepth = approval.IntPtr(2)
-					edited, err := l.svc.Decide(p.ID, approval.DecisionInput{Digest: p.Digest, EditedScope: &edit})
-					check(t, err)
-					p.Digest = edited.Digest
-				}
+				return p
+			}
+			approve := func(who identity, in callInput, p result) {
+				t.Helper()
 				_, err := l.svc.Decide(p.ID, approval.DecisionInput{Approve: true, Digest: p.Digest})
 				check(t, err)
 				in.ProposalID, in.Wait = p.ID, 3
 				execute(who, in)
 			}
 			if !enabled {
-				approve(unknown, nmap, "mission")
-				approve(recon, gobuster, "expand")
+				approve(unknown, nmap, start(unknown, nmap, "mission"))
+				approve(recon, gobuster, start(recon, gobuster, "expand"))
 				execute(web, nmap)
 				return
 			}
 
-			denied(recon, nmap, "outside_agent_ceiling") // Cannot create the root mission.
-			approve(root, nmap, "mission")
-			execute(recon, nmap)
-			denied(web, gobuster, "outside_agent_ceiling") // Cannot expand the root mission.
-			denied(recon, kaliCall("nmap_scan", b), "outside_agent_ceiling")
-			approve(root, gobuster, "expand")
+			denied(web, nmap, "outside_agent_ceiling")
+			p := start(web, gobuster, "mission")
+			var view proposalView
+			l.request(t, "proposals/"+p.ID, "", nil, &view)
+			if view.SessionTitle != "Web Agent (web)" || view.SessionID != web.ID {
+				t.Fatalf("card missing requesting agent: %+v", view)
+			}
+			retry := gobuster
+			retry.ProposalID = p.ID
+			if again := start(web, retry, "mission"); again.ID != p.ID || again.Digest != p.Digest || len(l.svc.List()) != 1 {
+				t.Fatalf("proposal retry created a different card: %+v", again)
+			}
+			denied(root, retry, "invalid_proposal")
+			wrongArgs := kaliCall("gobuster_scan", b)
+			wrongArgs.ProposalID = p.ID
+			denied(web, wrongArgs, "invalid_proposal")
+
+			pm := l.br.Verifier.Profiles()
+			req, err := policy.Extract(pm, policy.ToolKey{Upstream: "kali", Tool: "nmap_scan"}, nmap.Args, time.Now())
+			check(t, err)
+			extraTool := view.ProposedScope.Clone()
+			extraTool.Grants = append(extraTool.Grants, req.Grant())
+			outsideRange := view.ProposedScope.Clone()
+			outsideRange.Grants[0].Constraints["target"] = policy.Constraint{Primitive: "cidr", Values: []string{"192.168.56.0/24"}}
+			for _, edit := range []policy.ScopeV2{extraTool, outsideRange} {
+				if _, err := l.svc.Decide(p.ID, approval.DecisionInput{Digest: p.Digest, EditedScope: &edit}); !errors.Is(err, approval.ErrExceedsCeiling) {
+					t.Fatalf("edit outside the agent ceiling: got %v", err)
+				}
+			}
+			inCeiling := view.ProposedScope.Clone()
+			inCeiling.Grants[0].Constraints["target"] = policy.Constraint{Primitive: "cidr", Values: []string{"192.168.56.110/32", "192.168.56.112/32"}}
+			inCeiling.MaxDelegationDepth = approval.IntPtr(2)
+			edited, err := l.svc.Decide(p.ID, approval.DecisionInput{Digest: p.Digest, EditedScope: &inCeiling})
+			check(t, err)
+			p.Digest = edited.Digest
+			approve(web, gobuster, p)
+			approve(recon, nmap, start(recon, nmap, "expand"))
+			webExpansion := kaliCall("gobuster_scan", b)
+			approve(web, webExpansion, start(web, webExpansion, "expand"))
 			calls.Store(0)
 			denied(recon, gobuster, "outside_agent_ceiling")
 			denied(web, nmap, "outside_agent_ceiling")
@@ -179,7 +210,9 @@ func setupAgentCeilings(t *testing.T, enabled bool) (*lab, *atomic.Int32) {
 	agentPath := filepath.Join(dir, "agent-ceilings.json")
 	write(rootPath, approval.Ceiling{Audience: "test", Grants: rootGrants})
 	if enabled {
-		write(agentPath, map[string][]policy.Grant{"recon": rootGrants[:2], "web": rootGrants[2:]})
+		webGrants := (policy.ScopeV2{Grants: rootGrants[2:]}).Clone().Grants
+		webGrants[0].Constraints["target"] = policy.Constraint{Primitive: "cidr", Values: []string{"192.168.56.0/25"}}
+		write(agentPath, map[string][]policy.Grant{"recon": rootGrants[:2], "web": webGrants})
 	}
 	ceilings, err := approval.LoadAgentCeilings(agentPath, rootPath, pm)
 	check(t, err)
@@ -210,5 +243,5 @@ func setupAgentCeilings(t *testing.T, enabled bool) (*lab, *atomic.Int32) {
 	check(t, err)
 	httpClient := httptest.NewTestServer(t, gw.HandlerWithAdapter(h)).Client()
 	httpClient.Timeout = 5 * time.Second
-	return &lab{http: httpClient, svc: svc}, calls
+	return &lab{http: httpClient, svc: svc, br: br}, calls
 }

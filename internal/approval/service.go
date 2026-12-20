@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"scopelock-mcp/configs/tools"
 	"scopelock-mcp/internal/auth"
@@ -236,6 +237,21 @@ func (s *Service) Submit(in ProposalInput) (Proposal, error) {
 		s.mu.Unlock()
 		return Proposal{}, err
 	}
+	var agentCeilings [][]policy.Grant
+	for _, grants := range in.AgentGrantCeilings {
+		bound := scope
+		bound.Grants = grants
+		bound, err = bound.Normalize(s.profiles)
+		if err != nil {
+			s.mu.Unlock()
+			return Proposal{}, fmt.Errorf("%w: invalid agent grant ceiling: %v", ErrInvalidProposal, err)
+		}
+		agentCeilings = append(agentCeilings, bound.Grants)
+	}
+	if err := ValidateGrantCeilings(scope.Grants, old.Grants, agentCeilings); err != nil {
+		s.mu.Unlock()
+		return Proposal{}, err
+	}
 	digest, err := scope.Digest()
 	if err != nil {
 		s.mu.Unlock()
@@ -250,6 +266,8 @@ func (s *Service) Submit(in ProposalInput) (Proposal, error) {
 		TaskSummary:          summary,
 		ContextID:            ctxID,
 		SessionID:            sessID,
+		SessionTitle:         cleanSessionTitle(in.SessionTitle),
+		AgentGrantCeilings:   agentCeilings,
 		ExplicitRequirements: explicit,
 		InferredPermissions:  inferred,
 		AmbiguousOrMissing:   ambiguous,
@@ -309,6 +327,10 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 	if len(reason) > MaxNoteItemLen {
 		reason = reason[:MaxNoteItemLen]
 	}
+	var baseGrants []policy.Grant
+	if prop.BaseScope != nil {
+		baseGrants = prop.BaseScope.Grants
+	}
 
 	if dec.EditedScope != nil {
 		if dec.Approve || prop.Diff.Mode == "full" {
@@ -321,12 +343,13 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 		if edited.ContextID != prop.ProposedScope.ContextID || edited.Audience != s.audience {
 			return Proposal{}, ErrInvalidProposal
 		}
-		if prop.BaseScope != nil {
-			for _, g := range prop.BaseScope.Grants {
-				if !slices.ContainsFunc(edited.Grants, func(candidate policy.Grant) bool { return reflect.DeepEqual(g, candidate) }) {
-					return Proposal{}, ErrInvalidProposal
-				}
+		for _, g := range baseGrants {
+			if !slices.ContainsFunc(edited.Grants, func(candidate policy.Grant) bool { return reflect.DeepEqual(g, candidate) }) {
+				return Proposal{}, ErrInvalidProposal
 			}
+		}
+		if err := ValidateGrantCeilings(edited.Grants, baseGrants, prop.AgentGrantCeilings); err != nil {
+			return Proposal{}, err
 		}
 		digest, err := edited.Digest()
 		if err != nil {
@@ -369,6 +392,9 @@ func (s *Service) Decide(proposalID string, dec DecisionInput) (Proposal, error)
 
 	approvedScope, err := validateScope(prop.ProposedScope, prop.CreatedAt, s.ceiling, s.profiles)
 	if err != nil {
+		return Proposal{}, err
+	}
+	if err := ValidateGrantCeilings(approvedScope.Grants, baseGrants, prop.AgentGrantCeilings); err != nil {
 		return Proposal{}, err
 	}
 	if !now.Before(approvedScope.NotAfter) {
@@ -896,4 +922,15 @@ func randomID(prefix string) (string, error) {
 		return "", err
 	}
 	return prefix + hex.EncodeToString(b[:]), nil
+}
+
+func cleanSessionTitle(title string) string {
+	title = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, title)
+	runes := []rune(strings.Join(strings.Fields(title), " "))
+	return string(runes[:min(len(runes), MaxSummaryLen)])
 }

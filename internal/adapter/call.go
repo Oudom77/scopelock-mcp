@@ -41,7 +41,7 @@ func message(reason string) string {
 	case "outside_ceiling":
 		return "This request exceeds the administrator's limits."
 	case "outside_agent_ceiling":
-		return "The agent's configured limits and its parent mission must both cover this call."
+		return "This call exceeds the configured limits for the helper or one of its parent agents."
 	case "unknown_agent":
 		return "ScopeLock has no configured ceiling for this helper agent."
 	case "outside_scope":
@@ -198,7 +198,11 @@ func (s *server) call(w http.ResponseWriter, r *http.Request, caller session.Ses
 		return
 	case audit.ApprovalPending:
 		wrote = true
-		respond(w, 200, object{"status": "needs_approval", "proposal_id": pending.ID, "kind": pending.Kind, "summary": pending.Summary, "diff": pending.Diff, "digest": pending.Digest})
+		out := object{"status": "needs_approval", "proposal_id": pending.ID, "kind": pending.Kind, "summary": pending.Summary, "diff": pending.Diff, "digest": pending.Digest}
+		if pending.SessionTitle != "" {
+			out["session_title"] = pending.SessionTitle
+		}
+		respond(w, 200, out)
 		return
 	case audit.CapabilityRevoked:
 		reason = "revoked"
@@ -277,27 +281,9 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 	if reason := s.checkLocked(tree, caller); reason != "" {
 		return "", nil, reason
 	}
-	if s.agentCeilings != nil && caller.ID != tree.root {
-		grant := req.Grant()
-		for m := s.members[caller.ID]; m.id != tree.root; m = s.members[m.parentID] {
-			known, covered := s.agentCeilings.Check(m.agent, grant)
-			if !known {
-				return "", nil, "unknown_agent"
-			}
-			if !covered {
-				return "", nil, "outside_agent_ceiling"
-			}
-		}
-		// A child can only attenuate an active parent grant. Starting a
-		// mission or expanding it would replace the shared root authority.
-		if !s.covered(tree, caller, req) {
-			return "", nil, "outside_agent_ceiling"
-		}
-		if in.ProposalID != "" {
-			return "", nil, "invalid_proposal"
-		}
-		id, reason := s.grantLocked(tree, caller, req)
-		return id, nil, reason
+	ceilings, reason := s.agentGrantCeilingsLocked(caller.ID, req.Grant())
+	if reason != "" {
+		return "", nil, reason
 	}
 	p := s.open[key]
 	if in.ProposalID != "" {
@@ -314,7 +300,7 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 			if s.client == nil {
 				return "", nil, "approval_unavailable"
 			}
-			p = s.startLocked(caller, tree, req, in.Intent)
+			p = s.startLocked(caller, tree, req, in.Intent, ceilings)
 		}
 		unlock()
 		if !p.wait(ctx, in.Wait) {
@@ -322,6 +308,10 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 		}
 		lock()
 		if reason := s.checkLocked(tree, caller); reason != "" {
+			return "", nil, reason
+		}
+		ceilings, reason = s.agentGrantCeilingsLocked(caller.ID, req.Grant())
+		if reason != "" {
 			return "", nil, reason
 		}
 		// A poll may reference either a retired card or the approval that
@@ -352,6 +342,29 @@ func (s *server) selectGrant(ctx context.Context, caller session.Session, req po
 		view := p.view
 		return "", &view, "needs_approval"
 	}
+}
+
+func (s *server) agentGrantCeilingsLocked(callerID string, grant policy.Grant) ([][]policy.Grant, string) {
+	if s.agentCeilings == nil {
+		return nil, ""
+	}
+	var ceilings [][]policy.Grant
+	seen := make(map[string]bool)
+	for m := s.members[callerID]; m.parentID != ""; m = s.members[m.parentID] {
+		if seen[m.agent] {
+			continue
+		}
+		limits, known := s.agentCeilings.Limits(m.agent)
+		if !known {
+			return nil, "unknown_agent"
+		}
+		if !grant.CoveredBy(limits) {
+			return nil, "outside_agent_ceiling"
+		}
+		ceilings = append(ceilings, limits)
+		seen[m.agent] = true
+	}
+	return ceilings, ""
 }
 
 func (p *proposal) wait(ctx context.Context, seconds int) bool {

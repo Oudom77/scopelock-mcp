@@ -53,8 +53,7 @@ The model never sees tokens, session ids, capability handles, grant ids or Datal
   an **automatically attenuated** grant (Biscuit block). It is narrowed to that
   call's target and port, capped by the parent's expiry and delegation depth.
   The tree view shows it. If the parent's mission doesn't cover the call, the
-  child's request becomes a proposal shown in the parent's UI when agent
-  ceilings are disabled.
+  child's request can become a proposal shown in the parent's UI.
 
 ## OpenCode agent ceilings
 
@@ -71,12 +70,17 @@ and `--ceiling` to set those two paths. An absent agent ceilings file preserves
 the existing approval flow. An empty JSON object enables enforcement and
 denies all child agents.
 
-With ceilings enabled, the lead session establishes and expands the mission.
-A helper's call must fit the active mission and every configured ceiling in
-its parent chain, including its own. Missing or unconfigured child agent
-names yield `unknown_agent`. A call outside the effective scope yields
-`outside_agent_ceiling`. These checks use metadata from the trusted OpenCode
-plugin.
+With ceilings enabled, a helper's call must fit its own ceiling and those of
+its ancestor agents. Missing or unconfigured child agent names yield
+`unknown_agent`. A call outside any of those ceilings yields
+`outside_agent_ceiling` before a card opens.
+
+An eligible call outside the active mission opens a Mission Card or an
+expansion card that identifies the requesting helper. Proposal edits and
+approval apply the root ceiling and every applicable agent ceiling to new
+grants. Exact grants already approved for the shared mission carry forward.
+The gateway checks the helper's ceilings again before delegating the approved
+call.
 
 ## Gateway: host adapter API (Go)
 Served by the gateway on its existing loopback listener under `/adapter/v1/`.
