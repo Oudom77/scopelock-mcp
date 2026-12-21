@@ -86,6 +86,15 @@ function cleanEventSummary(summary: string): string {
   return String(summary ?? "").replace(/\b(\d{1,3}(?:\.\d{1,3}){3})\/32\b/g, "$1")
 }
 
+function MissionField(props: { label: string; value: string; color: any; labelColor: any }) {
+  return (
+    <box flexDirection="row" gap={2}>
+      <text fg={props.labelColor} width={15} flexShrink={0}>{props.label}</text>
+      <text fg={props.color} flexGrow={1} flexShrink={1} minWidth={0}>{props.value}</text>
+    </box>
+  )
+}
+
 interface TreeNode {
   session: SessionView
   depth: number
@@ -221,7 +230,7 @@ export function MissionControl(props: MissionControlProps) {
     if (missionState().isRevoked) return { label: "✗ REVOKED", color: colors().error }
     if (ctx.paused) return { label: "⏸ PAUSED", color: colors().warning }
     if (ctx.pending.length > 0) return { label: `⏳ PENDING (${ctx.pending.length})`, color: colors().warning }
-    if (activeRootGrant()) return { label: `● ACTIVE · ${formatCountdown(rootRemaining())}`, color: colors().success }
+    if (activeRootGrant()) return { label: "● ACTIVE", color: colors().success }
     if (missionState().isExpired) return { label: "○ EXPIRED", color: colors().muted }
     return { label: "○ NO MISSION", color: colors().muted }
   })
@@ -357,6 +366,7 @@ export function MissionControl(props: MissionControlProps) {
         </box>
         <text fg={colors().muted}>[Esc] Close</text>
       </box>
+      <box border={["top"]} borderColor={colors().border} height={1} flexShrink={0} />
 
       {/* Multi-context switcher */}
       <Show when={props.contexts().length > 1}>
@@ -429,29 +439,33 @@ export function MissionControl(props: MissionControlProps) {
                       : colors().border
               }
             >
-              <box flexDirection="row" justifyContent="space-between" alignItems="center">
-                <text fg={missionStatusBadge().color} attributes={BOLD}>
-                  {missionStatusBadge().label}
-                </text>
-                <Show when={activeRootGrant()}>
-                  <text fg={colors().muted}>
-                    {`time left: ${formatCountdown(rootRemaining())}`}
-                  </text>
-                </Show>
-              </box>
-
-              <text fg={missionState().isRevoked ? colors().error : colors().text}>
-                {missionState().isRevoked
-                  ? "Revoked. Start a new OpenCode session to begin a new mission."
-                  : activeRootGrant()
-                    ? `Allowed scope: ${formatScopePlain(activeRootGrant()!.display)}`
-                    : "Allowed scope: none (agent will ask before using protected tools)"}
+              <text fg={missionStatusBadge().color} attributes={BOLD} marginBottom={1}>
+                {missionStatusBadge().label}
               </text>
+              <Show when={activeRootGrant()}>
+                <MissionField label="Time left" value={formatCountdown(rootRemaining())} labelColor={colors().muted} color={colors().text} />
+              </Show>
+              <Show
+                when={!missionState().isRevoked}
+                fallback={<text fg={colors().error}>Revoked. Start a new OpenCode session to begin a new mission.</text>}
+              >
+                <MissionField
+                  label="Allowed scope"
+                  value={activeRootGrant()
+                    ? formatScopePlain(activeRootGrant()!.display)
+                    : "none (agent will ask before using protected tools)"}
+                  labelColor={colors().muted}
+                  color={colors().text}
+                />
+              </Show>
 
               <Show when={ctx().pending.length > 0}>
-                <text fg={colors().warning} attributes={BOLD}>
-                  {`Pending request: ${ctx().pending[0].summary}`}
-                </text>
+                <MissionField
+                  label="Pending request"
+                  value={ctx().pending[0].summary}
+                  labelColor={colors().warning}
+                  color={colors().warning}
+                />
               </Show>
 
               <Show when={feedback()}>
@@ -464,10 +478,12 @@ export function MissionControl(props: MissionControlProps) {
 
               <Show when={showDetails()}>
                 <box flexDirection="column" paddingTop={1}>
-                  <text fg={colors().muted}>{`Context ID:     ${ctx().context_id}`}</text>
+                  <MissionField label="Context ID:" value={ctx().context_id} labelColor={colors().muted} color={colors().muted} />
                   <Show when={activeRootGrant()}>
-                    <text fg={colors().muted}>{`Grant ID:       ${activeRootGrant()!.grant_id}`}</text>
-                    <text fg={colors().muted}>{`Capability ID:  ${activeRootGrant()!.capability_id}`}</text>
+                    {(grant) => <>
+                      <MissionField label="Grant ID:" value={grant().grant_id} labelColor={colors().muted} color={colors().muted} />
+                      <MissionField label="Capability ID:" value={grant().capability_id} labelColor={colors().muted} color={colors().muted} />
+                    </>}
                   </Show>
                 </box>
               </Show>
@@ -553,19 +569,12 @@ export function MissionControl(props: MissionControlProps) {
             </box>
 
             {/* Session Tree (Helpers under Parents) */}
-            <box flexDirection="column">
+            <box flexDirection="column" paddingLeft={1} paddingRight={1}>
               <text fg={colors().muted} attributes={BOLD}>
                 SESSION TREE
               </text>
-              <box
-                flexDirection="column"
-                paddingLeft={1}
-                paddingRight={1}
-                backgroundColor={colors().bgRaised}
-                border
-                borderStyle="rounded"
-                borderColor={colors().border}
-              >
+              <box flexDirection="column">
+                <box border={["top"]} borderColor={colors().border} height={1} flexShrink={0} />
                 <For each={treeNodes()}>
                   {(node) => {
                     const indent = node.depth === 0 ? "" : "  ".repeat(node.depth - 1) + (node.isLast ? "└─ " : "├─ ")
@@ -587,16 +596,20 @@ export function MissionControl(props: MissionControlProps) {
                       : "no active grant"
                     return (
                       <box flexDirection="column">
-                        <box flexDirection="row" justifyContent="space-between">
-                          <box flexDirection="row" gap={1}>
-                            <text fg={colors().muted}>{indent}</text>
-                            <text fg={dotColor}>{dot}</text>
-                            <text fg={colors().text} attributes={isWorker ? 0 : BOLD}>
-                              {label}
+                        <box flexDirection="row" gap={2}>
+                          <box flexDirection="row" width="44%" gap={1}>
+                            <Show when={indent}><text fg={colors().muted} flexShrink={0}>{indent}</text></Show>
+                            <text fg={dotColor} flexShrink={0}>{dot}</text>
+                            <text fg={colors().text} attributes={isWorker ? 0 : BOLD} flexShrink={1} minWidth={0}>
+                              {label} {isWorker ? "(helper)" : "(root)"}
                             </text>
-                            <text fg={colors().muted}>{isWorker ? "(helper)" : "(root)"}</text>
                           </box>
-                          <text fg={primaryGrant ? (isWorker ? colors().info : colors().success) : colors().muted}>
+                          <text
+                            fg={primaryGrant ? (isWorker ? colors().info : colors().success) : colors().muted}
+                            flexGrow={1}
+                            flexShrink={1}
+                            minWidth={0}
+                          >
                             {scopeSummary}
                           </text>
                         </box>
@@ -616,7 +629,7 @@ export function MissionControl(props: MissionControlProps) {
       </Show>
 
       {/* Plain-Language Activity Timeline */}
-      <box flexDirection="column">
+      <box flexDirection="column" paddingLeft={1} paddingRight={1}>
         <box flexDirection="row" justifyContent="space-between">
           <text fg={colors().muted} attributes={BOLD}>
             ACTIVITY TIMELINE
@@ -627,15 +640,8 @@ export function MissionControl(props: MissionControlProps) {
               : `${contextEvents().length} event${contextEvents().length === 1 ? "" : "s"}`}
           </text>
         </box>
-        <box
-          flexDirection="column"
-          paddingLeft={1}
-          paddingRight={1}
-          backgroundColor={colors().bgRaised}
-          border
-          borderStyle="rounded"
-          borderColor={colors().border}
-        >
+        <box border={["top"]} borderColor={colors().border} height={1} flexShrink={0} />
+        <box flexDirection="column">
           <Show
             when={visibleEvents().length > 0}
             fallback={<text fg={colors().muted}>No ScopeLock activity recorded yet.</text>}
@@ -646,13 +652,13 @@ export function MissionControl(props: MissionControlProps) {
                 const iconColor = colors()[icon.tone]
                 return (
                   <box flexDirection="row" gap={1}>
-                    <text fg={colors().muted} width={9}>
+                    <text fg={colors().muted} width={8} flexShrink={0}>
                       {formatTimeShort(ev.t)}
                     </text>
-                    <text fg={iconColor} width={2} attributes={BOLD}>
+                    <text fg={iconColor} width={2} flexShrink={0} attributes={BOLD}>
                       {icon.glyph}
                     </text>
-                    <text fg={colors().text}>{cleanEventSummary(ev.summary)}</text>
+                    <text fg={colors().text} flexGrow={1} flexShrink={1} minWidth={0}>{cleanEventSummary(ev.summary)}</text>
                   </box>
                 )
               }}
