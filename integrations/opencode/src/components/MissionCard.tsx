@@ -1,6 +1,16 @@
 import { useKeyboard } from "@opentui/solid"
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
-import { decision, formatCountdown, formatDiffLines, formatFriendlyLines, narrowingOptions, remainingSecondsFromIso, shortDigest } from "../format.ts"
+import {
+  decision,
+  formatCountdown,
+  formatDiffLines,
+  formatMissionCardLines,
+  narrowingOptions,
+  remainingSecondsFromIso,
+  shortDigest,
+  wrapText,
+  type MissionCardLine,
+} from "../format.ts"
 import type { DecisionPayload, ProposalView } from "../types.ts"
 
 export interface MissionCardProps {
@@ -19,21 +29,34 @@ export function MissionCard(props: MissionCardProps) {
   const [error, setError] = createSignal("")
   const [revised, setRevised] = createSignal(false)
   const [deny, setDeny] = createSignal(false)
-  const [page, setPage] = createSignal(0)
+  const [pageIndex, setPage] = createSignal(0)
   const [details, setDetails] = createSignal(false)
   const [edit, setEdit] = createSignal(-1)
   const [remaining, setRemaining] = createSignal(0)
+  const [width, setWidth] = createSignal(76)
+  let container: { width: number } | undefined
   const options = createMemo(() => card() ? narrowingOptions(card()!) : [])
   const choice = createMemo(() => options()[edit()])
   const expand = () => !!card()?.base_scope
   const full = () => card()?.diff.mode === "full"
   const pageSize = 9
-  const wrapped = (line: string) => line.match(/[\s\S]{1,62}/gu) ?? [""]
-  const lines = createMemo(() => card() ? (details()
-    ? [...formatDiffLines(card()!.diff), "▾ Technical details [d]"]
-    : [...formatFriendlyLines(card()!.diff), "▸ Technical details [d]"]
-  ).flatMap(wrapped) : [])
+  const lines = createMemo<MissionCardLine[]>(() => {
+    const diff = card()?.diff
+    if (!diff) return []
+    if (!details() && diff.mode === "diff") return formatMissionCardLines(diff, width())
+
+    // Keep canonical JSON and technical rows verbatim across line breaks.
+    const chunks = new RegExp(`[\\s\\S]{1,${Math.min(62, width())}}`, "gu")
+    return formatDiffLines(diff).flatMap((line) => (line.match(chunks) ?? [""]).map((text) => ({ text })))
+  })
   const pages = () => Math.max(1, Math.ceil(lines().length / pageSize))
+  const page = () => Math.min(pageIndex(), pages() - 1)
+  const visibleLines = createMemo(() => {
+    const rows = lines().slice(page() * pageSize, (page() + 1) * pageSize)
+    if (rows[0]?.text === "") rows.shift()
+    if (rows[rows.length - 1]?.text === "") rows.pop()
+    return rows
+  })
 
   function show(next: ProposalView) {
     if (next.proposal_id !== props.proposal.proposal_id || next.status !== "pending") throw new Error("Invalid proposal")
@@ -92,7 +115,10 @@ export function MissionCard(props: MissionCardProps) {
       case "escape": case "n": return void submit(false)
       case "return": case "enter": return void submit(!deny())
       case "left": case "right": setDeny(!deny()); break
-      case "d": setDetails(!details()); break
+      case "d":
+        setDetails(!details())
+        setPage(page())
+        break
       case "down": case "pagedown": setPage(Math.min(pages() - 1, page() + 1)); break
       case "up": case "pageup": setPage(Math.max(0, page() - 1)); break
       case "tab":
@@ -116,6 +142,7 @@ export function MissionCard(props: MissionCardProps) {
     return {
       text: pickColor(t?.text?.base, "#f8f8f2"),
       muted: pickColor(t?.text?.muted, "#8b949e"),
+      border: pickColor(t?.border?.base, "#44475a"),
       success: pickColor(t?.text?.feedback?.success?.base, "#3fb950"),
       warning: pickColor(t?.text?.feedback?.warning?.base, "#d29922"),
       error: pickColor(t?.text?.feedback?.error?.base, "#f85149"),
@@ -123,29 +150,50 @@ export function MissionCard(props: MissionCardProps) {
     }
   })
   return (
-    <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1}>
+    <box
+      ref={(box) => { container = box }}
+      onSizeChange={() => {
+        if (container && container.width > 4) setWidth(Math.min(76, container.width - 4))
+      }}
+      flexDirection="column"
+      paddingLeft={2}
+      paddingRight={2}
+      paddingTop={1}
+      paddingBottom={1}
+    >
       <Show when={card()}>
         {(current) => <>
           <text fg={colors().info} attributes={1}>
             {expand() ? "Expand ScopeLock Mission" : "Approve ScopeLock Mission"}
           </text>
-          <Show when={current().session_title}>
-            <text fg={colors().muted}>Requested by {current().session_title}</text>
-          </Show>
-          <text fg={colors().muted}>{(details() ? shortDigest(current().digest) + " · " : "") + "Review expires in " + formatCountdown(remaining())}</text>
+          <text fg={colors().muted}>
+            {[
+              current().session_title,
+              details() && shortDigest(current().digest),
+              (current().session_title ? "review" : "Review") + " expires in " + formatCountdown(remaining()),
+            ].filter(Boolean).join(" · ")}
+          </text>
+          <text fg={colors().border}>{"─".repeat(width())}</text>
           <text fg={colors().warning} attributes={1}>
             {full() ? "FULL SCOPE · Approve as a whole" : expand() ? "NEW AUTHORITY ONLY" : "PROPOSED AUTHORITY"}
           </text>
-          <For each={lines().slice(page() * pageSize, (page() + 1) * pageSize)}>
-            {(line) => <text fg={colors().text}>{line}</text>}
+          <For each={visibleLines()}>
+            {(line) => (
+              <box flexDirection="row" justifyContent="space-between" width={width()} minHeight={1}>
+                <text fg={colors()[line.tone ?? "text"]}>{line.text}</text>
+                <Show when={line.op}><text fg={colors().muted}>{line.op}</text></Show>
+              </box>
+            )}
           </For>
           <Show when={pages() > 1}>
             <text fg={colors().info}>↑ ↓ Page {page() + 1} of {pages()}</text>
           </Show>
           <Show when={revised()}><text fg={colors().warning}>Edited · Review the new scope and digest</text></Show>
-          <Show when={options().length > 0}>
-            <text fg={colors().muted}>Tab · {choice()?.label ?? "Choose a narrowing edit"}</text>
-          </Show>
+          <text fg={colors().border}>{"─".repeat(width())}</text>
+          <text fg={colors().muted}>
+            {details() ? "▾ Technical details [d]" : "▸ Technical details [d]"}
+            {options().length > 0 ? "  ·  Tab  " + (choice()?.label ?? "Choose a narrowing edit") : ""}
+          </text>
           <box flexDirection="row" gap={2} marginTop={1}>
             <text attributes={1} fg={deny() ? colors().muted : colors().success}>
               {deny() ? "  " : "› "}{choice() ? "Review edit" : page() + 1 < pages() ? "Review next page" : expand() ? "Approve & Replace" : "Approve Mission"}

@@ -137,14 +137,30 @@ function localHHMM(value: string): string | null {
   return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")
 }
 
-function formatExpiryLine(before: string, after: string): string {
+function formatExpiry(before: string, after: string, now: number): string {
   const end = Date.parse(after)
   const start = before ? localHHMM(before) : null
   const newTime = localHHMM(after)
-  if (!Number.isFinite(end) || !newTime) return "Mission ends: " + after
-  const seconds = Math.max(0, Math.floor((end - Date.now()) / 1000))
+  if (!Number.isFinite(end) || !newTime) return after
+  const seconds = Math.max(0, Math.floor((end - now) / 1000))
   const when = start ? `${start} → ${newTime}` : newTime
-  return `Mission ends: ${when} (in ${formatDurationLabel(seconds)})`
+  return `${when} (in ${formatDurationLabel(seconds)})`
+}
+
+function authorityIntro(diff: ScopeDiff): string {
+  return diff.current.length > 0 ? "The agent is asking for more access:" : "The agent is asking permission to:"
+}
+
+function friendlyFields(grant: GrantDisplay, home?: string) {
+  return grant.fields.map((f) => ({
+    label: friendlyLabel(f.field, f.primitive, f.display.length),
+    value: f.display.map((v) => shortenHome(v, home)).join(", "),
+  }))
+}
+
+function friendlyChanges(diff: ScopeDiff, home?: string) {
+  return diff.changes.filter((c) => c.field !== "expiry" && c.before).map((c) =>
+    `Changes ${c.field}: ${shortenHome(c.before, home)} → ${shortenHome(c.after, home)}`)
 }
 
 export function formatFriendlyLines(diff: ScopeDiff, home?: string): string[] {
@@ -153,22 +169,143 @@ export function formatFriendlyLines(diff: ScopeDiff, home?: string): string[] {
   const homeDir = home ?? process.env.HOME
   const lines: string[] = []
   if (diff.add.length > 0 || diff.current.length > 0) {
-    lines.push(diff.current.length > 0
-      ? "The agent is asking for more access:"
-      : "The agent is asking permission to:")
+    lines.push(authorityIntro(diff))
   }
   for (const grant of diff.add) {
     lines.push("• " + grant.verb + "  (" + grant.op + ")")
-    for (const f of grant.fields) {
-      const values = f.display.map((v) => shortenHome(v, homeDir)).join(", ")
-      lines.push("    " + friendlyLabel(f.field, f.primitive, f.display.length) + ": " + values)
+    for (const { label, value } of friendlyFields(grant, homeDir)) {
+      lines.push(`    ${label}: ${value}`)
     }
   }
   const expiry = diff.changes.find((c) => c.field === "expiry")
-  if (expiry) lines.push(formatExpiryLine(expiry.before, expiry.after))
-  for (const c of diff.changes) {
-    if (c.field === "expiry" || !c.before) continue
-    lines.push("Changes " + c.field + ": " + shortenHome(c.before, homeDir) + " → " + shortenHome(c.after, homeDir))
+  if (expiry) lines.push("Mission ends: " + formatExpiry(expiry.before, expiry.after, Date.now()))
+  lines.push(...friendlyChanges(diff, homeDir))
+  return lines
+}
+
+// Bounds may include Go-quoted enum strings containing delimiters, brackets, or escapes.
+const verbNote = /([A-Za-z][A-Za-z0-9_]{0,63}): (?:never sent|not restricted by ScopeLock \(bounded: ((?:[^"();\r\n]|"(?:[^"\\\r\n]|\\.)*")+)\))/
+const noteList = new RegExp(`^(?:${verbNote.source})(?:; ${verbNote.source})*$`)
+
+export function parseVerbNotes(verb: string) {
+  const neverSent: string[] = []
+  const notRestricted: Array<{ name: string; bounds: string }> = []
+  let start = -1
+  let depth = 0
+  for (const { 0: token, index } of verb.matchAll(/"(?:[^"\\]|\\.)*"|\[|\]/g)) {
+    if (token === "[") {
+      if (depth === 0) start = index
+      depth++
+    } else if (token === "]" && depth > 0) {
+      depth--
+      if (depth === 0 && index !== verb.length - 1) start = -1
+    }
+  }
+  if (depth !== 0 || start < 2 || verb[start - 1] !== " ") return { title: verb, neverSent, notRestricted }
+
+  const notes = verb.slice(start + 1, -1)
+  if (noteList.exec(notes)?.[0] !== notes) return { title: verb, neverSent, notRestricted }
+  for (const [, name, bounds] of notes.matchAll(new RegExp(verbNote, "g"))) {
+    if (bounds === undefined) neverSent.push(name)
+    else notRestricted.push({ name, bounds })
+  }
+  return { title: verb.slice(0, start - 1), neverSent, notRestricted }
+}
+
+// OpenCode runs on Bun, whose width calculation accounts for wide terminal glyphs.
+const bun = (globalThis as { Bun?: { stringWidth: (text: string) => number } }).Bun
+const graphemes = new Intl.Segmenter()
+export function terminalWidth(text: string): number {
+  return bun?.stringWidth(text) ?? Array.from(text).length
+}
+
+export function wrapText(text: string, width: number, firstPrefix = "", continuation = firstPrefix): string[] {
+  const lines: string[] = []
+  let prefix = firstPrefix
+  for (const paragraph of text.split(/\r?\n/)) {
+    let remaining = paragraph.trimEnd()
+    do {
+      const available = Math.max(1, width - terminalWidth(prefix))
+      if (terminalWidth(remaining) <= available) {
+        lines.push(prefix + remaining)
+        break
+      }
+      let end = 0
+      let cells = 0
+      let space = 0
+      let slash = 0
+      for (const { segment: char } of graphemes.segment(remaining)) {
+        if (/\s/u.test(char) && end > 0) space = end
+        cells += terminalWidth(char)
+        if (cells > available && end > 0) break
+        end += char.length
+        if (char === "/" && end > 1) slash = end
+      }
+      const cut = space || slash || end
+      lines.push(prefix + remaining.slice(0, cut).trimEnd())
+      remaining = remaining.slice(cut).trimStart()
+      prefix = continuation
+    } while (remaining)
+    prefix = continuation
+  }
+  return lines
+}
+
+export interface MissionCardLine {
+  text: string
+  tone?: "muted" | "warning"
+  op?: string
+}
+
+export function formatMissionCardLines(diff: ScopeDiff, width: number, home = process.env.HOME, now = Date.now()): MissionCardLine[] {
+  const raw = formatDiffLines(diff)
+  if (diff.mode === "full") return raw.map((text) => ({ text }))
+
+  const lines: MissionCardLine[] = []
+  if (diff.add.length > 0 || diff.current.length > 0) {
+    lines.push(...wrapText(authorityIntro(diff), width).map((text) => ({ text })))
+  }
+  for (const grant of diff.add) {
+    lines.push({ text: "" })
+    const { title, neverSent, notRestricted } = parseVerbNotes(grant.verb)
+    const heading = wrapText(title, width, "• ", "  ").map((text): MissionCardLine => ({ text }))
+    const last = heading[heading.length - 1]
+    if (terminalWidth(last.text) + 2 + terminalWidth(grant.op) <= width) {
+      last.op = grant.op
+    } else {
+      heading.push(...wrapText(grant.op, width, "  ").map((text): MissionCardLine => ({ text, tone: "muted" })))
+    }
+    lines.push(...heading)
+
+    const fields: Array<{ label: string; value: string; tone?: MissionCardLine["tone"] }> = friendlyFields(grant, home)
+    if (neverSent.length) fields.push({ label: "Never sent", value: neverSent.join(", "), tone: "muted" })
+    for (const { name, bounds } of notRestricted) {
+      fields.push({ label: "Not restricted", value: `${name} (bounded: ${bounds})`, tone: "warning" })
+    }
+    const indent = "    "
+    const maxLabelWidth = Math.max(14, Math.floor(width / 2) - indent.length - 2)
+    const labelWidths = fields.map(({ label }) => terminalWidth(label))
+    const labelWidth = Math.max(0, ...labelWidths.filter((size) => size <= maxLabelWidth))
+    const valueColumn = indent.length + labelWidth + 2
+    for (const [i, { label, value, tone }] of fields.entries()) {
+      // Very long labels get their own row so there is room to read the value.
+      if (labelWidths[i] > labelWidth || valueColumn >= width) {
+        lines.push(...wrapText(label, width, indent).map((text) => ({ text, tone })))
+        lines.push(...wrapText(value, width, indent + "  ").map((text) => ({ text, tone })))
+      } else {
+        const prefix = indent + label + " ".repeat(labelWidth - labelWidths[i] + 2)
+        lines.push(...wrapText(value, width, prefix, " ".repeat(valueColumn)).map((text) => ({ text, tone })))
+      }
+    }
+  }
+  const changes = friendlyChanges(diff, home)
+  if (lines.length && changes.length) lines.push({ text: "" })
+  for (const change of changes) lines.push(...wrapText(change, width).map((text) => ({ text })))
+  const expiry = diff.changes.find((c) => c.field === "expiry")
+  if (expiry) {
+    if (lines.length) lines.push({ text: "" })
+    const prefix = "Mission ends  "
+    lines.push(...wrapText(formatExpiry(expiry.before, expiry.after, now), width, prefix, " ".repeat(prefix.length)).map((text) => ({ text })))
   }
   return lines
 }
@@ -238,7 +375,7 @@ export function formatTimeShort(iso?: string): string {
 export function formatDurationLabel(seconds: number): string {
   if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600}h`
   if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}m`
-  return `${seconds}s`
+  return seconds >= 60 ? formatCountdown(seconds) : `${seconds}s`
 }
 
 /**
